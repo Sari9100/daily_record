@@ -75,6 +75,12 @@ public class TelegramService {
         if (mapRepository.existsByTelegramUserId(telegramUserId)) {
             throw new BusinessException(ErrorCode.CONFLICT, "이미 연결된 텔레그램 사용자입니다.");
         }
+        // 이 Person 에 이미 연결된(alive) 텔레그램 계정이 있으면 새 연결로 교체한다 — DB에는
+        // (family_id, person_id) 조합 유니크 제약이 없어 앱 레벨에서 1:1을 보장해야 한다
+        // (problems/01_technical_debt_and_risks.md P1-5). 이렇게 하면 unlink()의
+        // findByFamilyIdAndPersonId 단건 조회가 항상 안전하게 유지된다.
+        mapRepository.findByFamilyIdAndPersonId(user.familyId(), user.personId())
+                .ifPresent(existing -> softDeleteSupport.softDelete(existing, mapRepository));
         mapRepository.save(new TelegramPersonMap(user.familyId(), user.personId(), telegramUserId));
     }
 
