@@ -10,11 +10,14 @@
 - React Native + **Expo** / TypeScript / 웹=**react-native-web**
 - 네비: **Expo Router**(파일 기반) · 서버상태: **TanStack Query** · 클라상태: **Zustand**
 - 폼: **React Hook Form + Zod** · HTTP: **axios**(토큰 인터셉터)
-- UI: **gluestack-ui (NativeWind/Tailwind 기반)** · 날짜: **date-fns + date-fns-tz** (Temporal 금지 — RN 폴리필 불안정)
+- UI: **자체 경량 디자인 시스템**(`components/ui/*` — Button/Card/BottomSheetModal/SidePanel/
+  ComboBox 등 15개 프리미티브, gluestack-ui/NativeWind/Tailwind 미사용) · 날짜: **date-fns +
+  date-fns-tz** (Temporal 금지 — RN 폴리필 불안정)
 - 토큰 저장: 앱=expo-secure-store(헤더 Bearer) / 웹=메모리+자동refresh(MVP)
 - 전략: **로직 공유 + UI 표현만 플랫폼 분기** (앱 우선, 웹 따라오기)
 
-> ⚠️ 세팅 시 확인: gluestack-ui 버전이 현재 Expo SDK·React 19·New Architecture와 호환되는지 `npx create-expo` 직후 검증.
+> 참고: UI 프리미티브 목록·사용 규칙은 `docs/07-frontend-design.md`, 실제 구현은
+> `frontend/src/components/ui/`를 참고("season 1" 리뉴얼로 gluestack-ui에서 전환됨).
 
 ---
 

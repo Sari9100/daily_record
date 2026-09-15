@@ -11,6 +11,7 @@ import com.familyos.integration.google.dto.GoogleEventWrite;
 import com.familyos.integration.google.dto.GooglePushResult;
 import com.familyos.integration.google.entity.GoogleSyncState;
 import com.familyos.integration.google.oauth.GoogleOAuthClient;
+import com.familyos.integration.google.oauth.GoogleTokenRevokedException;
 import com.familyos.integration.google.repository.GoogleSyncStateRepository;
 import com.familyos.schedule.entity.Schedule;
 import com.familyos.schedule.entity.SyncStatus;
@@ -66,7 +67,13 @@ public class GooglePushService {
         }
 
         String refreshToken = tokenCipher.decrypt(state.getRefreshTokenEnc());
-        String accessToken = oauthClient.refreshAccessToken(refreshToken).accessToken();
+        String accessToken;
+        try {
+            accessToken = oauthClient.refreshAccessToken(refreshToken).accessToken();
+        } catch (GoogleTokenRevokedException e) {
+            state.disconnect();
+            throw new BusinessException("구글 연동 토큰이 만료되었습니다. 다시 구글 계정을 연결해주세요.");
+        }
 
         List<Schedule> pending = scheduleRepository.findByFamilyIdAndCreatedByAndSyncStatus(
                 user.familyId(), user.personId(), SyncStatus.PENDING);
@@ -92,7 +99,7 @@ public class GooglePushService {
         List<Schedule> toDelete = scheduleRepository.findDeletedPendingForGoogle(user.familyId(), user.personId());
         for (Schedule s : toDelete) {
             calendarClient.deleteEvent(accessToken, CALENDAR, s.getGoogleEventId());
-            scheduleRepository.markDeletionPushed(s.getId(), now); // 삭제된 행이라 네이티브 UPDATE 로 전이
+            scheduleRepository.markDeletionPushed(s.getId(), user.familyId(), now); // 삭제된 행이라 네이티브 UPDATE 로 전이
             deleted++;
         }
         return new GooglePushResult(inserted, updated, deleted);

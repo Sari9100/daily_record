@@ -6,11 +6,14 @@ import com.familyos.integration.google.dto.GoogleEventWrite;
 import com.familyos.integration.google.dto.GoogleEventsResponse;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.time.Duration;
 import java.util.Map;
 
 /**
@@ -18,6 +21,9 @@ import java.util.Map;
  *
  * <p>증분 동기화는 syncToken + showDeleted=true(취소 이벤트 수신). syncToken 만료(410)는
  * {@link SyncTokenExpiredException} 으로 변환 → 전체 재동기화 폴백.
+ *
+ * <p>connect/read timeout 을 명시적으로 부여한다 — {@link com.familyos.integration.google.oauth.GoogleOAuthClient}
+ * 와 동일한 이유(problems/01_technical_debt_and_risks.md P0-1 참고).
  */
 @Component
 public class GoogleCalendarClient {
@@ -27,8 +33,19 @@ public class GoogleCalendarClient {
     private static final String WATCH_URL = EVENTS_URL + "/watch";
     private static final String CHANNELS_STOP_URL = "https://www.googleapis.com/calendar/v3/channels/stop";
     private static final int MAX_RESULTS = 250;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(15);
 
-    private final RestClient restClient = RestClient.create();
+    private final RestClient restClient = RestClient.builder()
+            .requestFactory(timeoutRequestFactory())
+            .build();
+
+    private static ClientHttpRequestFactory timeoutRequestFactory() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout((int) CONNECT_TIMEOUT.toMillis());
+        factory.setReadTimeout((int) READ_TIMEOUT.toMillis());
+        return factory;
+    }
 
     /**
      * @param syncToken  null 이면 전체 동기화, 있으면 증분

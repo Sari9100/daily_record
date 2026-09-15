@@ -137,8 +137,20 @@ public class GooglePushChannelService {
         }
     }
 
+    /**
+     * revoke(구글 invalid_grant) 시 state 를 즉시 무효화한다 — 그래야 다음
+     * {@link #renewChannelsIfNeeded()} 사이클의 {@code findByRefreshTokenEncIsNotNull()}
+     * 조회에서 이 state 가 제외되어 반복 실패가 멈춘다(problems/01_technical_debt_and_risks.md
+     * P1-3). 호출부(ensureChannel/stopChannel)의 기존 catch(RuntimeException) 는 그대로
+     * 동작하며 로그만 남기던 동작에 변화 없음 — 여기서 disconnect 만 추가.
+     */
     private String freshAccessToken(GoogleSyncState state) {
         String refreshToken = tokenCipher.decrypt(state.getRefreshTokenEnc());
-        return oauthClient.refreshAccessToken(refreshToken).accessToken();
+        try {
+            return oauthClient.refreshAccessToken(refreshToken).accessToken();
+        } catch (com.familyos.integration.google.oauth.GoogleTokenRevokedException e) {
+            state.disconnect();
+            throw e;
+        }
     }
 }

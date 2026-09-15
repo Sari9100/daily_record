@@ -39,10 +39,14 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
             """, nativeQuery = true)
     List<Schedule> findDeletedPendingForGoogle(@Param("familyId") Long familyId, @Param("personId") Long personId);
 
-    /** 삭제 전송 완료 표시 — 삭제된 행이라 JPA 더티체킹 대신 네이티브 UPDATE 로 sync_status 만 전이. */
+    /**
+     * 삭제 전송 완료 표시 — 삭제된 행이라 JPA 더티체킹 대신 네이티브 UPDATE 로 sync_status 만 전이.
+     * family_id 를 WHERE 에 명시해, 이 메서드가 향후 다른 곳에서 재사용되더라도 family-scope
+     * 검증 없이 임의 PK를 업데이트할 수 없도록 한다(problems/01_technical_debt_and_risks.md P1-1).
+     */
     @org.springframework.data.jpa.repository.Modifying
-    @Query(value = "UPDATE schedule SET sync_status = 'SYNCED', last_synced_at = :now WHERE id = :id", nativeQuery = true)
-    void markDeletionPushed(@Param("id") Long id, @Param("now") Instant now);
+    @Query(value = "UPDATE schedule SET sync_status = 'SYNCED', last_synced_at = :now WHERE id = :id AND family_id = :familyId", nativeQuery = true)
+    void markDeletionPushed(@Param("id") Long id, @Param("familyId") Long familyId, @Param("now") Instant now);
 
     /**
      * 권한 범위 내 일정 목록 — visibility 를 DB WHERE 에서 필터.

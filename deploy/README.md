@@ -26,6 +26,15 @@
 - family-os-api: 내부 8080 (nginx 라우팅; 디버그 시 8087 노출)
 - family-os-mcp: 호스트 8088 → 컨테이너 3000 (Hermes 접근)
 
+## 재빌드 (커밋 해시 라벨링 포함)
+
+```bash
+GIT_COMMIT=$(git rev-parse HEAD) docker compose build family-os-api family-os-web
+docker compose up -d family-os-api family-os-web
+```
+
+확인: `docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' family-os-api`
+
 ## 환경 설정 — .env 2 컨텍스트 (혼동 주의)
 
 이 레포에는 **목적이 다른 .env 가 둘** 있다. 섞지 말 것.

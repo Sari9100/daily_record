@@ -1,10 +1,14 @@
 # Family OS 통합 배포 — 별도 compose + 기존 stock-network-v2 공유
 # 설계: scratchpad/deploy-integration-plan.md, phase-drafts.md (Phase 2)
 # 사용 전: cp .env.example .env 후 값 채우기. 외부 네트워크는 stock compose가 생성한 것 재사용.
+# 재빌드 시 커밋 해시 라벨링: GIT_COMMIT=$(git rev-parse HEAD) docker compose build
 
 services:
   family-os-api:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
     container_name: family-os-api
     env_file: .env
     environment:
@@ -21,6 +25,7 @@ services:
       context: ./frontend
       args:
         EXPO_PUBLIC_API_BASE_URL: ${EXPO_PUBLIC_API_BASE_URL}
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
     container_name: family-os-web
     restart: always
     networks: [stock-network-v2]
