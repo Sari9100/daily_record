@@ -131,7 +131,9 @@ public class GoogleSyncService {
     }
 
     private Outcome applyEvent(GoogleEvent ev, Long familyId, Instant now) {
-        Optional<Schedule> existing = scheduleRepository.findByGoogleEventIdAndFamilyId(ev.id(), familyId);
+        // soft-delete 된 일정도 찾아야 한다 — 그렇지 않으면 로컬 삭제 후 구글 쪽 변경 유입 시
+        // 같은 google_event_id 로 중복 생성된다(problems/01_technical_debt_and_risks.md P1-4).
+        Optional<Schedule> existing = scheduleRepository.findByGoogleEventIdAndFamilyIdIncludingDeleted(ev.id(), familyId);
 
         if ("cancelled".equals(ev.status())) {
             if (existing.isPresent()) {

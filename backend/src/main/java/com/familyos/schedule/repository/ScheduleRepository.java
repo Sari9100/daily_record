@@ -17,8 +17,27 @@ public interface ScheduleRepository extends JpaRepository<Schedule, Long> {
 
     Optional<Schedule> findByIdAndFamilyId(Long id, Long familyId);
 
-    /** 구글 동기화 upsert 용 — google_event_id 로 기존 일정 매칭. */
+    /**
+     * 구글 동기화 upsert 용 — google_event_id 로 기존 일정 매칭.
+     * @deprecated {@code @SoftDelete} 필터가 자동 적용돼 soft-delete 된 일정을 놓친다(로컬
+     * 삭제 후 구글 쪽 변경이 들어오면 중복 생성 유발 — problems/01_technical_debt_and_risks.md
+     * P1-4). {@link com.familyos.integration.google.service.GoogleSyncService#applyEvent}는
+     * {@link #findByGoogleEventIdAndFamilyIdIncludingDeleted}를 사용한다. 다른 호출부가 생기지
+     * 않는 한 이 메서드는 실사용되지 않는다.
+     */
+    @Deprecated
     Optional<Schedule> findByGoogleEventIdAndFamilyId(String googleEventId, Long familyId);
+
+    /**
+     * google_event_id 로 기존 일정 매칭 — soft-delete 여부와 무관하게 조회(네이티브, 필터 미적용).
+     * 구글 동기화 유입 처리(GoogleSyncService.applyEvent)는 로컬에서 이미 삭제된 일정이라도
+     * 같은 google_event_id 로 다시 들어올 수 있으므로 반드시 이 메서드를 써야 중복 생성을
+     * 막을 수 있다.
+     */
+    @Query(value = "SELECT * FROM schedule WHERE google_event_id = :googleEventId AND family_id = :familyId",
+            nativeQuery = true)
+    Optional<Schedule> findByGoogleEventIdAndFamilyIdIncludingDeleted(@Param("googleEventId") String googleEventId,
+                                                                       @Param("familyId") Long familyId);
 
     /** 우리→구글 전송 대기(PENDING) 목록 — 작성자 본인 것만 자신의 구글 캘린더로. */
     List<Schedule> findByFamilyIdAndCreatedByAndSyncStatus(Long familyId, Long createdBy,
