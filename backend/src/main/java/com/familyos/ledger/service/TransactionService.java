@@ -86,14 +86,14 @@ public class TransactionService {
     public PageResponse<TransactionResponse> list(@Nullable Instant from, @Nullable Instant to,
                                                   @Nullable TransactionType type, @Nullable Long categoryId,
                                                   @Nullable Long collectionId,
-                                                  @Nullable String scope, int page, int size) {
+                                                  @Nullable String scope, @Nullable String q, int page, int size) {
         AuthUser user = FamilyContext.require();
         Visibility scopeVisibility = parseScope(scope);
         Pageable pageable = PageRequest.of(page, size);
 
         Page<Transaction> result = transactionRepository.search(
                 user.familyId(), user.personId(), user.isParent(),
-                from, to, type, categoryId, collectionId, scopeVisibility, pageable);
+                from, to, type, categoryId, collectionId, scopeVisibility, q, pageable);
 
         Map<Long, Account> accounts = loadAccounts(user.familyId(), result.getContent());
         Map<Long, Category> categories = loadCategories(user.familyId(), result.getContent());

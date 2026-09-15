@@ -46,9 +46,10 @@ public class TransactionController {
             @RequestParam(required = false) @Nullable Long categoryId,
             @RequestParam(required = false) @Nullable Long collectionId,
             @RequestParam(required = false) @Nullable String scope,
+            @RequestParam(required = false) @Nullable String q,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(transactionService.list(from, to, type, categoryId, collectionId, scope, page, size));
+        return ApiResponse.ok(transactionService.list(from, to, type, categoryId, collectionId, scope, q, page, size));
     }
 
     /**

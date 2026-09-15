@@ -5,7 +5,16 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { endOfMonth, format, parseISO, startOfMonth } from 'date-fns';
 
-import { ComboBox, EmptyState, Fab, ScreenHeader, SortOrderToggle, ViewModeToggle } from '@/components/ui';
+import {
+  ComboBox,
+  EmptyState,
+  Fab,
+  ScreenHeader,
+  SearchSheet,
+  SortOrderToggle,
+  ViewModeToggle,
+  type SearchResultItem,
+} from '@/components/ui';
 import { MonthGrid } from '@/components/calendar/MonthGrid';
 import { MonthNav } from '@/components/calendar/MonthNav';
 import { Spacing } from '@/constants/theme';
@@ -80,11 +89,25 @@ export default function LedgerScreen() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [month, setMonth] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const collectionsQ = useCollections();
   const linkMut = useLinkTransactionsToCollection();
+
+  const searchResultsQ = useTransactions({ q: searchQuery, page: 0, size: 50 });
+  const searchResults: SearchResultItem[] = useMemo(
+    () =>
+      (searchQuery.length === 0 ? [] : (searchResultsQ.data?.content ?? [])).map((t) => ({
+        id: String(t.id),
+        title: t.category?.name ?? t.memo ?? '(미분류)',
+        subtitle: amountText(t),
+        date: format(parseISO(t.occurredAt), 'yyyy-MM-dd'),
+      })),
+    [searchQuery, searchResultsQ.data],
+  );
 
   const params = useMemo(
     () => ({
@@ -158,11 +181,27 @@ export default function LedgerScreen() {
       <ScreenHeader
         title="가계부"
         links={[
+          { label: '검색', onPress: () => setSearchOpen(true) },
           { label: selecting ? '선택 취소' : '선택', onPress: toggleSelecting },
           { label: '통계', onPress: () => router.push('/statistics') },
           { label: '계좌', onPress: () => router.push('/accounts') },
           { label: '카테고리', onPress: () => router.push('/categories') },
         ]}
+      />
+
+      <SearchSheet
+        visible={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onQueryChange={setSearchQuery}
+        results={searchResults}
+        isLoading={searchResultsQ.isFetching}
+        placeholder="메모 검색"
+        onSelect={(item) => {
+          setMonth(parseISO(item.date));
+          setSelectedDate(item.date);
+          if (viewMode !== 'CALENDAR') setViewMode('CALENDAR');
+          setSearchOpen(false);
+        }}
       />
 
       <MonthNav

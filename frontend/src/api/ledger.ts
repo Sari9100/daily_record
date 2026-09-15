@@ -20,6 +20,7 @@ export type TransactionListParams = {
   categoryId?: number;
   collectionId?: number;
   scope?: string;
+  q?: string;
   page?: number;
   size?: number;
 };

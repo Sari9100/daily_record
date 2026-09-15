@@ -32,6 +32,7 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
               and (:categoryId is null or t.categoryId = :categoryId)
               and (:collectionId is null or t.collectionId = :collectionId)
               and (:scopeVisibility is null or t.visibility = :scopeVisibility)
+              and (:q is null or :q = '' or lower(t.memo) like lower(concat('%', :q, '%')))
               and (t.visibility = com.familyos.common.domain.Visibility.FAMILY
                    or (t.visibility = com.familyos.common.domain.Visibility.PARENTS and :isParent = true)
                    or (t.visibility = com.familyos.common.domain.Visibility.PRIVATE and t.createdBy = :personId))
@@ -46,5 +47,6 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
                              @Param("categoryId") @Nullable Long categoryId,
                              @Param("collectionId") @Nullable Long collectionId,
                              @Param("scopeVisibility") @Nullable Visibility scopeVisibility,
+                             @Param("q") @Nullable String q,
                              Pageable pageable);
 }
