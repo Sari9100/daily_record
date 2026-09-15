@@ -1,13 +1,15 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { format } from 'date-fns';
 
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
 import { CollectionPicker } from '@/components/CollectionPicker';
+import { TagPicker } from '@/components/TagPicker';
 import { Button, Chip, TextField } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useFamilyMembers } from '@/api/schedule';
+import { useTags } from '@/api/tag';
 import type { Diary, DiaryCreate } from '@/domain/diary';
 import type { Visibility } from '@/domain/types';
 
@@ -39,13 +41,30 @@ export function DiaryForm({
 }) {
   const theme = useTheme();
   const membersQ = useFamilyMembers();
+  const tagsQ = useTags();
   const [title, setTitle] = useState(initial?.title ?? '');
   const [content, setContent] = useState(initial?.content ?? '');
   const [recordedOn, setRecordedOn] = useState(initial?.recordedOn ?? format(new Date(), 'yyyy-MM-dd'));
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? 'PRIVATE');
   const [subjects, setSubjects] = useState<Set<number>>(new Set(initial?.subjects ?? []));
   const [collectionId, setCollectionId] = useState<number | null>(initial?.collectionId ?? null);
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const [tagsInitialized, setTagsInitialized] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // 편집 시 initial.tags(이름 배열)를 태그 목록 로드 후 id 로 매칭해 한 번만 초기 선택한다.
+  const initialTagIds = useMemo(() => {
+    if (!initial?.tags || !tagsQ.data) return [];
+    const byName = new Map(tagsQ.data.map((t) => [t.name, t.id]));
+    return initial.tags.map((name) => byName.get(name)).filter((id): id is number => id != null);
+  }, [initial?.tags, tagsQ.data]);
+
+  useEffect(() => {
+    if (!tagsInitialized && tagsQ.data) {
+      setSelectedTagIds(initialTagIds);
+      setTagsInitialized(true);
+    }
+  }, [tagsInitialized, tagsQ.data, initialTagIds]);
 
   const toggleSubject = (id: number) =>
     setSubjects((prev) => {
@@ -73,6 +92,7 @@ export function DiaryForm({
         recordedOn,
         collectionId,
         subjectPersonIds: visibility === 'SHARED_PERSONAL' ? Array.from(subjects) : [],
+        tagIds: selectedTagIds,
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : '저장에 실패했습니다.');
@@ -111,6 +131,10 @@ export function DiaryForm({
 
         <Field label="묶음 (선택, 일정에서 생성)">
           <CollectionPicker value={collectionId} onChange={setCollectionId} allowCreate={false} />
+        </Field>
+
+        <Field label="태그 (선택)">
+          <TagPicker value={selectedTagIds} onChange={setSelectedTagIds} />
         </Field>
 
         {error && <Text style={{ color: theme.danger, fontSize: 14 }}>{error}</Text>}

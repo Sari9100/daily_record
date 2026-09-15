@@ -39,6 +39,7 @@ export default function EditTransactionScreen() {
     memo: t.memo ?? '',
     occurredAt: t.occurredAt,
     collectionId: t.collectionId,
+    tags: t.tags,
   };
 
   return (

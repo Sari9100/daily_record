@@ -13,7 +13,7 @@ import java.util.List;
  * 거래 응답.
  *
  * <p>결제 계좌(source/target)는 <b>소유자 본인에게만 노출</b> — 타인 개인계좌는 마스킹(null).
- * tags 는 tag 도메인 구현 전까지 빈 목록.
+ * tags 는 연결된 태그 이름 목록(TransactionTag 조인, TransactionService 참고).
  */
 public record TransactionResponse(
         Long id,

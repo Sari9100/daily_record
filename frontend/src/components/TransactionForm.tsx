@@ -3,10 +3,12 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } fr
 
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
 import { CollectionPicker } from '@/components/CollectionPicker';
+import { TagPicker } from '@/components/TagPicker';
 import { Button, TextField } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAccounts, useCategories } from '@/api/ledger';
+import { useTags } from '@/api/tag';
 import type { TransactionCreate, TransactionType } from '@/domain/ledger';
 import type { Visibility } from '@/domain/types';
 
@@ -32,6 +34,7 @@ export type TransactionInitial = {
   memo?: string;
   occurredAt?: string;
   collectionId?: number | null;
+  tags?: string[];
 };
 
 export function TransactionForm({
@@ -58,6 +61,8 @@ export function TransactionForm({
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? 'PRIVATE');
   const [memo, setMemo] = useState(initial?.memo ?? '');
   const [collectionId, setCollectionId] = useState<number | null>(initial?.collectionId ?? null);
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const [tagsInitialized, setTagsInitialized] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [occurredAt] = useState(() => initial?.occurredAt ?? new Date().toISOString());
   // 유형이 사용자 조작으로 바뀌었는지 — 초기 prefill 시점엔 계좌/카테고리를 지우지 않도록 가드
@@ -65,6 +70,21 @@ export function TransactionForm({
 
   const accountsQ = useAccounts();
   const categoriesQ = useCategories(type === 'TRANSFER' ? undefined : type);
+  const tagsQ = useTags();
+
+  // 편집 시 initial.tags(이름 배열)를 태그 목록 로드 후 id 로 매칭해 한 번만 초기 선택한다.
+  const initialTagIds = useMemo(() => {
+    if (!initial?.tags || !tagsQ.data) return [];
+    const byName = new Map(tagsQ.data.map((t) => [t.name, t.id]));
+    return initial.tags.map((name) => byName.get(name)).filter((id): id is number => id != null);
+  }, [initial?.tags, tagsQ.data]);
+
+  useEffect(() => {
+    if (!tagsInitialized && tagsQ.data) {
+      setSelectedTagIds(initialTagIds);
+      setTagsInitialized(true);
+    }
+  }, [tagsInitialized, tagsQ.data, initialTagIds]);
 
   useEffect(() => {
     if (!typeTouched) return;
@@ -110,6 +130,7 @@ export function TransactionForm({
         occurredAt,
         memo: memo.trim() ? memo.trim() : null,
         collectionId,
+        tagIds: selectedTagIds,
       });
     } catch (e) {
       setFormError(e instanceof Error ? e.message : '저장에 실패했습니다.');
@@ -174,6 +195,10 @@ export function TransactionForm({
 
         <Field label="묶음 (선택, 일정에서 생성)">
           <CollectionPicker value={collectionId} onChange={setCollectionId} allowCreate={false} />
+        </Field>
+
+        <Field label="태그 (선택)">
+          <TagPicker value={selectedTagIds} onChange={setSelectedTagIds} />
         </Field>
 
         {formError && <Text style={{ color: theme.danger, fontSize: 14 }}>{formError}</Text>}

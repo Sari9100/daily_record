@@ -15,7 +15,7 @@ import java.util.List;
  * 거래 생성/수정 요청.
  *
  * <p>서버 결정 값(family_id, settlement_status)은 받지 않는다. visibility 는 PRIVATE/PARENTS/FAMILY 만(서비스 검증).
- * collectionId 는 alive 검증 후 연결. tagIds 는 tag 도메인 구현 시 추가(현재 미지원).
+ * collectionId 는 alive 검증 후 연결. tagIds 는 alive 검증 후 TransactionTag 로 동기화된다(TransactionService 참고).
  */
 public record TransactionRequest(
         @NotNull TransactionType transactionType,
