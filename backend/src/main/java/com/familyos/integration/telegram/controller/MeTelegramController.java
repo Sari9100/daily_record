@@ -2,6 +2,8 @@ package com.familyos.integration.telegram.controller;
 
 import com.familyos.common.web.ApiResponse;
 import com.familyos.integration.telegram.dto.TelegramLinkRequest;
+import com.familyos.integration.telegram.dto.TelegramSendRequest;
+import com.familyos.integration.telegram.service.TelegramSenderService;
 import com.familyos.integration.telegram.service.TelegramService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -18,9 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class MeTelegramController {
 
     private final TelegramService telegramService;
+    private final TelegramSenderService senderService;
 
-    public MeTelegramController(TelegramService telegramService) {
+    public MeTelegramController(TelegramService telegramService, TelegramSenderService senderService) {
         this.telegramService = telegramService;
+        this.senderService = senderService;
     }
 
     @PostMapping
@@ -32,6 +36,14 @@ public class MeTelegramController {
     @DeleteMapping
     public ApiResponse<Void> unlink() {
         telegramService.unlink();
+        return ApiResponse.ok();
+    }
+
+    /** 본인 개인 텔레그램 계정으로 Hermes 봇과의 대화방에 메시지 발신(스탠바이 대시보드
+     *  TelegramSendWidget 용 — features/03_phase2_telegram_send_design.md 참고). */
+    @PostMapping("/send")
+    public ApiResponse<Void> send(@Valid @RequestBody TelegramSendRequest request) {
+        senderService.send(request.text());
         return ApiResponse.ok();
     }
 }

@@ -43,6 +43,16 @@ services:
     restart: always
     networks: [stock-network-v2]
 
+  family-os-telegram-sender:
+    build: ./telegram-sender
+    container_name: family-os-telegram-sender
+    env_file: .env
+    restart: always
+    networks: [stock-network-v2]
+    # 호스트 포트 노출 없음 — family-os-api만 내부 DNS(family-os-telegram-sender:3000)로 호출.
+    # 세션 문자열이라는 가장 민감한 비밀값을 다루므로 family-os-mcp(Hermes가 호출하는
+    # 프로세스)와 완전히 분리된 별도 컨테이너다(features/03_phase2_telegram_send_design.md §2).
+
 networks:
   stock-network-v2:
     external: true

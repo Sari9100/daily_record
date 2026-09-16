@@ -17,3 +17,13 @@ export function useTelegramUnlink() {
     mutationFn: () => api.delete('/me/telegram').then(() => undefined),
   });
 }
+
+/** 본인 개인 텔레그램 계정으로 Hermes 봇과의 대화방에 메시지 발신(스탠바이 대시보드 전용). */
+export function useSendTelegramMessage() {
+  return useMutation({
+    mutationFn: async (text: string) => {
+      const res = await api.post<ApiResponse<void>>('/me/telegram/send', { text });
+      if (!res.data.success) throw new Error(res.data.error?.message ?? '메시지 전송에 실패했습니다.');
+    },
+  });
+}

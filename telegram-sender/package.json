@@ -1,0 +1,23 @@
+{
+  "name": "family-os-telegram-sender",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "본인 텔레그램 계정(MTProto)으로 Hermes 봇과의 개인 대화방에 메시지를 발신하는 전용 서비스. family-os-mcp와 완전히 분리(세션 문자열 격리 목적).",
+  "scripts": {
+    "start": "tsx src/server.ts",
+    "login": "tsx scripts/login.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "telegram": "^2.26.16"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.0.0",
+    "input": "^1.0.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

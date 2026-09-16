@@ -2,6 +2,7 @@ package com.familyos.common.security;
 
 import com.familyos.integration.google.GoogleProperties;
 import com.familyos.integration.telegram.HermesProperties;
+import com.familyos.integration.telegram.TelegramSenderProperties;
 import com.familyos.integration.telegram.security.HermesServiceTokenFilter;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -36,7 +37,7 @@ import java.util.List;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({JwtProperties.class, HermesProperties.class, GoogleProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, HermesProperties.class, GoogleProperties.class, TelegramSenderProperties.class})
 public class SecurityConfig {
 
     private final RestAuthenticationEntryPoint authenticationEntryPoint;

@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ClockWidget } from '@/components/standby/ClockWidget';
 import { ScheduleWidget } from '@/components/standby/ScheduleWidget';
+import { TelegramSendWidget } from '@/components/standby/TelegramSendWidget';
 import { TodoWidget } from '@/components/standby/TodoWidget';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -34,6 +35,7 @@ export default function StandbyScreen() {
         </View>
         <View style={styles.column}>
           <ScheduleWidget />
+          <TelegramSendWidget />
         </View>
       </View>
     </SafeAreaView>
