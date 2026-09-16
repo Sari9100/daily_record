@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useRouter, useSegments, usePathname } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -9,12 +9,35 @@ import { StatusBar } from 'expo-status-bar';
 import { queryClient } from '@/lib/query';
 import { useAuthStore } from '@/store/auth';
 import { bootstrapSession } from '@/api/session';
+import { saveRefreshToken } from '@/lib/storage';
+
+/**
+ * router.replace() 는 실제 브라우저 URL(window.location.pathname) 갱신을 비동기로 반영한다
+ * (다음 틱 이후 — 호출 직후에는 아직 이전 경로다, 직접 재현 확인). lib/storage.ts 의
+ * /standby 경로 판정은 window.location.pathname 을 직접 읽으므로, 경로가 실제로 target 과
+ * 일치할 때까지 짧게 폴링한 뒤 저장한다(최대 20회 × 50ms = 1초, 실제로는 보통 한두 틱
+ * 안에 갱신됨).
+ */
+function saveRefreshTokenAfterRouteSettles(target: string, refreshToken: string, attemptsLeft = 20): void {
+  if (typeof window === 'undefined') {
+    void saveRefreshToken(refreshToken);
+    return;
+  }
+  if (window.location.pathname === target || attemptsLeft <= 0) {
+    void saveRefreshToken(refreshToken);
+    return;
+  }
+  setTimeout(() => saveRefreshTokenAfterRouteSettles(target, refreshToken, attemptsLeft - 1), 50);
+}
 
 /** 인증 상태에 따라 로그인/메인을 가르는 게이트. */
 function AuthGate() {
   const status = useAuthStore((s) => s.status);
   const segments = useSegments();
   const router = useRouter();
+  const pathname = usePathname();
+  // 로그인 전 가려던 경로(예: /standby)를 기억해뒀다가 로그인 성공 시 그곳으로 돌려보낸다.
+  const intendedPathRef = useRef<Parameters<typeof router.replace>[0] | null>(null);
 
   useEffect(() => {
     void bootstrapSession();
@@ -26,11 +49,25 @@ function AuthGate() {
     }
     const inLogin = segments[0] === 'login';
     if (status === 'authenticated' && inLogin) {
-      router.replace('/');
+      const target = intendedPathRef.current;
+      intendedPathRef.current = null;
+      const finalTarget = target && target !== '/login' ? target : '/';
+      router.replace(finalTarget);
+      // StandbyScreen 자체의 useEffect는 Zustand 상태 변경이 라우트 전환보다 먼저
+      // 감지돼(화면이 백그라운드에 프리즈된 채로 있다가) 너무 이른 시점에 실행되므로
+      // 타이밍을 신뢰할 수 없었다(직접 재현 확인) — 대신 여기서 라우트가 실제로 정착된
+      // 뒤 재저장한다.
+      const refreshToken = useAuthStore.getState().refreshToken;
+      if (refreshToken) {
+        // 이 앱에서 intendedPathRef/finalTarget 은 항상 pathname 문자열(또는 '/', '/login')
+        // 뿐이다 — expo-router 의 Href 타입은 객체 형태도 허용하지만 여기선 쓰지 않는다.
+        saveRefreshTokenAfterRouteSettles(finalTarget as string, refreshToken);
+      }
     } else if (status === 'unauthenticated' && !inLogin) {
+      intendedPathRef.current = pathname as Parameters<typeof router.replace>[0];
       router.replace('/login');
     }
-  }, [status, segments, router]);
+  }, [status, segments, router, pathname]);
 
   if (status === 'loading') {
     return (
