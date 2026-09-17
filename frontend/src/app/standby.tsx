@@ -9,8 +9,8 @@ import { saveRefreshToken } from '@/lib/storage';
 
 /** 목업 원본 비율(가로 거치 전제 — features/05_standby_redesign_carousel.md §0 결정 1). */
 const STAGE_RATIO = 812 / 375;
-const LEFT_ORDER = ['clock', 'calendar', 'schedule', 'todo', 'telegram'];
-const RIGHT_ORDER = ['schedule', 'todo', 'telegram', 'clock', 'calendar'];
+const LEFT_ORDER = ['calendar', 'clock'];
+const RIGHT_ORDER = ['schedule', 'todo', 'telegram'];
 
 export default function StandbyScreen() {
   const refreshToken = useAuthStore((s) => s.refreshToken);
