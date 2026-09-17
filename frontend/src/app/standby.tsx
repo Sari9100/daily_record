@@ -1,49 +1,63 @@
-import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useState } from 'react';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 
-import { ClockWidget } from '@/components/standby/ClockWidget';
-import { ScheduleWidget } from '@/components/standby/ScheduleWidget';
-import { TelegramSendWidget } from '@/components/standby/TelegramSendWidget';
-import { TodoWidget } from '@/components/standby/TodoWidget';
-import { Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { StandbyColors } from '@/components/standby/theme';
+import { WidgetCarousel } from '@/components/standby/WidgetCarousel';
+import { WidgetFor } from '@/components/standby/WidgetFor';
 import { useAuthStore } from '@/store/auth';
 import { saveRefreshToken } from '@/lib/storage';
 
-export default function StandbyScreen() {
-  const theme = useTheme();
-  const refreshToken = useAuthStore((s) => s.refreshToken);
+/** 목업 원본 비율(가로 거치 전제 — features/05_standby_redesign_carousel.md §0 결정 1). */
+const STAGE_RATIO = 812 / 375;
+const LEFT_ORDER = ['clock', 'calendar', 'schedule', 'todo', 'telegram'];
+const RIGHT_ORDER = ['schedule', 'todo', 'telegram', 'clock', 'calendar'];
 
-  // 이 화면 마운트 시점에 이미 인증돼 있는 경우(예: localStorage에 저장된 토큰으로 부팅
-  // 시 복구된 경우) 대비용 보정 — /login에서 돌아오는 주 경로의 저장은 app/_layout.tsx의
-  // AuthGate가 라우트 전환 직후(경로가 실제로 확정된 시점) 담당한다. 자세한 이유는
-  // _layout.tsx 주석 참고 — 이 화면 자체의 렌더 시점은 라우트 전환보다 먼저 일어날 수
-  // 있어 타이밍을 신뢰할 수 없었다.
+export default function StandbyScreen() {
+  const refreshToken = useAuthStore((s) => s.refreshToken);
+  const { width, height } = useWindowDimensions();
+  const [leftIndex, setLeftIndex] = useState(0);
+  const [rightIndex, setRightIndex] = useState(0);
+
+  // 로그인이 다른 경로에서 이뤄진 뒤 이 화면으로 넘어온 경우를 대비한 보정(Phase 1과 동일 —
+  // 주 저장 경로는 app/_layout.tsx의 AuthGate가 담당, 여기는 백업용).
   useEffect(() => {
     if (refreshToken) {
       void saveRefreshToken(refreshToken);
     }
   }, [refreshToken]);
 
+  const stageWidth = Math.min(width, height * STAGE_RATIO);
+  const stageHeight = stageWidth / STAGE_RATIO;
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
-      <View style={styles.row}>
-        <View style={styles.column}>
-          <ClockWidget />
-          <TodoWidget />
-        </View>
-        <View style={styles.column}>
-          <ScheduleWidget />
-          <TelegramSendWidget />
-        </View>
+    <View style={styles.safe}>
+      <View style={[styles.stage, { width: stageWidth, height: stageHeight }]}>
+        <WidgetCarousel
+          order={LEFT_ORDER}
+          index={leftIndex}
+          onIndexChange={setLeftIndex}
+          excludeKind={RIGHT_ORDER[rightIndex] ?? null}
+          side="left"
+          height={stageHeight}
+          renderWidget={(kind) => <WidgetFor kind={kind} />}
+        />
+        <View style={styles.divider} />
+        <WidgetCarousel
+          order={RIGHT_ORDER}
+          index={rightIndex}
+          onIndexChange={setRightIndex}
+          excludeKind={LEFT_ORDER[leftIndex] ?? null}
+          side="right"
+          height={stageHeight}
+          renderWidget={(kind) => <WidgetFor kind={kind} />}
+        />
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  row: { flex: 1, flexDirection: 'row', padding: Spacing.two, gap: Spacing.two },
-  column: { flex: 1, gap: Spacing.two },
+  safe: { flex: 1, backgroundColor: StandbyColors.background, alignItems: 'center', justifyContent: 'center' },
+  stage: { flexDirection: 'row', backgroundColor: StandbyColors.background },
+  divider: { width: 1, backgroundColor: StandbyColors.divider, marginVertical: 26 },
 });
