@@ -1,23 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { endOfMonth, format, startOfMonth } from 'date-fns';
+import { useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { endOfMonth, startOfMonth } from 'date-fns';
 
 import { MonthGrid } from '@/components/calendar/MonthGrid';
+import { MonthNav } from '@/components/calendar/MonthNav';
 import { useSchedules } from '@/api/schedule';
+import { useStandbyStore } from '@/store/standby';
 import { StandbyColors } from './theme';
 
-/** 월간 캘린더(읽기 전용) — 오늘 날짜가 항상 선택 표시된다. 날짜 탭은 무시(상세 진입 없음). */
+/** 월간 캘린더 — 날짜 선택/월 이동 가능(store 경유), 일정 점(주황)/할일 점(파란) 표시. */
 export function CalendarWidget() {
-  const [month, setMonth] = useState(() => new Date());
-
-  useEffect(() => {
-    const timer = setInterval(() => setMonth(new Date()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const viewMonth = useStandbyStore((s) => s.viewMonth);
+  const selectedDate = useStandbyStore((s) => s.selectedDate);
+  const selectDate = useStandbyStore((s) => s.selectDate);
+  const setViewMonth = useStandbyStore((s) => s.setViewMonth);
+  const resetToToday = useStandbyStore((s) => s.resetToToday);
 
   const range = useMemo(
-    () => ({ from: startOfMonth(month).toISOString(), to: endOfMonth(month).toISOString() }),
-    [month],
+    () => ({ from: startOfMonth(viewMonth).toISOString(), to: endOfMonth(viewMonth).toISOString() }),
+    [viewMonth],
   );
   const { data } = useSchedules(range);
 
@@ -26,22 +27,32 @@ export function CalendarWidget() {
     for (const s of data ?? []) {
       const key = s.allDay ? s.startDate : s.startedAt?.slice(0, 10);
       if (!key) continue;
-      (map[key] ??= []).push({ color: StandbyColors.accent });
+      if (s.scheduleType === 'EVENT') {
+        (map[key] ??= []).push({ color: StandbyColors.accent });
+      } else if (!s.isDone) {
+        (map[key] ??= []).push({ color: StandbyColors.info });
+      }
     }
     return map;
   }, [data]);
 
-  const todayStr = format(new Date(), 'yyyy-MM-dd');
-
   return (
     <View style={styles.wrap}>
-      <Text style={styles.header}>{format(month, 'yyyy년 M월')}</Text>
-      <MonthGrid month={month} markersByDate={markersByDate} selectedDate={todayStr} onSelectDate={() => {}} />
+      <MonthNav
+        month={viewMonth}
+        onMonthChange={setViewMonth}
+        right={
+          <Pressable onPress={resetToToday} hitSlop={8}>
+            <Text style={styles.todayLabel}>오늘</Text>
+          </Pressable>
+        }
+      />
+      <MonthGrid month={viewMonth} markersByDate={markersByDate} selectedDate={selectedDate} onSelectDate={selectDate} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, gap: 8 },
-  header: { fontSize: 14, fontWeight: '700', color: StandbyColors.text },
+  wrap: { flex: 1, gap: 4 },
+  todayLabel: { fontSize: 13, fontWeight: '600', color: StandbyColors.accent },
 });

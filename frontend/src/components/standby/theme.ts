@@ -14,4 +14,5 @@ export const StandbyColors = {
   accent: '#E86F4A',
   success: '#5FA88A',
   danger: '#E2574C',
+  info: '#5B8DEF',
 } as const;
