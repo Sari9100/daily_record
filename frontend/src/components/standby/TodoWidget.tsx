@@ -23,7 +23,7 @@ export function TodoWidget() {
     const d = parseISO(selectedDate);
     return { from: startOfDay(d).toISOString(), to: endOfDay(d).toISOString() };
   }, [selectedDate]);
-  const { data, isLoading } = useSchedules(range);
+  const { data, isLoading } = useSchedules(range, { refetchInterval: 30_000, refetchOnWindowFocus: true });
   const todos = useMemo(
     () => (data ?? []).filter((s) => s.scheduleType === 'TODO' || s.scheduleType === 'REMINDER'),
     [data],
@@ -36,7 +36,7 @@ export function TodoWidget() {
     const yesterday = subDays(startOfDay(new Date()), 1);
     return { from: subDays(yesterday, 29).toISOString(), to: endOfDay(yesterday).toISOString() };
   }, []);
-  const { data: overdueData } = useSchedules(overdueRange, { enabled: isToday });
+  const { data: overdueData } = useSchedules(overdueRange, { enabled: isToday, refetchInterval: 30_000, refetchOnWindowFocus: true });
   const overdue = useMemo(
     () =>
       (overdueData ?? []).filter(

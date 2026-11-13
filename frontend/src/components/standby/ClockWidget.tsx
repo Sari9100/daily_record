@@ -25,7 +25,7 @@ export function ClockWidget() {
     () => ({ from: startOfDay(now).toISOString(), to: endOfDay(now).toISOString() }),
     [now],
   );
-  const { data } = useSchedules(range);
+  const { data } = useSchedules(range, { refetchInterval: 5 * 60_000, refetchOnWindowFocus: true });
   const nextInfo = useMemo(() => findNextOrCurrentEvent(data ?? [], now), [data, now]);
 
   const [phase, setPhase] = useState<TimerPhase>('idle');

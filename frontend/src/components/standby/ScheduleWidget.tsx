@@ -36,7 +36,7 @@ export function ScheduleWidget() {
     const d = parseISO(selectedDate);
     return { from: startOfDay(d).toISOString(), to: endOfDay(d).toISOString() };
   }, [selectedDate]);
-  const { data, isLoading } = useSchedules(range);
+  const { data, isLoading } = useSchedules(range, { refetchInterval: 5 * 60_000, refetchOnWindowFocus: true });
 
   const events = useMemo(() => {
     const list = (data ?? []).filter((s) => s.scheduleType === 'EVENT');

@@ -20,7 +20,7 @@ export function CalendarWidget() {
     () => ({ from: startOfMonth(viewMonth).toISOString(), to: endOfMonth(viewMonth).toISOString() }),
     [viewMonth],
   );
-  const { data } = useSchedules(range);
+  const { data } = useSchedules(range, { refetchInterval: 5 * 60_000, refetchOnWindowFocus: true });
 
   const markersByDate = useMemo(() => {
     const map: Record<string, { color: string }[]> = {};

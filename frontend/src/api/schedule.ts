@@ -19,11 +19,16 @@ async function fetchSchedules(params: ScheduleListParams): Promise<Schedule[]> {
   return res.data.data;
 }
 
-export function useSchedules(params: ScheduleListParams, options?: { enabled?: boolean }) {
+export function useSchedules(
+  params: ScheduleListParams,
+  options?: { enabled?: boolean; refetchInterval?: number; refetchOnWindowFocus?: boolean },
+) {
   return useQuery({
     queryKey: ['schedules', params],
     queryFn: () => fetchSchedules(params),
     enabled: options?.enabled,
+    refetchInterval: options?.refetchInterval,
+    refetchOnWindowFocus: options?.refetchOnWindowFocus,
   });
 }
 
