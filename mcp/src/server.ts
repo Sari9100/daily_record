@@ -64,11 +64,29 @@ function buildServer(tg: string): McpServer {
         visibility: z.enum(["PRIVATE", "PARENTS", "FAMILY"]),
         occurredAt: z.string().describe("ISO-8601 UTC"),
         memo: z.string().optional(),
+        tagIds: z.array(z.number()).optional().describe("태그 ID 목록(기존 태그 참조, alive 검증은 백엔드가 수행)"),
       },
     },
     async (args) =>
       ok(await callApi("POST", "/integrations/telegram/transactions", {
         body: { telegramUserId: tgNum, transaction: args },
+      })),
+  );
+
+  server.registerTool(
+    "ledger_search",
+    {
+      description: "가계부 거래 전체기간 검색(memo 자유텍스트 부분일치). 통계가 아닌 개별 거래 목록(최신순 최대 20건) 반환.",
+      inputSchema: {
+        q: z.string().describe("memo 부분일치 검색어(대소문자 무시)"),
+        from: z.string().optional().describe("ISO-8601 UTC"),
+        to: z.string().optional().describe("ISO-8601 UTC"),
+        scope: z.string().optional(),
+      },
+    },
+    async (a) =>
+      ok(await callApi("GET", "/integrations/telegram/transactions", {
+        query: { telegramUserId: tg, ...a },
       })),
   );
 

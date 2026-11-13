@@ -105,6 +105,17 @@ public class TelegramService {
         return actingAs(telegramUserId, () -> statisticsService.statistics(from, to, scope));
     }
 
+    /**
+     * Hermes 조회(거래 검색, 개별 목록). memo 자유텍스트 부분일치(대소문자 무시).
+     * 통계({@link #statistics})와 달리 개별 거래(날짜/금액/memo)를 그대로 반환한다.
+     * 최대 20건(최신순) — 페이지네이션은 Hermes 사용성상 불필요하다고 판단, 생략.
+     */
+    public List<TransactionResponse> searchTransactions(Long telegramUserId, String q, @Nullable Instant from,
+                                                         @Nullable Instant to, @Nullable String scope) {
+        return actingAs(telegramUserId, () ->
+                transactionService.list(from, to, null, null, null, scope, q, 0, 20).content());
+    }
+
     /** Hermes 조회(통합 타임라인). "오늘 타임라인" 등. */
     public TimelineResponse timeline(Long telegramUserId, @Nullable LocalDate date,
                                      @Nullable LocalDate from, @Nullable LocalDate to) {

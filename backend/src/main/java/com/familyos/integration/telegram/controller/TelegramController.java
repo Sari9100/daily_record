@@ -55,6 +55,17 @@ public class TelegramController {
         return ApiResponse.ok(telegramService.statistics(telegramUserId, from, to, scope));
     }
 
+    /** 거래 검색(개별 목록, memo 자유텍스트). 예: "스타벅스 거래 찾아줘". 통계가 아닌 목록. */
+    @GetMapping("/transactions")
+    public ApiResponse<List<TransactionResponse>> searchTransactions(
+            @RequestParam Long telegramUserId,
+            @RequestParam String q,
+            @RequestParam(required = false) @Nullable Instant from,
+            @RequestParam(required = false) @Nullable Instant to,
+            @RequestParam(required = false) @Nullable String scope) {
+        return ApiResponse.ok(telegramService.searchTransactions(telegramUserId, q, from, to, scope));
+    }
+
     /** 통합 타임라인. 예: "오늘 타임라인" → date, "이번 주" → from/to (날짜). */
     @GetMapping("/timeline")
     public ApiResponse<TimelineResponse> timeline(
