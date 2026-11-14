@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { format, parseISO } from 'date-fns';
 
 import { Button, TextField } from '@/components/ui';
-import { useHermesMessages, useSendHermesChat } from '@/api/hermesChat';
+import { useHermesMessages, useSendHermesChat, type HermesMessage } from '@/api/hermesChat';
 import { useStandbyStore } from '@/store/standby';
 import { StandbyColors } from './theme';
 
@@ -27,6 +27,14 @@ export function HermesChatWidget() {
   const [text, setText] = useState('');
   const scrollRef = useRef<ScrollView>(null);
 
+  // useHermesMessages의 쿼리키가 lastSeenMessageId(afterId)에 묶여 있어, 새 배치를
+  // "본 것으로" 표시하고 나면 그 직후부터는 다음 afterId 기준 빈 배열이 돌아온다 — 즉
+  // data를 그대로 렌더링하면 방금 도착한 메시지가 화면에 뜨자마자 다음 쿼리로 가려진다
+  // (라이브 검증에서 실측 확인: 실제 전송→Hermes 응답까지 API는 정상 왕복했지만 화면엔
+  // 전혀 안 보였음). 그래서 배치가 들어올 때마다 로컬 누적 리스트에 합쳐 보여준다 —
+  // afterId 자체는 "중복 재조회 방지용 커서"로만 쓰고, 화면 표시는 별도로 누적한다.
+  const [messages, setMessages] = useState<HermesMessage[]>([]);
+
   useEffect(() => {
     if (draftText !== null) {
       setText(draftText);
@@ -36,18 +44,26 @@ export function HermesChatWidget() {
 
   useEffect(() => {
     if (data && data.length > 0) {
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        const merged = [...prev, ...data.filter((m) => !seen.has(m.id))];
+        return merged;
+      });
       markSeen(Math.max(...data.map((m) => m.id)));
       scrollRef.current?.scrollToEnd({ animated: true });
     }
   }, [data, markSeen]);
-
-  const messages = useMemo(() => data ?? [], [data]);
 
   const send = async () => {
     const trimmed = text.trim();
     if (!trimmed) return;
     try {
       const { messageId } = await sendMut.mutateAsync(trimmed);
+      // markSent()가 lastSeenMessageId를 이 메시지의 id로 올려버리므로(= afterId 커서가
+      // 이 id를 제외하고 전진), 이후 폴링은 이 메시지 자체를 다시 돌려주지 않는다(exclusive
+      // afterId). 그래서 내가 보낸 말풍선은 낙관적으로 직접 추가해둔다 — Hermes의 응답은
+      // id가 더 크므로 정상적으로 폴링에 걸려 위 useEffect가 누적해준다.
+      setMessages((prev) => [...prev, { id: messageId, text: trimmed, fromMe: true, sentAt: new Date().toISOString() }]);
       markSent(messageId);
       setText('');
     } catch {
