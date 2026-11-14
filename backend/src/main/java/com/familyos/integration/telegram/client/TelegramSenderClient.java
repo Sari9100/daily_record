@@ -2,6 +2,7 @@ package com.familyos.integration.telegram.client;
 
 import com.familyos.common.error.BusinessException;
 import com.familyos.integration.telegram.TelegramSenderProperties;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -10,6 +11,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -32,18 +34,43 @@ public class TelegramSenderClient {
         this.props = props;
     }
 
-    public void send(String text) {
+    public long send(String text) {
         try {
-            restClient.post()
+            SendResult result = restClient.post()
                     .uri(props.baseUrl() + "/send")
                     .header("X-Service-Token", props.serviceToken())
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("text", text))
                     .retrieve()
-                    .toBodilessEntity();
+                    .body(SendResult.class);
+            return result != null ? result.messageId() : 0L;
         } catch (RestClientResponseException e) {
             throw new BusinessException("텔레그램 발신 실패: " + e.getStatusCode().value());
         }
+    }
+
+    /** afterId(exclusive) 이후 도착한 메시지를 시간순으로 조회. */
+    public List<TelegramMessage> fetchMessages(long afterId) {
+        try {
+            MessagesResult result = restClient.get()
+                    .uri(props.baseUrl() + "/messages?afterId=" + afterId)
+                    .header("X-Service-Token", props.serviceToken())
+                    .retrieve()
+                    .body(MessagesResult.class);
+            return result != null && result.messages() != null ? result.messages() : List.of();
+        } catch (RestClientResponseException e) {
+            throw new BusinessException("텔레그램 메시지 조회 실패: " + e.getStatusCode().value());
+        }
+    }
+
+    private record SendResult(boolean success, long messageId) {
+    }
+
+    private record MessagesResult(boolean success, @Nullable List<TelegramMessage> messages) {
+    }
+
+    /** telegram-sender가 반환하는 메시지 1건. */
+    public record TelegramMessage(long id, String text, boolean fromMe, String sentAt) {
     }
 
     private static ClientHttpRequestFactory timeoutRequestFactory() {

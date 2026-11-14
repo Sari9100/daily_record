@@ -16,6 +16,17 @@ type StandbyState = {
   selectDate: (date: string) => void;
   setViewMonth: (month: Date) => void;
   resetToToday: () => void;
+
+  /** 다음 전송 때 afterId로 사용할, 지금까지 조회한 가장 최근 메시지 id. */
+  lastSeenMessageId: number;
+  /** 응답을 기다리는 중인지(2초 폴링 vs 30초 폴링 전환용). */
+  waitingForReply: boolean;
+  /** 길게 누르기로 Hermes 입력창에 채울 초안 텍스트(없으면 null). */
+  draftText: string | null;
+
+  markSent: (messageId: number) => void;
+  markSeen: (latestId: number) => void;
+  setDraftText: (text: string | null) => void;
 };
 
 let returnTimer: ReturnType<typeof setTimeout> | null = null;
@@ -54,4 +65,15 @@ export const useStandbyStore = create<StandbyState>((set, get) => ({
     clearReturnTimer();
     set({ selectedDate: todayStr(), viewMonth: new Date() });
   },
+
+  lastSeenMessageId: 0,
+  waitingForReply: false,
+  draftText: null,
+
+  markSent: (messageId) => set({ lastSeenMessageId: messageId, waitingForReply: true }),
+  markSeen: (latestId) => set((state) => ({
+    lastSeenMessageId: Math.max(state.lastSeenMessageId, latestId),
+    waitingForReply: false,
+  })),
+  setDraftText: (draftText) => set({ draftText }),
 }));

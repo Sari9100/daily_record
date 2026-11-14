@@ -14,7 +14,7 @@ import { useStandbyStore } from '@/store/standby';
 /** 목업 원본 비율(가로 거치 전제 — features/05_standby_redesign_carousel.md §0 결정 1). */
 const STAGE_RATIO = 812 / 375;
 const LEFT_ORDER = ['calendar', 'clock'];
-const RIGHT_ORDER = ['schedule', 'todo', 'telegram'];
+const RIGHT_ORDER = ['schedule', 'todo', 'hermes'];
 /** 자정이 지났는지 1분마다 확인(초 단위로 더 촘촘히 볼 필요 없음 — 날짜 갱신은 민감하지 않음). */
 const MIDNIGHT_CHECK_MS = 60_000;
 
