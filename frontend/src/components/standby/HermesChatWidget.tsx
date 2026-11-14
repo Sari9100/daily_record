@@ -88,6 +88,7 @@ export function HermesChatWidget() {
         onChangeText={(v) => setText(v.slice(0, MAX_LENGTH))}
         placeholder="예) 오늘 일정 알려줘"
         multiline
+        blurOnSubmit
         onSubmitEditing={send}
       />
       <View style={styles.row}>
