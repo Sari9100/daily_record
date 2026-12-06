@@ -1,12 +1,12 @@
 import { type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Spacing } from '@/constants/theme';
+import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { useTheme } from '@/hooks/use-theme';
 
 const PANEL_WIDTH = 440;
-const WIDE_BREAKPOINT = 700;
 
 /**
  * 거래입력/일정등록처럼 목록 화면 위에 얹는 폼을 우측 슬라이드 패널로 보여줄 때 쓰는 레이아웃.
@@ -16,8 +16,7 @@ const WIDE_BREAKPOINT = 700;
  */
 export function SidePanel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
-  const isWide = Platform.OS === 'web' && width >= WIDE_BREAKPOINT;
+  const isWide = useBreakpoint() !== 'mobile';
 
   return (
     <View style={styles.root}>
