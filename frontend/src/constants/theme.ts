@@ -7,6 +7,8 @@ import '@/global.css';
 
 import { Platform } from 'react-native';
 
+import type { MemberColor } from '@/domain/types';
+
 export const Colors = {
   light: {
     text: '#202124',
@@ -52,6 +54,22 @@ export const Radius = {
 } as const;
 
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
+
+/** 구성원 색(S2) — 설정 화면의 색 선택, 가계부 "○○이 씀" 등에서 참조. 라이트/다크별 배경·글자색. */
+export const MemberPalette: Record<MemberColor, { light: { bg: string; text: string }; dark: { bg: string; text: string } }> = {
+  ORANGE: { light: { bg: '#f47230', text: '#0b0b0b' }, dark: { bg: '#e76624', text: '#0b0b0b' } },
+  AMBER: { light: { bg: '#f2a600', text: '#0b0b0b' }, dark: { bg: '#d28e05', text: '#0b0b0b' } },
+  VIOLET: { light: { bg: '#6a4ce2', text: '#ffffff' }, dark: { bg: '#9887ef', text: '#0b0b0b' } },
+  TEAL: { light: { bg: '#00b894', text: '#0b0b0b' }, dark: { bg: '#00a888', text: '#0b0b0b' } },
+  // 임시값 — UX-8에서 확정
+  ROSE: { light: { bg: '#e0588f', text: '#ffffff' }, dark: { bg: '#c94b7d', text: '#ffffff' } },
+  // 임시값 — UX-8에서 확정
+  SKY: { light: { bg: '#2e9fe0', text: '#0b0b0b' }, dark: { bg: '#4aace8', text: '#0b0b0b' } },
+  // 임시값 — UX-8에서 확정
+  LIME: { light: { bg: '#8bc34a', text: '#0b0b0b' }, dark: { bg: '#7cb342', text: '#0b0b0b' } },
+  // 임시값 — UX-8에서 확정
+  BROWN: { light: { bg: '#8d6e52', text: '#ffffff' }, dark: { bg: '#a9805f', text: '#ffffff' } },
+};
 
 export const Fonts = Platform.select({
   ios: {

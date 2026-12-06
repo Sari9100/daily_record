@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import type { ApiResponse } from '@/domain/types';
+import type { ApiResponse, MemberColor } from '@/domain/types';
 
 export type DetailLevel = 'FULL' | 'SUMMARY';
 export type ViewMode = 'INLINE' | 'CALENDAR';
@@ -9,6 +9,10 @@ export type PersonSetting = {
   ledgerDefaultView: ViewMode;
   scheduleDefaultView: ViewMode;
   diaryDefaultView: ViewMode;
+  /** 자녀 전용(S2). 부모 본인에게는 의미 없는 값이지만 응답엔 항상 내려온다. */
+  shareLedgerWithParents: boolean;
+  /** 실제 배정된 색의 참고용 사본. 변경은 `useUpdateMemberColor`(전용 엔드포인트)로만 한다. */
+  memberColor: MemberColor | null;
 };
 
 const DEFAULT_SETTINGS: PersonSetting = {
@@ -16,6 +20,8 @@ const DEFAULT_SETTINGS: PersonSetting = {
   ledgerDefaultView: 'CALENDAR',
   scheduleDefaultView: 'CALENDAR',
   diaryDefaultView: 'CALENDAR',
+  shareLedgerWithParents: true,
+  memberColor: null,
 };
 
 export function useSettings() {
@@ -28,11 +34,14 @@ export function useSettings() {
   });
 }
 
-/** PUT은 설정 전체를 보낸다(부분 업데이트 아님) — 현재 캐시값을 베이스로 변경분만 덮어써 전송. */
+/**
+ * PUT은 설정 전체를 보낸다(부분 업데이트 아님) — 현재 캐시값을 베이스로 변경분만 덮어써 전송.
+ * `memberColor`는 이 엔드포인트가 아니라 전용 `useUpdateMemberColor`로만 바꾼다.
+ */
 export function useUpdateSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (patch: Partial<PersonSetting>) => {
+    mutationFn: async (patch: Partial<Omit<PersonSetting, 'memberColor'>>) => {
       const current = qc.getQueryData<PersonSetting>(['settings']) ?? DEFAULT_SETTINGS;
       const body: PersonSetting = { ...current, ...patch };
       const res = await api.put<ApiResponse<PersonSetting>>('/me/settings', body);
@@ -42,6 +51,27 @@ export function useUpdateSettings() {
     onSuccess: (data) => {
       qc.setQueryData(['settings'], data);
       qc.invalidateQueries({ queryKey: ['schedules'] });
+    },
+  });
+}
+
+/**
+ * 구성원 색 변경(S2, `PUT /me/settings/member-color`). body `{ color: MemberColor | null }`,
+ * null=기본값(자동 배정)으로 초기화. 다른 구성원이 쓰는 색을 고르면 422 `MEMBER_COLOR_TAKEN`
+ * (axios 인터셉터가 `error.message`를 서버 한국어 메시지로 바꿔준다).
+ */
+export function useUpdateMemberColor() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (color: MemberColor | null) => {
+      const res = await api.put<ApiResponse<PersonSetting>>('/me/settings/member-color', { color });
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '색 변경에 실패했습니다.');
+      return res.data.data;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(['settings'], data);
+      // GET /family 의 각 구성원 color 가 바뀌므로 함께 갱신.
+      qc.invalidateQueries({ queryKey: ['family'] });
     },
   });
 }

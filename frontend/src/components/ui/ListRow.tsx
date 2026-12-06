@@ -8,12 +8,15 @@ import { useTheme } from '@/hooks/use-theme';
 export function ListRow({
   title,
   subtitle,
+  leading,
   trailing,
   onPress,
   disabled,
 }: {
   title: string;
   subtitle?: string;
+  /** 제목 앞에 붙는 아이콘 등(카테고리 아이콘 등). */
+  leading?: ReactNode;
   trailing?: ReactNode;
   onPress?: () => void;
   disabled?: boolean;
@@ -21,6 +24,7 @@ export function ListRow({
   const theme = useTheme();
   const content = (
     <View style={styles.row}>
+      {leading}
       <View style={styles.left}>
         <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
           {title}

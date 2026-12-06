@@ -15,14 +15,28 @@ import {
   ViewModeToggle,
   type SearchResultItem,
 } from '@/components/ui';
+import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
 import { MonthGrid } from '@/components/calendar/MonthGrid';
 import { MonthNav } from '@/components/calendar/MonthNav';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useViewMode } from '@/hooks/use-view-mode';
-import { useLinkTransactionsToCollection, useTransactions } from '@/api/ledger';
+import { useLinkTransactionsToCollection, useTransactions, type TransactionListParams } from '@/api/ledger';
 import { useCollections } from '@/api/collection';
+import { useFamilyMembers } from '@/api/schedule';
+import { useAuthStore } from '@/store/auth';
+import type { FamilyMember } from '@/domain/schedule';
 import type { Transaction } from '@/domain/ledger';
+
+/** "전체/내 거래/내 계좌"는 그대로 view 값, 구성원 칩은 `MEMBER:<personId>` 로 인코딩(화면 로컬 상태용). */
+type ViewFilter = 'ALL' | 'WRITTEN_BY_ME' | 'MY_ACCOUNTS' | `MEMBER:${number}`;
+
+function viewFilterToParams(filter: ViewFilter): Pick<TransactionListParams, 'view' | 'memberId'> {
+  if (filter === 'ALL' || filter === 'WRITTEN_BY_ME' || filter === 'MY_ACCOUNTS') {
+    return { view: filter };
+  }
+  return { view: 'MEMBER', memberId: Number(filter.slice('MEMBER:'.length)) };
+}
 
 function amountColor(type: Transaction['transactionType'], theme: ReturnType<typeof useTheme>): string {
   if (type === 'EXPENSE') return theme.danger;
@@ -43,16 +57,27 @@ function accountText(t: Transaction): string {
   return `${t.sourceAccount?.name ?? mask} → ${t.targetAccount?.name ?? mask}`;
 }
 
+/** `createdBy !== 나` 이면 "○○이 씀"을 덧붙인다(색 아바타는 UX-1에서). */
+function writerSuffix(t: Transaction, myPersonId: number | undefined, members: FamilyMember[] | undefined): string {
+  if (t.createdBy == null || t.createdBy === myPersonId) return '';
+  const name = members?.find((m) => m.personId === t.createdBy)?.name;
+  return name ? ` · ${name}이 씀` : '';
+}
+
 function Row({
   t,
   onPress,
   selecting,
   selected,
+  myPersonId,
+  members,
 }: {
   t: Transaction;
   onPress: () => void;
   selecting: boolean;
   selected: boolean;
+  myPersonId: number | undefined;
+  members: FamilyMember[] | undefined;
 }) {
   const theme = useTheme();
   const title = t.category?.name ?? t.memo ?? '(미분류)';
@@ -72,6 +97,7 @@ function Row({
         <Text style={[styles.rowSub, { color: theme.textSecondary }]} numberOfLines={1}>
           {accountText(t)}
           {t.memo && t.category ? ` · ${t.memo}` : ''}
+          {writerSuffix(t, myPersonId, members)}
         </Text>
       </View>
       <View style={styles.rowRight}>
@@ -97,6 +123,23 @@ export default function LedgerScreen() {
   const collectionsQ = useCollections();
   const linkMut = useLinkTransactionsToCollection();
 
+  const me = useAuthStore((s) => s.me);
+  const familyQ = useFamilyMembers();
+  const [viewFilter, setViewFilter] = useState<ViewFilter>('ALL');
+  const viewOptions: ChipOption<ViewFilter>[] = useMemo(() => {
+    const base: ChipOption<ViewFilter>[] = [
+      { value: 'ALL', label: '전체' },
+      { value: 'WRITTEN_BY_ME', label: '내 거래' },
+      { value: 'MY_ACCOUNTS', label: '내 계좌' },
+    ];
+    if (me?.role !== 'PARENT') return base;
+    // 부모는 다른 부모·자녀 구성원 모두를 memberId 로 조회할 수 있다(서버 parseView 기준, 11번 §3 자녀 공개 설정 적용은 서버가 처리).
+    const memberChips = (familyQ.data ?? [])
+      .filter((m) => m.personId !== me.personId)
+      .map((m) => ({ value: `MEMBER:${m.personId}` as ViewFilter, label: m.name }));
+    return [...base, ...memberChips];
+  }, [me, familyQ.data]);
+
   const searchResultsQ = useTransactions({ q: searchQuery, page: 0, size: 50 });
   const searchResults: SearchResultItem[] = useMemo(
     () =>
@@ -115,8 +158,9 @@ export default function LedgerScreen() {
       to: endOfMonth(month).toISOString(),
       page: 0,
       size: 200,
+      ...viewFilterToParams(viewFilter),
     }),
-    [month],
+    [month, viewFilter],
   );
   const { data, isLoading, isError, error, refetch, isRefetching } = useTransactions(params);
   const transactions = data?.content ?? [];
@@ -218,6 +262,10 @@ export default function LedgerScreen() {
         }
       />
 
+      <View style={styles.viewFilterBox}>
+        <ChipGroup options={viewOptions} value={viewFilter} onChange={setViewFilter} />
+      </View>
+
       {viewMode === 'CALENDAR' && (
         <View style={styles.calendarBox}>
           <MonthGrid
@@ -245,7 +293,14 @@ export default function LedgerScreen() {
           data={visibleTransactions}
           keyExtractor={(t) => String(t.id)}
           renderItem={({ item }) => (
-            <Row t={item} onPress={() => openItem(item)} selecting={selecting} selected={selectedIds.has(item.id)} />
+            <Row
+              t={item}
+              onPress={() => openItem(item)}
+              selecting={selecting}
+              selected={selectedIds.has(item.id)}
+              myPersonId={me?.personId}
+              members={familyQ.data}
+            />
           )}
           ItemSeparatorComponent={() => <View style={[styles.sep, { backgroundColor: theme.surfaceMuted }]} />}
           contentContainerStyle={[
@@ -294,6 +349,7 @@ export default function LedgerScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  viewFilterBox: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
   calendarBox: { paddingHorizontal: Spacing.two, paddingBottom: Spacing.two },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.four },
   errorText: { textAlign: 'center', fontSize: 14, lineHeight: 20 },

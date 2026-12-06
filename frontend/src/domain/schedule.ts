@@ -1,4 +1,4 @@
-import type { FamilyRole, Visibility } from './types';
+import type { FamilyRole, MemberColor, Visibility } from './types';
 
 export type ScheduleType = 'EVENT' | 'TODO' | 'REMINDER';
 export type SyncStatus = 'SYNCED' | 'PENDING' | 'CONFLICT' | 'DELETED_REMOTE';
@@ -46,6 +46,8 @@ export type FamilyMember = {
   name: string;
   role: FamilyRole;
   hasAccount: boolean;
+  /** 실제 배정된 구성원 색(S2). 항상 8색 중 하나. */
+  color: MemberColor;
 };
 
 export const SCHEDULE_TYPE_LABEL: Record<ScheduleType, string> = {

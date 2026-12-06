@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ComponentProps, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,6 +21,40 @@ const TYPE_OPTIONS: ChipOption<CategoryType>[] = [
   { value: 'INCOME', label: '수입' },
 ];
 
+type IconName = ComponentProps<typeof Ionicons>['name'];
+
+/** 고정 아이콘 목록(S2). Ionicons `-outline` 이름 중 실존 확인된 것만. */
+const ICON_OPTIONS: IconName[] = [
+  'fast-food-outline',
+  'cafe-outline',
+  'bus-outline',
+  'cart-outline',
+  'medkit-outline',
+  'gift-outline',
+  'school-outline',
+  'home-outline',
+  'cash-outline',
+  'wallet-outline',
+  'briefcase-outline',
+  'phone-portrait-outline',
+  'repeat-outline',
+  'airplane-outline',
+  'paw-outline',
+  'barbell-outline',
+  'game-controller-outline',
+  'sparkles-outline',
+  'trending-up-outline',
+  'shield-checkmark-outline',
+  'document-text-outline',
+  'ribbon-outline',
+  'ellipsis-horizontal-outline',
+];
+
+/** 아이콘 없는 카테고리의 유형별 기본 아이콘(목록 표시용). */
+function defaultIcon(type: CategoryType): IconName {
+  return type === 'EXPENSE' ? 'cash-outline' : 'wallet-outline';
+}
+
 export default function CategoriesScreen() {
   const theme = useTheme();
   const categoriesQ = useCategories();
@@ -32,12 +66,14 @@ export default function CategoriesScreen() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState('');
   const [type, setType] = useState<CategoryType>('EXPENSE');
+  const [icon, setIcon] = useState<IconName | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const openCreate = () => {
     setEditingId(null);
     setName('');
     setType('EXPENSE');
+    setIcon(null);
     setError(null);
     setOpen(true);
   };
@@ -46,6 +82,7 @@ export default function CategoriesScreen() {
     setEditingId(c.id);
     setName(c.name);
     setType(c.type);
+    setIcon((c.icon as IconName | null) ?? null);
     setError(null);
     setOpen(true);
   };
@@ -55,7 +92,7 @@ export default function CategoriesScreen() {
       setError('카테고리 이름을 입력하세요.');
       return;
     }
-    const body = { name: name.trim(), type };
+    const body = { name: name.trim(), type, icon };
     try {
       if (editingId == null) await createMut.mutateAsync(body);
       else await updateMut.mutateAsync({ id: editingId, body });
@@ -92,6 +129,13 @@ export default function CategoriesScreen() {
               subtitle={`${CATEGORY_TYPE_LABEL[item.type]}${item.isSystem ? ' · 기본' : ''}`}
               disabled={item.isSystem}
               onPress={item.isSystem ? undefined : () => openEdit(item)}
+              leading={
+                <Ionicons
+                  name={(item.icon as IconName | null) ?? defaultIcon(item.type)}
+                  size={22}
+                  color={theme.textSecondary}
+                />
+              }
               trailing={
                 item.isSystem ? (
                   <Text style={[styles.systemTag, { color: theme.textMuted }]}>기본</Text>
@@ -114,6 +158,32 @@ export default function CategoriesScreen() {
         <Text style={[styles.label, { color: theme.textSecondary }]}>유형</Text>
         <ChipGroup options={TYPE_OPTIONS} value={type} onChange={setType} />
 
+        <Text style={[styles.label, { color: theme.textSecondary }]}>아이콘</Text>
+        <View style={styles.iconGrid}>
+          <Pressable onPress={() => setIcon(null)} style={styles.iconChipWrap}>
+            <View
+              style={[
+                styles.iconChip,
+                { borderColor: theme.border },
+                icon == null && { borderColor: theme.primary, backgroundColor: theme.primarySurface },
+              ]}>
+              <Text style={{ color: theme.textSecondary, fontSize: 11 }}>없음</Text>
+            </View>
+          </Pressable>
+          {ICON_OPTIONS.map((iconName) => (
+            <Pressable key={iconName} onPress={() => setIcon(iconName)} style={styles.iconChipWrap}>
+              <View
+                style={[
+                  styles.iconChip,
+                  { borderColor: theme.border },
+                  icon === iconName && { borderColor: theme.primary, backgroundColor: theme.primarySurface },
+                ]}>
+                <Ionicons name={iconName} size={20} color={icon === iconName ? theme.primary : theme.textSecondary} />
+              </View>
+            </Pressable>
+          ))}
+        </View>
+
         {error && <Text style={{ color: theme.danger, fontSize: 14, marginTop: 4 }}>{error}</Text>}
 
         <View style={styles.modalActions}>
@@ -132,6 +202,16 @@ const styles = StyleSheet.create({
   emptyBox: { flexGrow: 1 },
   sep: { height: 1 },
   systemTag: { fontSize: 12 },
+  iconGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  iconChipWrap: {},
+  iconChip: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   label: { fontSize: 13, fontWeight: '600', marginTop: 6 },
   modalActions: { flexDirection: 'row', gap: 12, marginTop: 14 },
   flexBtn: { flex: 1 },

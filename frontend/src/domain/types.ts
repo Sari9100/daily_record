@@ -24,6 +24,9 @@ export type PageResponse<T> = {
 
 export type FamilyRole = 'PARENT' | 'CHILD';
 
+/** 구성원 색(S2) — 가계부·일정에서 구성원을 구분하는 용도. 항상 8색 중 하나가 배정된다(`GET /family`). */
+export type MemberColor = 'ORANGE' | 'AMBER' | 'VIOLET' | 'TEAL' | 'ROSE' | 'SKY' | 'LIME' | 'BROWN';
+
 /** 4단계 공개범위 (docs/06). */
 export type Visibility = 'PRIVATE' | 'SHARED_PERSONAL' | 'PARENTS' | 'FAMILY';
 

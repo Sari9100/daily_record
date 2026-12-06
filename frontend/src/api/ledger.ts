@@ -21,6 +21,8 @@ export type TransactionListParams = {
   collectionId?: number;
   scope?: string;
   q?: string;
+  view?: 'ALL' | 'WRITTEN_BY_ME' | 'MY_ACCOUNTS' | 'MEMBER';
+  memberId?: number;
   page?: number;
   size?: number;
 };
@@ -40,15 +42,22 @@ export function useTransactions(params: TransactionListParams) {
   });
 }
 
-/** 단건 GET 엔드포인트가 없어, 편집 화면은 목록 쿼리 캐시에서 거래를 찾아 prefill 한다. */
-export function useCachedTransaction(id: number): Transaction | undefined {
-  const qc = useQueryClient();
-  const queries = qc.getQueriesData<PageResponse<Transaction>>({ queryKey: ['transactions'] });
-  for (const [, data] of queries) {
-    const found = data?.content.find((t) => t.id === id);
-    if (found) return found;
+async function fetchTransaction(id: number): Promise<Transaction> {
+  const res = await api.get<ApiResponse<Transaction>>(`/transactions/${id}`);
+  if (!res.data.data) {
+    throw new Error(res.data.error?.message ?? '거래를 불러오지 못했습니다.');
   }
-  return undefined;
+  return res.data.data;
+}
+
+/** 단건 조회(S2, `GET /transactions/{id}`). 권한 밖이면 404. */
+export function useTransaction(id: number) {
+  return useQuery({
+    queryKey: ['transaction', id],
+    queryFn: () => fetchTransaction(id),
+    enabled: Number.isFinite(id),
+    retry: false,
+  });
 }
 
 export type StatisticsParams = { from?: string; to?: string; scope?: string };
@@ -102,6 +111,7 @@ export function useCreateTransaction() {
     mutationFn: createTransaction,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['transactions'] });
+      qc.invalidateQueries({ queryKey: ['transaction'] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
@@ -121,6 +131,7 @@ export function useUpdateTransaction(id: number) {
     mutationFn: (body: TransactionCreate) => updateTransaction(id, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['transactions'] });
+      qc.invalidateQueries({ queryKey: ['transaction', id] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
@@ -130,8 +141,9 @@ export function useDeleteTransaction() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.delete(`/transactions/${id}`).then(() => undefined),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: ['transactions'] });
+      qc.invalidateQueries({ queryKey: ['transaction', id] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });

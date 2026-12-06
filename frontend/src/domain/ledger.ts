@@ -5,7 +5,7 @@ export type SettlementStatus = 'NONE' | 'PENDING' | 'SETTLED';
 export type CategoryType = 'INCOME' | 'EXPENSE';
 
 export type AccountRef = { id: number; name: string };
-export type CategoryRef = { id: number; name: string };
+export type CategoryRef = { id: number; name: string; icon: string | null };
 
 export type Transaction = {
   id: number;
@@ -13,7 +13,7 @@ export type Transaction = {
   amount: number;
   currency: string;
   category: CategoryRef | null;
-  /** 소유자 본인이 아니면 마스킹(null) — UI 에서 "비공개" 칩. */
+  /** 그 계좌를 볼 수 없는 사람에게는 null — UI 에서 "비공개" 칩. */
   sourceAccount: AccountRef | null;
   targetAccount: AccountRef | null;
   subjectPersonId: number | null;
@@ -23,6 +23,8 @@ export type Transaction = {
   memo: string | null;
   collectionId: number | null;
   tags: string[];
+  createdBy: number | null;
+  canEdit: boolean;
 };
 
 export type AccountUsable = { ok: boolean; reason: string | null };
@@ -51,6 +53,7 @@ export type Category = {
   type: CategoryType;
   parentId: number | null;
   isSystem: boolean;
+  icon: string | null;
 };
 
 /** 거래 생성 요청 (서버 결정값 family_id/settlement_status 제외). */
@@ -90,6 +93,7 @@ export type CategoryCreate = {
   name: string;
   type: CategoryType;
   parentId?: number | null;
+  icon?: string | null;
 };
 
 export const ASSET_TYPE_LABEL: Record<AssetType, string> = {
