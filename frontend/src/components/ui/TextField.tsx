@@ -1,6 +1,6 @@
 import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 
-import { Radius, Spacing } from '@/constants/theme';
+import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 export function TextField({
@@ -14,7 +14,7 @@ export function TextField({
     <View style={styles.field}>
       <Text style={[styles.label, { color: theme.textSecondary }]}>{label}</Text>
       <TextInput
-        style={[styles.input, { borderColor: theme.border, color: theme.text }, style]}
+        style={[styles.input, { backgroundColor: theme.surface, borderColor: theme.ring, color: theme.text }, style]}
         placeholderTextColor={theme.textMuted}
         {...inputProps}
       />
@@ -25,13 +25,13 @@ export function TextField({
 
 const styles = StyleSheet.create({
   field: { gap: Spacing.two },
-  label: { fontSize: 13, fontWeight: '600' },
+  label: { fontSize: 12, fontWeight: '600' },
   input: {
     borderWidth: 1,
-    borderRadius: Radius.md,
+    borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    fontSize: 16,
+    fontSize: 15,
   },
   error: { fontSize: 12 },
 });

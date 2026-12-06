@@ -21,8 +21,12 @@ export function SidePanel({ title, onClose, children }: { title: string; onClose
   return (
     <View style={styles.root}>
       <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: theme.overlay }]} onPress={onClose} />
-      <View style={[styles.panel, { backgroundColor: theme.background, width: isWide ? PANEL_WIDTH : '100%' }]}>
-        <View style={[styles.header, { borderBottomColor: theme.border }]}>
+      <View
+        style={[
+          styles.panel,
+          { backgroundColor: theme.surface, borderLeftColor: theme.grid, width: isWide ? PANEL_WIDTH : '100%' },
+        ]}>
+        <View style={[styles.header, { borderBottomColor: theme.grid }]}>
           <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
           <Pressable onPress={onClose} hitSlop={8}>
             <Ionicons name="close" size={22} color={theme.text} />
@@ -38,6 +42,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end' },
   panel: {
     height: '100%',
+    borderLeftWidth: 1,
     shadowColor: '#000',
     shadowOpacity: 0.15,
     shadowRadius: 12,

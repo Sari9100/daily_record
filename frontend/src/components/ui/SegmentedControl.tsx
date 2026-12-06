@@ -17,14 +17,24 @@ export function SegmentedControl<T extends string>({
 }) {
   const theme = useTheme();
   return (
-    <View style={[styles.track, { backgroundColor: theme.backgroundElement }]}>
+    <View style={[styles.track, { backgroundColor: theme.grid }]}>
       {options.map((opt) => {
         const selected = opt.value === value;
         return (
           <Pressable
             key={opt.value}
             onPress={() => onChange(opt.value)}
-            style={[styles.segment, selected && { backgroundColor: theme.background }]}>
+            style={[
+              styles.segment,
+              selected && {
+                backgroundColor: theme.surface,
+                shadowColor: '#000',
+                shadowOpacity: 0.12,
+                shadowRadius: 2,
+                shadowOffset: { width: 0, height: 1 },
+                elevation: 1,
+              },
+            ]}>
             <Text style={[styles.label, { color: selected ? theme.text : theme.textSecondary, fontWeight: selected ? '700' : '500' }]}>
               {opt.label}
             </Text>
@@ -37,6 +47,6 @@ export function SegmentedControl<T extends string>({
 
 const styles = StyleSheet.create({
   track: { flexDirection: 'row', borderRadius: Radius.md, padding: 3, gap: 2 },
-  segment: { flex: 1, paddingVertical: 8, borderRadius: Radius.sm, alignItems: 'center' },
+  segment: { flex: 1, paddingVertical: 10, paddingHorizontal: 4, borderRadius: Radius.sm, alignItems: 'center' },
   label: { fontSize: 14 },
 });
