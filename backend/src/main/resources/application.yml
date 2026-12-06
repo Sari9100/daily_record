@@ -29,6 +29,8 @@ hermes:
 telegram-sender:
   base-url: ${TELEGRAM_SENDER_BASE_URL:http://family-os-telegram-sender:3000}
   service-token: ${TELEGRAM_SENDER_SERVICE_TOKEN:}
+  # S2(C1, problems/14) — 세션 주인 person.id. 미설정 시 /me/telegram/send, /messages 가 전원 404(안전 기본값)
+  owner-person-id: ${TELEGRAM_SENDER_OWNER_PERSON_ID:}
 
 # 구글 캘린더 연동 (OAuth2). 미설정 시 연동 비활성
 google:
