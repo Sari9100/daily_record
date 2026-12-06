@@ -72,7 +72,7 @@
 
             union all
 
-            <!-- ===== 거래 (visibility PRIVATE/PARENTS/FAMILY) — TRANSFER 포함(피드) ===== -->
+            <!-- ===== 거래 — TRANSFER 포함(피드). 열람 조건은 LedgerAccessFragments.txVisible 한 곳 ===== -->
             select
                 'TRANSACTION' as type,
                 t.id as id,
@@ -82,11 +82,8 @@
                 t.memo as title,
                 t.amount as amount
             from `transaction` t
-            where t.family_id = #{familyId}
-              and t.deleted_at is null
-              and (t.visibility = 'FAMILY'
-                   or (t.visibility = 'PARENTS' and #{isParent} = true)
-                   or (t.visibility = 'PRIVATE' and t.created_by = #{personId}))
+            <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+            where <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
 
             union all
 

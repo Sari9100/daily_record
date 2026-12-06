@@ -12,8 +12,9 @@ import java.util.List;
 /**
  * 거래 응답.
  *
- * <p>결제 계좌(source/target)는 <b>소유자 본인에게만 노출</b> — 타인 개인계좌는 마스킹(null).
- * tags 는 연결된 태그 이름 목록(TransactionTag 조인, TransactionService 참고).
+ * <p>결제 계좌(source/target)는 <b>그 계좌를 볼 수 있는 사람에게만 노출</b>
+ * (S2, {@code LedgerAccessPolicy.canSee} 기준) — 볼 수 없으면 null. tags 는 연결된 태그
+ * 이름 목록(TransactionTag 조인, TransactionService 참고).
  */
 public record TransactionResponse(
         Long id,
@@ -29,12 +30,14 @@ public record TransactionResponse(
         Instant occurredAt,
         @Nullable String memo,
         @Nullable Long collectionId,
-        List<String> tags
+        List<String> tags,
+        @Nullable Long createdBy,
+        boolean canEdit
 ) {
 
     public record AccountRef(Long id, String name) {
     }
 
-    public record CategoryRef(Long id, String name) {
+    public record CategoryRef(Long id, String name, @Nullable String icon) {
     }
 }

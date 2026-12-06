@@ -1,23 +1,37 @@
 package com.familyos.ledger.access;
 
+import com.familyos.common.context.AuthUser;
+import com.familyos.common.context.FamilyContext;
+import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.BusinessException;
 import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.entity.AssetType;
 import com.familyos.ledger.entity.TransactionType;
+import com.familyos.person.entity.Family;
+import com.familyos.person.entity.FamilyMembership;
+import com.familyos.person.entity.MemberColor;
+import com.familyos.person.entity.Person;
+import com.familyos.person.entity.PersonSetting;
 import com.familyos.person.repository.FamilyMembershipRepository;
+import com.familyos.person.repository.PersonSettingRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.Mockito.when;
 
 /**
  * LedgerAccessPolicy 매트릭스 검증 (architecture/16 §8-T1).
@@ -32,19 +46,24 @@ class LedgerAccessPolicyTest {
     private static final Long C = 300L;  // 자녀
 
     @Mock FamilyMembershipRepository membershipRepository;
+    @Mock PersonSettingRepository settingRepository;
 
-    private final LedgerAccessPolicy policy = newPolicy();
+    private LedgerAccessPolicy policy;
 
-    private LedgerAccessPolicy newPolicy() {
-        return new LedgerAccessPolicy(membershipRepository);
+    /** @Mock 필드는 MockitoExtension 이 인스턴스 생성 "이후"(postProcessTestInstance) 주입하므로,
+     * 필드 초기화식이 아니라 @BeforeEach 에서 생성해야 membershipRepository/settingRepository 가
+     * null 로 캡처되지 않는다. */
+    @BeforeEach
+    void setUpPolicy() {
+        policy = new LedgerAccessPolicy(membershipRepository, settingRepository);
     }
 
     private static ViewerContext parentView() {
-        return new ViewerContext(P, FAMILY_ID, true, Set.of(P, P2), Set.of(C));
+        return new ViewerContext(P, FAMILY_ID, true, Set.of(P, P2), Set.of(C), Set.of(C));
     }
 
     private static ViewerContext childView() {
-        return new ViewerContext(C, FAMILY_ID, false, Set.of(P, P2), Set.of(C));
+        return new ViewerContext(C, FAMILY_ID, false, Set.of(P, P2), Set.of(C), Set.of(C));
     }
 
     private static Account account(AccountOwnerType ownerType, Long ownerPersonId, Visibility visibility, Long createdBy) {
@@ -52,6 +71,78 @@ class LedgerAccessPolicyTest {
         ReflectionTestUtils.setField(a, "id", 1L);
         ReflectionTestUtils.setField(a, "createdBy", createdBy);
         return a;
+    }
+
+    @AfterEach
+    void tearDown() {
+        FamilyContext.clear();
+    }
+
+    private static Person person(Long id) {
+        Person p = new Person("사람" + id, null, null);
+        ReflectionTestUtils.setField(p, "id", id);
+        return p;
+    }
+
+    private static FamilyMembership membership(Family family, Long personId, FamilyRole role) {
+        return new FamilyMembership(family, person(personId), role, Instant.now());
+    }
+
+    private static PersonSetting settingClosed(Long personId) {
+        PersonSetting s = new PersonSetting(personId, com.familyos.person.entity.DetailLevel.FULL);
+        s.changeShareLedgerWithParents(false);
+        return s;
+    }
+
+    // ---- T1: viewer() openChildIds(S2, architecture/17) ----
+
+    @Test
+    void viewer_설정행_없는_자녀는_openChildIds에_포함된다() {
+        Family family = new Family("가족");
+        ReflectionTestUtils.setField(family, "id", FAMILY_ID);
+        FamilyContext.set(new AuthUser(P, 1L, FAMILY_ID, FamilyRole.PARENT));
+        when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID)).thenReturn(List.of(
+                membership(family, P, FamilyRole.PARENT),
+                membership(family, C, FamilyRole.CHILD)));
+        when(settingRepository.findByPersonIdIn(Set.of(C))).thenReturn(List.of()); // 설정 행 없음
+
+        ViewerContext v = policy.viewer();
+
+        assertThat(v.openChildIds()).containsExactly(C);
+        assertThat(v.childPersonIds()).containsExactly(C);
+        assertThat(v.parentPersonIds()).doesNotContain(C); // 부모는 children 에 없음
+    }
+
+    @Test
+    void viewer_shareLedgerWithParents가_false인_자녀는_openChildIds에서_빠진다() {
+        Family family = new Family("가족");
+        ReflectionTestUtils.setField(family, "id", FAMILY_ID);
+        FamilyContext.set(new AuthUser(P, 1L, FAMILY_ID, FamilyRole.PARENT));
+        when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID)).thenReturn(List.of(
+                membership(family, P, FamilyRole.PARENT),
+                membership(family, C, FamilyRole.CHILD)));
+        when(settingRepository.findByPersonIdIn(Set.of(C))).thenReturn(List.of(settingClosed(C)));
+
+        ViewerContext v = policy.viewer();
+
+        assertThat(v.openChildIds()).isEmpty();
+        assertThat(v.childPersonIds()).containsExactly(C);
+    }
+
+    @Test
+    void viewer_자녀가_없으면_설정조회를_하지_않는다() {
+        Family family = new Family("가족");
+        ReflectionTestUtils.setField(family, "id", FAMILY_ID);
+        FamilyContext.set(new AuthUser(P, 1L, FAMILY_ID, FamilyRole.PARENT));
+        when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID)).thenReturn(List.of(
+                membership(family, P, FamilyRole.PARENT),
+                membership(family, P2, FamilyRole.PARENT)));
+
+        ViewerContext v = policy.viewer();
+
+        assertThat(v.openChildIds()).isEmpty();
+        assertThat(v.childPersonIds()).isEmpty();
+        assertThat(v.parentPersonIds()).containsExactlyInAnyOrder(P, P2);
     }
 
     // ---- T1 매트릭스 ----

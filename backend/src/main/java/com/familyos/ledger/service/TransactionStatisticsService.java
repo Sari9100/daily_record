@@ -1,9 +1,9 @@
 package com.familyos.ledger.service;
 
-import com.familyos.common.context.AuthUser;
-import com.familyos.common.context.FamilyContext;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
+import com.familyos.ledger.access.LedgerAccessPolicy;
+import com.familyos.ledger.access.ViewerContext;
 import com.familyos.ledger.dto.CategoryStat;
 import com.familyos.ledger.dto.MonthStat;
 import com.familyos.ledger.dto.StatTotals;
@@ -21,8 +21,8 @@ import java.time.ZoneOffset;
 import java.util.List;
 
 /**
- * 가계부 통계(MyBatis). TRANSFER 제외, visibility·family 격리는 매퍼 WHERE 에서 처리.
- * 월 그룹은 뷰어 timezone 의 로컬 월 기준(UTC→offset 변환).
+ * 가계부 통계(MyBatis). TRANSFER 제외, 거래 열람 조건은 {@code LedgerAccessFragments.txVisible}
+ * 한 곳(S2, architecture/17)을 따른다. 월 그룹은 뷰어 timezone 의 로컬 월 기준(UTC→offset 변환).
  */
 @Service
 @Transactional(readOnly = true)
@@ -30,24 +30,30 @@ public class TransactionStatisticsService {
 
     private final TransactionStatisticsMapper statisticsMapper;
     private final PersonRepository personRepository;
+    private final LedgerAccessPolicy policy;
 
     public TransactionStatisticsService(TransactionStatisticsMapper statisticsMapper,
-                                        PersonRepository personRepository) {
+                                        PersonRepository personRepository,
+                                        LedgerAccessPolicy policy) {
         this.statisticsMapper = statisticsMapper;
         this.personRepository = personRepository;
+        this.policy = policy;
     }
 
     public StatisticsResponse statistics(@Nullable Instant from, @Nullable Instant to, @Nullable String scope) {
-        AuthUser user = FamilyContext.require();
+        ViewerContext v = policy.viewer();
         String scopeVisibility = parseScope(scope);
-        String zoneOffset = resolveZoneOffset(user.personId());
+        String zoneOffset = resolveZoneOffset(v.personId());
 
         StatTotals totals = statisticsMapper.selectTotals(
-                user.familyId(), user.personId(), user.isParent(), from, to, scopeVisibility);
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
+                from, to, scopeVisibility);
         List<CategoryStat> byCategory = statisticsMapper.selectByCategory(
-                user.familyId(), user.personId(), user.isParent(), from, to, scopeVisibility);
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
+                from, to, scopeVisibility);
         List<MonthStat> byMonth = statisticsMapper.selectByMonth(
-                user.familyId(), user.personId(), user.isParent(), from, to, scopeVisibility, zoneOffset);
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
+                from, to, scopeVisibility, zoneOffset);
 
         return new StatisticsResponse(totals.totalIncome(), totals.totalExpense(), byCategory, byMonth);
     }

@@ -122,7 +122,7 @@ public class TelegramService {
     public List<TransactionResponse> searchTransactions(Long telegramUserId, String q, @Nullable Instant from,
                                                          @Nullable Instant to, @Nullable String scope) {
         return actingAs(telegramUserId, () ->
-                transactionService.list(from, to, null, null, null, scope, q, 0, 20).content());
+                transactionService.list(from, to, null, null, null, scope, q, null, null, 0, 20).content());
     }
 
     /** Hermes 조회(통합 타임라인). "오늘 타임라인" 등. */

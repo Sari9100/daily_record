@@ -36,6 +36,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -68,6 +69,8 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     CollectionRepository collectionRepository;
     @Autowired
     CollectionSummaryMapper collectionSummaryMapper;
+    @Autowired
+    com.familyos.ledger.mapper.TransactionQueryMapper queryMapper;
 
     @AfterEach
     void tearDown() {
@@ -77,7 +80,7 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     @Test
     void 통계_매퍼_record_매핑이_동작한다() {
         // 빈 데이터: coalesce 로 0 행이 반환되어 record 로 매핑되어야 함
-        StatTotals totals = statisticsMapper.selectTotals(1L, 1L, true, null, null, null);
+        StatTotals totals = statisticsMapper.selectTotals(1L, 1L, true, List.of(), List.of(), null, null, null);
         assertThat(totals).isNotNull();
         assertThat(totals.totalIncome()).isNotNull();
         assertThat(totals.totalExpense()).isNotNull();
@@ -86,7 +89,7 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     @Test
     void 타임라인_매퍼_record_매핑이_동작한다() {
         List<TimelineRow> rows = timelineMapper.timeline(
-                1L, 1L, true,
+                1L, 1L, true, List.of(), List.of(),
                 LocalDate.parse("2026-06-01"), LocalDate.parse("2026-06-30"), "+09:00");
         assertThat(rows).isEmpty(); // 데이터 없음 → 빈 목록(예외 없이 실행되는 것이 핵심)
     }
@@ -144,10 +147,73 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
                 new BigDecimal("5000"), "KRW", null, null, null, null,
                 Visibility.FAMILY, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL));
 
-        CollectionSummaryResponse summary = collectionSummaryMapper.selectSummary(familyId, collectionId, p, true);
+        CollectionSummaryResponse summary = collectionSummaryMapper.selectSummary(
+                familyId, collectionId, p, true, List.of(), List.of());
 
         assertThat(summary.totalExpense()).isEqualByComparingTo("1000"); // P2 의 PRIVATE 2000 은 제외
         assertThat(summary.totalIncome()).isEqualByComparingTo("5000");  // FAMILY 는 포함
         assertThat(summary.transactionCount()).isEqualTo(2);             // PRIVATE(P 본인) + FAMILY, P2 PRIVATE 제외
+    }
+
+    /**
+     * architecture/17 §9-T4: 같은 데이터셋에서 "목록에 보이는 EXPENSE 합 = 통계 totalExpense = 묶음 요약
+     * totalExpense"이고 "타임라인 거래 id 집합 = 목록 id 집합"(기간 동일)이어야 한다 — 네 경로 모두
+     * LedgerAccessFragments.txVisible 한 곳을 따르므로 결과가 갈라지면 회귀다.
+     */
+    @Test
+    void 목록_통계_묶음요약_타임라인의_거래_범위가_일치한다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족3")).getId();
+        Long p = personRepository.saveAndFlush(new Person("부모P", null, null)).getId();
+        Long collectionId = collectionRepository.saveAndFlush(
+                new Collection(familyId, "6월", null, null, null)).getId();
+        Long a1 = accountRepository.saveAndFlush(
+                new Account(familyId, "P개인", AssetType.BANK, AccountOwnerType.PERSON, p, Visibility.PRIVATE)).getId();
+        Long familyAcc = accountRepository.saveAndFlush(
+                new Account(familyId, "공용", AssetType.BANK, AccountOwnerType.FAMILY, null, Visibility.FAMILY)).getId();
+
+        Instant occurredAt = Instant.parse("2026-06-15T03:00:00Z");
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+        Long tx1 = transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.EXPENSE,
+                new BigDecimal("1000"), "KRW", a1, null, null, null,
+                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL)).getId();
+        Long tx2 = transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.EXPENSE,
+                new BigDecimal("2000"), "KRW", a1, null, null, null,
+                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL)).getId();
+        // TRANSFER 는 통계·묶음요약 금액에서는 제외되지만 목록·타임라인에는 포함된다
+        Long tx3 = transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.TRANSFER,
+                new BigDecimal("500"), "KRW", a1, familyAcc, null, null,
+                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL)).getId();
+
+        Instant from = Instant.parse("2026-06-01T00:00:00Z");
+        Instant to = Instant.parse("2026-06-30T23:59:59Z");
+        LocalDate fromDate = LocalDate.parse("2026-06-01");
+        LocalDate toDate = LocalDate.parse("2026-06-30");
+
+        StatTotals totals = statisticsMapper.selectTotals(familyId, p, true, List.of(p), List.of(),
+                from, to, null);
+
+        List<Long> listIds = queryMapper.searchIds(familyId, p, true, List.of(p), List.of(),
+                from, to, null, null, null, null, null, null, null, 0, 100);
+        BigDecimal expenseSumFromList = transactionRepository.findAllById(listIds).stream()
+                .filter(t -> t.getTransactionType() == TransactionType.EXPENSE)
+                .map(Transaction::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        CollectionSummaryResponse summary = collectionSummaryMapper.selectSummary(
+                familyId, collectionId, p, true, List.of(p), List.of());
+
+        List<TimelineRow> timelineRows = timelineMapper.timeline(familyId, p, true, List.of(p), List.of(),
+                fromDate, toDate, "+09:00");
+        Set<Long> timelineTxIds = timelineRows.stream()
+                .filter(r -> "TRANSACTION".equals(r.type()))
+                .map(TimelineRow::id)
+                .collect(java.util.stream.Collectors.toSet());
+
+        assertThat(listIds).containsExactlyInAnyOrder(tx1, tx2, tx3);
+        assertThat(expenseSumFromList).isEqualByComparingTo("3000");
+        assertThat(totals.totalExpense()).isEqualByComparingTo(expenseSumFromList);
+        assertThat(summary.totalExpense()).isEqualByComparingTo(expenseSumFromList);
+        assertThat(summary.transactionCount()).isEqualTo(2); // TRANSFER 제외
+        assertThat(timelineTxIds).isEqualTo(Set.copyOf(listIds));
     }
 }

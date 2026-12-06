@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Param;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -15,10 +16,13 @@ import java.util.List;
  *
  * <p><b>★ 멀티테넌트/soft-delete 함정</b>: Hibernate @Filter·@SoftDelete 가 적용되지 않으므로
  * 모든 쿼리 WHERE 에 {@code family_id = #{familyId}} 와 {@code deleted_at IS NULL} 을 직접 명시한다.
- * 또한 통계에서 <b>TRANSFER 는 제외</b>하고, visibility 권한 조건을 WHERE 로 적용한다.
+ * 또한 통계에서 <b>TRANSFER 는 제외</b>하고, 거래 열람 조건은 {@code LedgerAccessFragments.txVisible}
+ * 한 곳(S2, architecture/17)을 include 한다.
  *
  * @param scope    보기 필터 visibility (null=ALL). 권한 범위 내 추가 제한.
  * @param zoneOffset 뷰어 timezone offset("+09:00" 등) — 월 그룹을 로컬 기준으로.
+ * @param parentIds R5(FAMILY) 형제 간 비공개 판정용 부모 id 집합.
+ * @param openChildIds R3(부모 자동 열람) 공개한 자녀 id 집합.
  */
 @Mapper
 public interface TransactionStatisticsMapper {
@@ -26,6 +30,8 @@ public interface TransactionStatisticsMapper {
     StatTotals selectTotals(@Param("familyId") Long familyId,
                             @Param("personId") Long personId,
                             @Param("isParent") boolean isParent,
+                            @Param("parentIds") Collection<Long> parentIds,
+                            @Param("openChildIds") Collection<Long> openChildIds,
                             @Param("from") @Nullable Instant from,
                             @Param("to") @Nullable Instant to,
                             @Param("scope") @Nullable String scope);
@@ -33,6 +39,8 @@ public interface TransactionStatisticsMapper {
     List<CategoryStat> selectByCategory(@Param("familyId") Long familyId,
                                         @Param("personId") Long personId,
                                         @Param("isParent") boolean isParent,
+                                        @Param("parentIds") Collection<Long> parentIds,
+                                        @Param("openChildIds") Collection<Long> openChildIds,
                                         @Param("from") @Nullable Instant from,
                                         @Param("to") @Nullable Instant to,
                                         @Param("scope") @Nullable String scope);
@@ -40,6 +48,8 @@ public interface TransactionStatisticsMapper {
     List<MonthStat> selectByMonth(@Param("familyId") Long familyId,
                                   @Param("personId") Long personId,
                                   @Param("isParent") boolean isParent,
+                                  @Param("parentIds") Collection<Long> parentIds,
+                                  @Param("openChildIds") Collection<Long> openChildIds,
                                   @Param("from") @Nullable Instant from,
                                   @Param("to") @Nullable Instant to,
                                   @Param("scope") @Nullable String scope,

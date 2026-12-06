@@ -19,6 +19,7 @@ import com.familyos.person.entity.Family;
 import com.familyos.person.entity.FamilyMembership;
 import com.familyos.person.entity.Person;
 import com.familyos.person.repository.FamilyMembershipRepository;
+import com.familyos.person.repository.PersonSettingRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,7 @@ class AccountServiceTest {
 
     @Mock AccountRepository accountRepository;
     @Mock FamilyMembershipRepository membershipRepository;
+    @Mock PersonSettingRepository settingRepository;
     @Mock SoftDeleteSupport softDeleteSupport;
 
     LedgerAccessPolicy policy;
@@ -57,7 +59,7 @@ class AccountServiceTest {
 
     @BeforeEach
     void setUp() {
-        policy = new LedgerAccessPolicy(membershipRepository);
+        policy = new LedgerAccessPolicy(membershipRepository, settingRepository);
         service = new AccountService(accountRepository, membershipRepository, policy, softDeleteSupport);
         lenient().when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID))
                 .thenReturn(List.of(membership(P, FamilyRole.PARENT), membership(C, FamilyRole.CHILD)));

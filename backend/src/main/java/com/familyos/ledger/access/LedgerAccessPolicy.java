@@ -10,13 +10,16 @@ import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.entity.TransactionType;
 import com.familyos.person.entity.FamilyMembership;
+import com.familyos.person.entity.PersonSetting;
 import com.familyos.person.repository.FamilyMembershipRepository;
+import com.familyos.person.repository.PersonSettingRepository;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 가계부 계좌 권한 정책 (architecture/15 §3).
@@ -32,12 +35,15 @@ import java.util.Set;
 public class LedgerAccessPolicy {
 
     private final FamilyMembershipRepository membershipRepository;
+    private final PersonSettingRepository settingRepository;
 
-    public LedgerAccessPolicy(FamilyMembershipRepository membershipRepository) {
+    public LedgerAccessPolicy(FamilyMembershipRepository membershipRepository,
+                              PersonSettingRepository settingRepository) {
         this.membershipRepository = membershipRepository;
+        this.settingRepository = settingRepository;
     }
 
-    /** 현재 요청 사용자(FamilyContext)의 ViewerContext. 가족 구성원 1회 조회. */
+    /** 현재 요청 사용자(FamilyContext)의 ViewerContext. 가족 구성원 1회 조회 + 자녀 공개설정(R3) 조회. */
     public ViewerContext viewer() {
         AuthUser user = FamilyContext.require();
         Set<Long> parents = new HashSet<>();
@@ -50,8 +56,14 @@ public class LedgerAccessPolicy {
                 children.add(pid);
             }
         }
+        Set<Long> closed = children.isEmpty() ? Set.of()
+                : settingRepository.findByPersonIdIn(children).stream()
+                    .filter(s -> !s.isShareLedgerWithParents())
+                    .map(PersonSetting::getPersonId)
+                    .collect(Collectors.toSet());
+        Set<Long> open = children.stream().filter(c -> !closed.contains(c)).collect(Collectors.toSet());
         return new ViewerContext(user.personId(), user.familyId(), user.isParent(),
-                Set.copyOf(parents), Set.copyOf(children));
+                Set.copyOf(parents), Set.copyOf(children), Set.copyOf(open));
     }
 
     // ---- 열람·관리 ----

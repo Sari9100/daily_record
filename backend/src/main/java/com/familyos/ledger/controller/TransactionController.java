@@ -47,9 +47,18 @@ public class TransactionController {
             @RequestParam(required = false) @Nullable Long collectionId,
             @RequestParam(required = false) @Nullable String scope,
             @RequestParam(required = false) @Nullable String q,
+            @RequestParam(required = false) @Nullable String view,
+            @RequestParam(required = false) @Nullable Long memberId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(transactionService.list(from, to, type, categoryId, collectionId, scope, q, page, size));
+        return ApiResponse.ok(transactionService.list(
+                from, to, type, categoryId, collectionId, scope, q, view, memberId, page, size));
+    }
+
+    /** 단건 조회. 권한 밖이면 404(존재 숨김). /statistics 보다 뒤에 매칭되도록 리터럴 경로 우선순위 유지. */
+    @GetMapping("/{id}")
+    public ApiResponse<TransactionResponse> get(@PathVariable Long id) {
+        return ApiResponse.ok(transactionService.get(id));
     }
 
     /**

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  가계부 거래 열람 규칙의 단일 정의 (개선 검토 11 §3.2, architecture/15 §4, architecture/17).
+  ★ 거래를 읽는 모든 MyBatis 쿼리는 이 조각을 include 한다. 규칙을 다른 곳에 복제하지 않는다.
+  ★ family_id = #{familyId}, deleted_at IS NULL 을 조각 안에 포함한다(조각을 쓰면 격리가 같이 따라옴).
+  ★ 계좌 조인은 a.deleted_at 조건 없이 — 삭제된 계좌의 소유자도 R2 유지(11 §5).
+  별칭: t=transaction, sa=출금 계좌, ta=입금 계좌.
+  파라미터: familyId, personId, isParent, parentIds, openChildIds.
+  [S3] R4(can_view_all)·마스킹 행은 이 파일에 추가한다.
+-->
+<mapper namespace="com.familyos.ledger.mapper.LedgerAccessFragments">
+
+    <sql id="txAccountJoins">
+        left join account sa on sa.id = t.source_account_id
+        left join account ta on ta.id = t.target_account_id
+    </sql>
+
+    <sql id="txVisible">
+        t.family_id = #{familyId}
+        and t.deleted_at is null
+        and (
+            <!-- R1 내가 쓴 거래 -->
+            t.created_by = #{personId}
+            <!-- R2 내 개인 계좌에서 나가거나 들어온 거래 -->
+            or (sa.owner_type = 'PERSON' and sa.owner_person_id = #{personId})
+            or (ta.owner_type = 'PERSON' and ta.owner_person_id = #{personId})
+            <!-- R2 공용 계좌: 부모는 소유자로 본다 -->
+            or (#{isParent} = true and (sa.owner_type = 'FAMILY' or ta.owner_type = 'FAMILY'))
+            <!-- R3 부모의 자동 열람(공개한 자녀만) -->
+            <if test="isParent and openChildIds != null and !openChildIds.isEmpty()">
+            or t.created_by in
+                <foreach collection="openChildIds" item="oc" open="(" separator="," close=")">#{oc}</foreach>
+            or (sa.owner_type = 'PERSON' and sa.owner_person_id in
+                <foreach collection="openChildIds" item="oc" open="(" separator="," close=")">#{oc}</foreach>)
+            or (ta.owner_type = 'PERSON' and ta.owner_person_id in
+                <foreach collection="openChildIds" item="oc" open="(" separator="," close=")">#{oc}</foreach>)
+            </if>
+            <!-- R5 PARENTS 공개 -->
+            or (t.visibility = 'PARENTS' and #{isParent} = true)
+            <!-- R5 FAMILY 공개 + 형제 간 비공개: 자녀 뷰어에게는 부모가 쓴 것 또는 공용 계좌 거래만 -->
+            or (t.visibility = 'FAMILY' and (
+                    #{isParent} = true
+                 or sa.owner_type = 'FAMILY'
+                 or ta.owner_type = 'FAMILY'
+                 <if test="parentIds != null and !parentIds.isEmpty()">
+                 or t.created_by in
+                    <foreach collection="parentIds" item="pp" open="(" separator="," close=")">#{pp}</foreach>
+                 </if>
+               ))
+        )
+    </sql>
+
+</mapper>

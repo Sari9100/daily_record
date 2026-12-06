@@ -3,6 +3,8 @@ package com.familyos.timeline.service;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
+import com.familyos.ledger.access.LedgerAccessPolicy;
+import com.familyos.ledger.access.ViewerContext;
 import com.familyos.person.entity.Person;
 import com.familyos.person.repository.PersonRepository;
 import com.familyos.storage.UrlSigner;
@@ -21,6 +23,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,13 +42,15 @@ class TimelineServiceTest {
     @Mock TimelineMapper timelineMapper;
     @Mock PersonRepository personRepository;
     @Mock UrlSigner urlSigner;
+    @Mock LedgerAccessPolicy policy;
 
     TimelineService service;
 
     @BeforeEach
     void setUp() {
-        service = new TimelineService(timelineMapper, personRepository, urlSigner);
+        service = new TimelineService(timelineMapper, personRepository, urlSigner, policy);
         FamilyContext.set(new AuthUser(1L, 10L, 1L, FamilyRole.PARENT));
+        lenient().when(policy.viewer()).thenReturn(new ViewerContext(1L, 1L, true, Set.of(1L), Set.of(), Set.of()));
     }
 
     @AfterEach
@@ -65,7 +70,7 @@ class TimelineServiceTest {
                 new TimelineRow("SCHEDULE", 3L, day, null, "종일행사", null),
                 new TimelineRow("TRANSACTION", 10L, day, Instant.parse("2026-06-19T02:30:00Z"), "마트", new BigDecimal("35000")),
                 new TimelineRow("PHOTO", 55L, day, Instant.parse("2026-06-19T04:00:00Z"), null, null));
-        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(rows);
+        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any())).thenReturn(rows);
 
         TimelineResponse res = service.timeline(day, null, null);
 

@@ -1,9 +1,9 @@
 package com.familyos.timeline.service;
 
-import com.familyos.common.context.AuthUser;
-import com.familyos.common.context.FamilyContext;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
+import com.familyos.ledger.access.LedgerAccessPolicy;
+import com.familyos.ledger.access.ViewerContext;
 import com.familyos.person.entity.Person;
 import com.familyos.person.repository.PersonRepository;
 import com.familyos.storage.UrlSigner;
@@ -39,16 +39,19 @@ public class TimelineService {
     private final TimelineMapper timelineMapper;
     private final PersonRepository personRepository;
     private final UrlSigner urlSigner;
+    private final LedgerAccessPolicy policy;
 
-    public TimelineService(TimelineMapper timelineMapper, PersonRepository personRepository, UrlSigner urlSigner) {
+    public TimelineService(TimelineMapper timelineMapper, PersonRepository personRepository, UrlSigner urlSigner,
+                           LedgerAccessPolicy policy) {
         this.timelineMapper = timelineMapper;
         this.personRepository = personRepository;
         this.urlSigner = urlSigner;
+        this.policy = policy;
     }
 
     /** date(단일) 또는 from~to(기간). date 가 있으면 우선. */
     public TimelineResponse timeline(@Nullable LocalDate date, @Nullable LocalDate from, @Nullable LocalDate to) {
-        AuthUser user = FamilyContext.require();
+        ViewerContext v = policy.viewer();
         LocalDate fromDate = date != null ? date : from;
         LocalDate toDate = date != null ? date : to;
         if (fromDate == null || toDate == null) {
@@ -58,11 +61,12 @@ public class TimelineService {
             throw new BusinessException("from 은 to 보다 클 수 없습니다.");
         }
 
-        ZoneId zone = viewerZone(user.personId());
+        ZoneId zone = viewerZone(v.personId());
         String zoneOffset = offsetOf(zone);
 
         List<TimelineRow> rows = timelineMapper.timeline(
-                user.familyId(), user.personId(), user.isParent(), fromDate, toDate, zoneOffset);
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
+                fromDate, toDate, zoneOffset);
 
         // 매퍼가 (group_date, 시각없음 우선, 시각, type) 순으로 정렬해 반환 → 순서 유지하며 날짜로 그룹핑
         Map<LocalDate, List<TimelineItem>> byDate = new LinkedHashMap<>();

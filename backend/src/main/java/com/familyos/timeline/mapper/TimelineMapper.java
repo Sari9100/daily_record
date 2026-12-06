@@ -5,15 +5,19 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 
 /**
  * 통합 타임라인 — MyBatis (다중 테이블 날짜축 병합은 JPA 금지 영역).
  *
  * <p><b>★ 함정</b>: Hibernate @Filter·@SoftDelete 미적용 → 모든 서브쿼리 WHERE 에 family_id·deleted_at 직접 명시.
- * visibility 권한 조건도 도메인별로 WHERE 에 적용(메모리 필터 금지).
+ * 일정·기록·사진 분기는 도메인별 visibility 권한 조건을 직접 WHERE 에 적용한다. 거래 분기는
+ * {@code LedgerAccessFragments.txVisible} 한 곳(S2, architecture/17)을 따른다.
  *
  * @param zoneOffset 뷰어 timezone offset("+09:00") — Instant 컬럼을 로컬 날짜로 그룹화
+ * @param parentIds R5(FAMILY) 형제 간 비공개 판정용 부모 id 집합(거래 분기).
+ * @param openChildIds R3(부모 자동 열람) 공개한 자녀 id 집합(거래 분기).
  */
 @Mapper
 public interface TimelineMapper {
@@ -21,6 +25,8 @@ public interface TimelineMapper {
     List<TimelineRow> timeline(@Param("familyId") Long familyId,
                                @Param("personId") Long personId,
                                @Param("isParent") boolean isParent,
+                               @Param("parentIds") Collection<Long> parentIds,
+                               @Param("openChildIds") Collection<Long> openChildIds,
                                @Param("fromDate") LocalDate fromDate,
                                @Param("toDate") LocalDate toDate,
                                @Param("zoneOffset") String zoneOffset);

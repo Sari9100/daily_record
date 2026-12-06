@@ -5,18 +5,13 @@
 <!--
   묶음 요약 집계.
   ★ family_id = #{familyId} 와 deleted_at IS NULL 을 모든 서브쿼리 WHERE 에 직접 명시 (Hibernate 필터 미적용).
-  ★ 보는 사람 기준 집계: 도메인별 visibility 권한 조건을 WHERE 에 적용(TimelineMapper/TransactionStatisticsMapper 와 동일 규칙).
+  ★ 보는 사람 기준 집계: 일정·기록·사진은 도메인별 visibility 권한 조건을 WHERE 에 적용(TimelineMapper 와 동일 규칙).
      problems/12 F1 — 이전에는 권한 조건이 없어 타인의 PRIVATE 금액·개수가 합산됐다.
+     거래는 LedgerAccessFragments.txVisible 한 곳(S2, architecture/17) — 로컬 txVisible 조각은 제거했다.
   ★ 거래 건수/합계는 TRANSFER 제외(건수). 사진은 묶음에 속한 (볼 수 있는) diary 의 사진 수.
   table `transaction` 은 예약어이므로 backtick.
 -->
 <mapper namespace="com.familyos.collection.mapper.CollectionSummaryMapper">
-
-    <sql id="txVisible">
-        (t.visibility = 'FAMILY'
-         or (t.visibility = 'PARENTS' and #{isParent} = true)
-         or (t.visibility = 'PRIVATE' and t.created_by = #{personId}))
-    </sql>
 
     <sql id="scheduleVisible">
         (s.visibility = 'FAMILY'
@@ -62,19 +57,22 @@
         select
             (select coalesce(sum(case when t.transaction_type = 'INCOME' then t.amount else 0 end), 0)
                  from `transaction` t
-                 where t.collection_id = #{collectionId} and t.family_id = #{familyId} and t.deleted_at is null
-                   and <include refid="txVisible"/>
+                 <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+                 where t.collection_id = #{collectionId}
+                   and <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
             ) as totalIncome,
             (select coalesce(sum(case when t.transaction_type = 'EXPENSE' then t.amount else 0 end), 0)
                  from `transaction` t
-                 where t.collection_id = #{collectionId} and t.family_id = #{familyId} and t.deleted_at is null
-                   and <include refid="txVisible"/>
+                 <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+                 where t.collection_id = #{collectionId}
+                   and <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
             ) as totalExpense,
             (select count(*)
                  from `transaction` t
-                 where t.collection_id = #{collectionId} and t.family_id = #{familyId} and t.deleted_at is null
+                 <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+                 where t.collection_id = #{collectionId}
                    and t.transaction_type &lt;&gt; 'TRANSFER'
-                   and <include refid="txVisible"/>
+                   and <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
             ) as transactionCount,
             (select count(*)
                  from schedule s

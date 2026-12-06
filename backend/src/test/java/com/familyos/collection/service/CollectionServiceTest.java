@@ -10,6 +10,7 @@ import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.error.BusinessException;
+import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.tag.entity.Tag;
 import com.familyos.tag.repository.CollectionTagRepository;
 import com.familyos.tag.repository.TagRepository;
@@ -44,12 +45,14 @@ class CollectionServiceTest {
     @Mock CollectionTagRepository collectionTagRepository;
     @Mock TagRepository tagRepository;
     @Mock SoftDeleteSupport softDeleteSupport;
+    @Mock LedgerAccessPolicy policy;
 
     CollectionService service;
 
     @BeforeEach
     void setUp() {
-        service = new CollectionService(collectionRepository, summaryMapper, collectionTagRepository, tagRepository, softDeleteSupport);
+        service = new CollectionService(collectionRepository, summaryMapper, collectionTagRepository, tagRepository,
+                softDeleteSupport, policy);
         FamilyContext.set(new AuthUser(10L, 1L, FAMILY_ID, FamilyRole.PARENT));
     }
 

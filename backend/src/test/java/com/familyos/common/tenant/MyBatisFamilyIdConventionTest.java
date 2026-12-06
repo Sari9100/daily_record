@@ -32,7 +32,9 @@ class MyBatisFamilyIdConventionTest {
     private static final Set<String> KNOWN_MAPPERS = Set.of(
             "ledger/TransactionStatisticsMapper.xml",
             "collection/CollectionSummaryMapper.xml",
-            "timeline/TimelineMapper.xml"
+            "timeline/TimelineMapper.xml",
+            "ledger/TransactionQueryMapper.xml",
+            "ledger/LedgerAccessFragments.xml"
     );
 
     @Test
@@ -54,7 +56,9 @@ class MyBatisFamilyIdConventionTest {
     @ValueSource(strings = {
             "ledger/TransactionStatisticsMapper.xml",
             "collection/CollectionSummaryMapper.xml",
-            "timeline/TimelineMapper.xml"
+            "timeline/TimelineMapper.xml",
+            "ledger/TransactionQueryMapper.xml",
+            "ledger/LedgerAccessFragments.xml"
     })
     void mapperEnforcesFamilyIdAndSoftDeleteFilter(String relativePath) throws IOException {
         String content = Files.readString(MAPPER_DIR.resolve(relativePath));

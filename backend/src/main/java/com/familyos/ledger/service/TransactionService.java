@@ -19,6 +19,7 @@ import com.familyos.ledger.entity.SettlementStatus;
 import com.familyos.ledger.entity.Transaction;
 import com.familyos.ledger.entity.TransactionSource;
 import com.familyos.ledger.entity.TransactionType;
+import com.familyos.ledger.mapper.TransactionQueryMapper;
 import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.ledger.repository.CategoryRepository;
 import com.familyos.ledger.repository.TransactionRepository;
@@ -28,9 +29,8 @@ import com.familyos.tag.entity.TransactionTag;
 import com.familyos.tag.repository.TagRepository;
 import com.familyos.tag.repository.TransactionTagRepository;
 import org.jspecify.annotations.Nullable;
-import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,6 +41,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -51,6 +52,10 @@ import java.util.stream.Collectors;
  * <p>검증 순서(골든 패스): ① 거래유형-계좌 규칙·visibility(422) → ①-b 계좌 사용 권한
  * (LedgerAccessPolicy, 422 ACCOUNT_NOT_USABLE) → ② 참조 alive(422) →
  * ③ VisibilityGuard(수정/삭제, 404) → ④ 서버 결정값(settlement) → ⑤ 저장/soft-delete.
+ *
+ * <p>거래 열람(목록·단건)은 S2(architecture/17)부터 {@code TransactionQueryMapper}(MyBatis)로
+ * 이관했다 — 권한 규칙은 {@code LedgerAccessFragments.txVisible} 한 곳. 수정·삭제는 여전히
+ * 작성자 본인만({@link VisibilityGuard#assertCanEdit}, 변경 없음).
  */
 @Service
 @Transactional(readOnly = true)
@@ -66,6 +71,7 @@ public class TransactionService {
     private final VisibilityGuard visibilityGuard;
     private final SoftDeleteSupport softDeleteSupport;
     private final LedgerAccessPolicy policy;
+    private final TransactionQueryMapper queryMapper;
 
     public TransactionService(TransactionRepository transactionRepository,
                               AccountRepository accountRepository,
@@ -76,7 +82,8 @@ public class TransactionService {
                               TransactionTagRepository transactionTagRepository,
                               VisibilityGuard visibilityGuard,
                               SoftDeleteSupport softDeleteSupport,
-                              LedgerAccessPolicy policy) {
+                              LedgerAccessPolicy policy,
+                              TransactionQueryMapper queryMapper) {
         this.transactionRepository = transactionRepository;
         this.accountRepository = accountRepository;
         this.categoryRepository = categoryRepository;
@@ -87,32 +94,85 @@ public class TransactionService {
         this.visibilityGuard = visibilityGuard;
         this.softDeleteSupport = softDeleteSupport;
         this.policy = policy;
+        this.queryMapper = queryMapper;
     }
 
+    /**
+     * 거래 목록. 열람 권한(R1·R2·R3·R5)은 {@code queryMapper.searchIds}(MyBatis)가 WHERE 로 적용한다.
+     * {@code view}(ALL/WRITTEN_BY_ME/MY_ACCOUNTS/MEMBER)는 그 권한 범위 내 추가 필터(목업 D1).
+     */
     public PageResponse<TransactionResponse> list(@Nullable Instant from, @Nullable Instant to,
                                                   @Nullable TransactionType type, @Nullable Long categoryId,
                                                   @Nullable Long collectionId,
-                                                  @Nullable String scope, @Nullable String q, int page, int size) {
-        AuthUser user = FamilyContext.require();
+                                                  @Nullable String scope, @Nullable String q,
+                                                  @Nullable String view, @Nullable Long memberId,
+                                                  int page, int size) {
+        ViewerContext v = policy.viewer();
         Visibility scopeVisibility = parseScope(scope);
-        Pageable pageable = PageRequest.of(page, size);
+        String viewKey = parseView(view, memberId, v);
+        Collection<Long> parents = v.parentPersonIds();
+        Collection<Long> open = v.openChildIds();
+        String typeKey = type == null ? null : type.name();
+        String scopeKey = scopeVisibility == null ? null : scopeVisibility.name();
 
-        Page<Transaction> result = transactionRepository.search(
-                user.familyId(), user.personId(), user.isParent(),
-                from, to, type, categoryId, collectionId, scopeVisibility, q, pageable);
+        List<Long> ids = queryMapper.searchIds(v.familyId(), v.personId(), v.isParent(), parents, open,
+                from, to, typeKey, categoryId, collectionId, scopeKey, q, viewKey, memberId,
+                (long) page * size, size);
+        long total = queryMapper.countSearch(v.familyId(), v.personId(), v.isParent(), parents, open,
+                from, to, typeKey, categoryId, collectionId, scopeKey, q, viewKey, memberId);
 
-        Map<Long, Account> accounts = loadAccounts(user.familyId(), result.getContent());
-        Map<Long, Category> categories = loadCategories(user.familyId(), result.getContent());
-        Map<Long, List<String>> tagNames = loadTagNames(user.familyId(), result.getContent());
+        Map<Long, Transaction> byId = transactionRepository.findAllById(ids).stream()
+                .filter(t -> v.familyId().equals(t.getFamilyId()))
+                .collect(Collectors.toMap(Transaction::getId, Function.identity()));
+        List<Transaction> ordered = ids.stream().map(byId::get).filter(Objects::nonNull).toList();
 
-        Page<TransactionResponse> mapped = result.map(t -> toResponse(t, user, accounts, categories, tagNames));
-        return PageResponse.from(mapped);
+        Map<Long, Account> accounts = loadAccounts(v.familyId(), ordered);
+        Map<Long, Category> categories = loadCategories(v.familyId(), ordered);
+        Map<Long, List<String>> tagNames = loadTagNames(v.familyId(), ordered);
+        List<TransactionResponse> content = ordered.stream()
+                .map(t -> toResponse(t, v, accounts, categories, tagNames)).toList();
+        return PageResponse.from(new PageImpl<>(content, PageRequest.of(page, size), total));
+    }
+
+    /** 단건 조회. 권한 밖이면 존재를 숨긴다(404) — {@code queryMapper.findVisibleId} 가 같은 조각으로 판정. */
+    public TransactionResponse get(Long id) {
+        ViewerContext v = policy.viewer();
+        Long visibleId = queryMapper.findVisibleId(v.familyId(), v.personId(), v.isParent(),
+                v.parentPersonIds(), v.openChildIds(), id);
+        if (visibleId == null) {
+            throw NotFoundException.of("거래", id);
+        }
+        Transaction tx = transactionRepository.findByIdAndFamilyId(id, v.familyId())
+                .orElseThrow(() -> NotFoundException.of("거래", id));
+        return toResponse(tx, v, loadAccounts(v.familyId(), List.of(tx)),
+                loadCategories(v.familyId(), List.of(tx)), loadTagNames(v.familyId(), List.of(tx)));
+    }
+
+    /** view 검증. MEMBER 는 부모만, memberId 는 같은 가족 구성원이어야 한다(위반 422). */
+    private @Nullable String parseView(@Nullable String view, @Nullable Long memberId, ViewerContext v) {
+        if (view == null || view.isBlank() || view.equalsIgnoreCase("ALL")) {
+            return null;
+        }
+        String key = view.toUpperCase();
+        return switch (key) {
+            case "WRITTEN_BY_ME", "MY_ACCOUNTS" -> key;
+            case "MEMBER" -> {
+                if (!v.isParent()) {
+                    throw new BusinessException("구성원별 보기는 부모만 쓸 수 있어요.");
+                }
+                if (memberId == null || !(v.isParentPerson(memberId) || v.isChildPerson(memberId))) {
+                    throw new BusinessException("가족 구성원을 선택해 주세요.");
+                }
+                yield key;
+            }
+            default -> throw new BusinessException("view 는 ALL/WRITTEN_BY_ME/MY_ACCOUNTS/MEMBER 만 허용됩니다.");
+        };
     }
 
     @Transactional
     public TransactionResponse create(TransactionRequest req) {
-        AuthUser user = FamilyContext.require();
-        Long familyId = user.familyId();
+        ViewerContext v = policy.viewer();
+        Long familyId = v.familyId();
 
         // ① 입력 규칙
         validateVisibility(req.visibility());
@@ -123,7 +183,6 @@ public class TransactionService {
         validateTagsAlive(familyId, tagIds);
 
         // ①-b 계좌 사용 권한(LedgerAccessPolicy)
-        ViewerContext v = policy.viewer();
         Account src = loadAccountAlive(familyId, req.sourceAccountId());
         Account tgt = loadAccountAlive(familyId, req.targetAccountId());
         if (src != null) policy.assertUsable(src, req.transactionType(), true, v);
@@ -141,7 +200,7 @@ public class TransactionService {
                 req.visibility(), settlement, req.occurredAt(), req.memo(), req.collectionId(), source));
         tagIds.forEach(tagId -> transactionTagRepository.save(new TransactionTag(familyId, tx.getId(), tagId)));
 
-        return toResponse(tx, user,
+        return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
                 loadTagNames(familyId, List.of(tx)));
     }
@@ -149,7 +208,8 @@ public class TransactionService {
     @Transactional
     public TransactionResponse update(Long id, TransactionRequest req) {
         AuthUser user = FamilyContext.require();
-        Long familyId = user.familyId();
+        ViewerContext v = policy.viewer();
+        Long familyId = v.familyId();
         Transaction tx = transactionRepository.findByIdAndFamilyId(id, familyId)
                 .orElseThrow(() -> NotFoundException.of("거래", id));
 
@@ -163,14 +223,14 @@ public class TransactionService {
         Set<Long> tagIds = new LinkedHashSet<>(req.tagIdsOrEmpty());
         validateTagsAlive(familyId, tagIds);
 
-        // ①-b 계좌 사용 권한 — 계좌가 바뀐 쪽만 검증(과거 거래 유지 원칙, 15 §3.2)
-        ViewerContext v = policy.viewer();
+        // ①-b 계좌 사용 권한 — 계좌 또는 거래유형이 바뀐 쪽만 재검증(problems/13 O1: 유형만 바꿔도 검증)
         Account src = loadAccountAlive(familyId, req.sourceAccountId());
         Account tgt = loadAccountAlive(familyId, req.targetAccountId());
-        if (src != null && !java.util.Objects.equals(req.sourceAccountId(), tx.getSourceAccountId())) {
+        boolean typeChanged = req.transactionType() != tx.getTransactionType();
+        if (src != null && (typeChanged || !Objects.equals(req.sourceAccountId(), tx.getSourceAccountId()))) {
             policy.assertUsable(src, req.transactionType(), true, v);
         }
-        if (tgt != null && !java.util.Objects.equals(req.targetAccountId(), tx.getTargetAccountId())) {
+        if (tgt != null && (typeChanged || !Objects.equals(req.targetAccountId(), tx.getTargetAccountId()))) {
             policy.assertUsable(tgt, req.transactionType(), false, v);
         }
         policy.assertVisibilityAllowed(req.visibility(), src, tgt, v);
@@ -183,7 +243,7 @@ public class TransactionService {
                 req.visibility(), settlement, req.occurredAt(), req.memo(), req.collectionId());
         syncTags(familyId, id, tagIds);
 
-        return toResponse(tx, user,
+        return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
                 loadTagNames(familyId, List.of(tx)));
     }
@@ -343,23 +403,30 @@ public class TransactionService {
         };
     }
 
-    // ---- 응답 매핑(마스킹) ----
+    // ---- 응답 매핑 ----
 
-    private TransactionResponse toResponse(Transaction t, AuthUser viewer,
+    private TransactionResponse toResponse(Transaction t, ViewerContext v,
                                            Map<Long, Account> accounts, Map<Long, Category> categories,
                                            Map<Long, List<String>> tagNames) {
         return new TransactionResponse(
                 t.getId(), t.getTransactionType(), t.getAmount(), t.getCurrency(),
                 categoryRef(t.getCategoryId(), categories),
-                AccountMasking.visibleRef(account(t.getSourceAccountId(), accounts), viewer.personId()),
-                AccountMasking.visibleRef(account(t.getTargetAccountId(), accounts), viewer.personId()),
+                accountRef(account(t.getSourceAccountId(), accounts), v),
+                accountRef(account(t.getTargetAccountId(), accounts), v),
                 t.getSubjectPersonId(), t.getVisibility(), t.getSettlementStatus(),
                 t.getOccurredAt(), t.getMemo(), t.getCollectionId(),
-                tagNames.getOrDefault(t.getId(), List.of()));
+                tagNames.getOrDefault(t.getId(), List.of()),
+                t.getCreatedBy(),
+                v.personId().equals(t.getCreatedBy()));
     }
 
     private @Nullable Account account(@Nullable Long id, Map<Long, Account> accounts) {
         return id == null ? null : accounts.get(id);
+    }
+
+    /** 결제계좌 표시: 그 계좌를 볼 수 있는 사람에게만(LedgerAccessPolicy.canSee). 삭제·미참조는 null. */
+    private TransactionResponse.@Nullable AccountRef accountRef(@Nullable Account a, ViewerContext v) {
+        return (a != null && policy.canSee(a, v)) ? new TransactionResponse.AccountRef(a.getId(), a.getName()) : null;
     }
 
     private TransactionResponse.@Nullable CategoryRef categoryRef(@Nullable Long id, Map<Long, Category> categories) {
@@ -367,7 +434,7 @@ public class TransactionService {
             return null;
         }
         Category c = categories.get(id);
-        return c == null ? null : new TransactionResponse.CategoryRef(c.getId(), c.getName());
+        return c == null ? null : new TransactionResponse.CategoryRef(c.getId(), c.getName(), c.getIcon());
     }
 
     private Map<Long, Account> loadAccounts(Long familyId, Collection<Transaction> txs) {
