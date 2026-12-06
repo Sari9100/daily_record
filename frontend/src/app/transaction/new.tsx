@@ -1,25 +1,31 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
-import { TransactionForm } from '@/components/TransactionForm';
-import { SidePanel } from '@/components/ui';
-import { useCreateTransaction } from '@/api/ledger';
+import { EntryContainer } from '@/components/ledger/EntryContainer';
+import { TransactionEntry, type TransactionInitial } from '@/components/ledger/TransactionEntry';
+import { today, withDate } from '@/lib/occurredAt';
+import type { TransactionType } from '@/domain/ledger';
+
+function isTransactionType(v: string | undefined): v is TransactionType {
+  return v === 'EXPENSE' || v === 'INCOME' || v === 'TRANSFER';
+}
 
 export default function NewTransactionScreen() {
   const router = useRouter();
-  const { collectionId } = useLocalSearchParams<{ collectionId?: string }>();
-  const createMut = useCreateTransaction();
+  const { collectionId, date, type } = useLocalSearchParams<{ collectionId?: string; date?: string; type?: string }>();
+
+  // ?collectionId·?date·?type 쿼리를 초기값으로 반영(18번 §3.9). 날짜는 선택한 날짜 + 현재 시:분(§3.3).
+  const initial: TransactionInitial = {};
+  if (collectionId) initial.collectionId = Number(collectionId);
+  if (date) initial.occurredAt = withDate(today(), date);
+  if (isTransactionType(type)) initial.type = type;
 
   return (
-    <SidePanel title="거래 입력" onClose={() => router.back()}>
-      <TransactionForm
-        initial={collectionId ? { collectionId: Number(collectionId) } : undefined}
-        submitting={createMut.isPending}
-        submitLabel="저장"
-        onSubmit={async (body) => {
-          await createMut.mutateAsync(body);
-          router.back();
-        }}
+    <EntryContainer title="거래 입력" onClose={() => router.back()}>
+      <TransactionEntry
+        mode="create"
+        initial={Object.keys(initial).length > 0 ? initial : undefined}
+        onSaved={() => router.back()}
       />
-    </SidePanel>
+    </EntryContainer>
   );
 }
