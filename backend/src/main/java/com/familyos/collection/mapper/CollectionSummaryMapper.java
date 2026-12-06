@@ -14,5 +14,7 @@ import org.apache.ibatis.annotations.Param;
 public interface CollectionSummaryMapper {
 
     CollectionSummaryResponse selectSummary(@Param("familyId") Long familyId,
-                                            @Param("collectionId") Long collectionId);
+                                            @Param("collectionId") Long collectionId,
+                                            @Param("personId") Long personId,
+                                            @Param("isParent") boolean isParent);
 }

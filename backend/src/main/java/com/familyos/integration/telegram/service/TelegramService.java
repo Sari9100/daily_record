@@ -6,12 +6,15 @@ import com.familyos.common.context.FamilyContext;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.ErrorCode;
 import com.familyos.common.error.NotFoundException;
+import com.familyos.integration.telegram.dto.TelegramLedgerLookupResponse;
 import com.familyos.integration.telegram.entity.TelegramPersonMap;
 import com.familyos.integration.telegram.repository.TelegramPersonMapRepository;
 import com.familyos.ledger.dto.StatisticsResponse;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
 import com.familyos.ledger.entity.TransactionSource;
+import com.familyos.ledger.service.AccountService;
+import com.familyos.ledger.service.CategoryService;
 import com.familyos.ledger.service.TransactionService;
 import com.familyos.ledger.service.TransactionStatisticsService;
 import com.familyos.person.entity.FamilyMembership;
@@ -50,6 +53,8 @@ public class TelegramService {
     private final TimelineService timelineService;
     private final ScheduleService scheduleService;
     private final SoftDeleteSupport softDeleteSupport;
+    private final AccountService accountService;
+    private final CategoryService categoryService;
 
     public TelegramService(TelegramPersonMapRepository mapRepository,
                            FamilyMembershipRepository membershipRepository,
@@ -57,7 +62,9 @@ public class TelegramService {
                            TransactionStatisticsService statisticsService,
                            TimelineService timelineService,
                            ScheduleService scheduleService,
-                           SoftDeleteSupport softDeleteSupport) {
+                           SoftDeleteSupport softDeleteSupport,
+                           AccountService accountService,
+                           CategoryService categoryService) {
         this.mapRepository = mapRepository;
         this.membershipRepository = membershipRepository;
         this.transactionService = transactionService;
@@ -65,6 +72,8 @@ public class TelegramService {
         this.timelineService = timelineService;
         this.scheduleService = scheduleService;
         this.softDeleteSupport = softDeleteSupport;
+        this.accountService = accountService;
+        this.categoryService = categoryService;
     }
 
     // ---- 연결 (로그인 사용자) ----
@@ -126,6 +135,12 @@ public class TelegramService {
     public List<ScheduleResponse> schedules(Long telegramUserId, @Nullable Instant from, @Nullable Instant to,
                                             @Nullable ScheduleType type, @Nullable String scope) {
         return actingAs(telegramUserId, () -> scheduleService.list(from, to, type, scope, null));
+    }
+
+    /** Hermes 조회(계좌·카테고리). 매핑된 Person 권한 범위(LedgerAccessPolicy)로 계좌 목록 + usable 플래그. */
+    public TelegramLedgerLookupResponse ledgerLookup(Long telegramUserId) {
+        return actingAs(telegramUserId, () -> new TelegramLedgerLookupResponse(
+                accountService.list(), categoryService.list(null)));
     }
 
     // ---- 내부 ----

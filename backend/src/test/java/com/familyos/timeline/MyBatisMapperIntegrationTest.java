@@ -1,13 +1,39 @@
 package com.familyos.timeline;
 
+import com.familyos.collection.dto.CollectionSummaryResponse;
+import com.familyos.collection.entity.Collection;
+import com.familyos.collection.mapper.CollectionSummaryMapper;
+import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.common.context.AuthUser;
+import com.familyos.common.context.FamilyContext;
+import com.familyos.common.domain.FamilyRole;
+import com.familyos.common.domain.Visibility;
 import com.familyos.ledger.dto.StatTotals;
+import com.familyos.ledger.entity.Account;
+import com.familyos.ledger.entity.AccountOwnerType;
+import com.familyos.ledger.entity.AssetType;
+import com.familyos.ledger.entity.SettlementStatus;
+import com.familyos.ledger.entity.Transaction;
+import com.familyos.ledger.entity.TransactionSource;
+import com.familyos.ledger.entity.TransactionType;
 import com.familyos.ledger.mapper.TransactionStatisticsMapper;
+import com.familyos.ledger.repository.AccountRepository;
+import com.familyos.ledger.repository.TransactionRepository;
+import com.familyos.person.entity.Family;
+import com.familyos.person.entity.FamilyMembership;
+import com.familyos.person.entity.Person;
+import com.familyos.person.repository.FamilyMembershipRepository;
+import com.familyos.person.repository.FamilyRepository;
 import com.familyos.support.AbstractIntegrationTest;
 import com.familyos.timeline.dto.TimelineRow;
 import com.familyos.timeline.mapper.TimelineMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -16,13 +42,37 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 실 MySQL 통합테스트: MyBatis 매퍼가 실제로 실행되고 record 생성자 매핑이 되는지 검증.
  * (단위테스트가 못 잡는 영역 — UNION/CONVERT_TZ/record 매핑/매퍼 XML 파싱)
+ *
+ * <p>architecture/16 §8-T5: 묶음 요약의 visibility 결함 수정(F1), 계좌 findVisible 의 L1 레거시
+ * 호환·소유 규칙도 실 DB 로 검증한다(FK 제약·soft-delete alive 필터는 단위테스트가 못 잡는다).
+ * 테스트별로 새 Family 를 만들어 다른 테스트의 familyId=1L 가정과 겹치지 않게 하고, @Transactional 로 롤백한다.
  */
+@Transactional
 class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     TransactionStatisticsMapper statisticsMapper;
     @Autowired
     TimelineMapper timelineMapper;
+    @Autowired
+    FamilyRepository familyRepository;
+    @Autowired
+    com.familyos.person.repository.PersonRepository personRepository;
+    @Autowired
+    FamilyMembershipRepository membershipRepository;
+    @Autowired
+    AccountRepository accountRepository;
+    @Autowired
+    TransactionRepository transactionRepository;
+    @Autowired
+    CollectionRepository collectionRepository;
+    @Autowired
+    CollectionSummaryMapper collectionSummaryMapper;
+
+    @AfterEach
+    void tearDown() {
+        FamilyContext.clear();
+    }
 
     @Test
     void 통계_매퍼_record_매핑이_동작한다() {
@@ -39,5 +89,65 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
                 1L, 1L, true,
                 LocalDate.parse("2026-06-01"), LocalDate.parse("2026-06-30"), "+09:00");
         assertThat(rows).isEmpty(); // 데이터 없음 → 빈 목록(예외 없이 실행되는 것이 핵심)
+    }
+
+    /** architecture/16 §8-T5: AccountRepository.findVisible — L1 레거시 포함, 타 부모 PRIVATE 계좌 제외. */
+    @Test
+    void findVisible은_L1_레거시를_포함하고_타부모_PRIVATE_계좌는_제외한다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족")).getId();
+        Long p = personRepository.saveAndFlush(new Person("부모1", null, null)).getId();
+        Long p2 = personRepository.saveAndFlush(new Person("부모2", null, null)).getId();
+        Long c = personRepository.saveAndFlush(new Person("자녀1", null, null)).getId();
+        Family family = familyRepository.findById(familyId).orElseThrow();
+        membershipRepository.saveAndFlush(new FamilyMembership(family, personRepository.findById(p).orElseThrow(), FamilyRole.PARENT, Instant.now()));
+        membershipRepository.saveAndFlush(new FamilyMembership(family, personRepository.findById(p2).orElseThrow(), FamilyRole.PARENT, Instant.now()));
+        membershipRepository.saveAndFlush(new FamilyMembership(family, personRepository.findById(c).orElseThrow(), FamilyRole.CHILD, Instant.now()));
+
+        Long familyAccId = accountRepository.saveAndFlush(
+                new Account(familyId, "공용", AssetType.BANK, AccountOwnerType.FAMILY, null, Visibility.FAMILY)).getId();
+        Long pAccId = accountRepository.saveAndFlush(
+                new Account(familyId, "P개인", AssetType.BANK, AccountOwnerType.PERSON, p, Visibility.PRIVATE)).getId();
+        Long p2PrivateId = accountRepository.saveAndFlush(
+                new Account(familyId, "P2개인", AssetType.BANK, AccountOwnerType.PERSON, p2, Visibility.PRIVATE)).getId();
+        Long p2L1Id = accountRepository.saveAndFlush(
+                new Account(familyId, "P2공유", AssetType.BANK, AccountOwnerType.PERSON, p2, Visibility.PARENTS)).getId();
+        Long cAccId = accountRepository.saveAndFlush(
+                new Account(familyId, "자녀용돈", AssetType.BANK, AccountOwnerType.PERSON, c, Visibility.PRIVATE)).getId();
+
+        List<Long> visibleIds = accountRepository
+                .findVisible(familyId, p, true, List.of(c), List.of(p, p2))
+                .stream().map(Account::getId).toList();
+
+        assertThat(visibleIds).contains(familyAccId, pAccId, p2L1Id, cAccId);
+        assertThat(visibleIds).doesNotContain(p2PrivateId);
+    }
+
+    /** architecture/16 §8-T5: 묶음 요약 — 타 구성원 PRIVATE 거래 금액·개수 제외, FAMILY 는 포함(F1). */
+    @Test
+    void 묶음_요약은_타구성원_PRIVATE_거래를_제외하고_FAMILY는_포함한다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족2")).getId();
+        Long p = personRepository.saveAndFlush(new Person("부모A", null, null)).getId();
+        Long p2 = personRepository.saveAndFlush(new Person("부모B", null, null)).getId();
+        Long collectionId = collectionRepository.saveAndFlush(
+                new Collection(familyId, "여행", null, null, null)).getId();
+
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+        transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.EXPENSE,
+                new BigDecimal("1000"), "KRW", null, null, null, null,
+                Visibility.PRIVATE, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL));
+
+        FamilyContext.set(new AuthUser(p2, 2L, familyId, FamilyRole.PARENT));
+        transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.EXPENSE,
+                new BigDecimal("2000"), "KRW", null, null, null, null,
+                Visibility.PRIVATE, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL));
+        transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.INCOME,
+                new BigDecimal("5000"), "KRW", null, null, null, null,
+                Visibility.FAMILY, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL));
+
+        CollectionSummaryResponse summary = collectionSummaryMapper.selectSummary(familyId, collectionId, p, true);
+
+        assertThat(summary.totalExpense()).isEqualByComparingTo("1000"); // P2 의 PRIVATE 2000 은 제외
+        assertThat(summary.totalIncome()).isEqualByComparingTo("5000");  // FAMILY 는 포함
+        assertThat(summary.transactionCount()).isEqualTo(2);             // PRIVATE(P 본인) + FAMILY, P2 PRIVATE 제외
     }
 }

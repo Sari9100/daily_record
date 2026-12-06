@@ -7,11 +7,16 @@ import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
+import com.familyos.integration.telegram.dto.TelegramLedgerLookupResponse;
 import com.familyos.integration.telegram.entity.TelegramPersonMap;
 import com.familyos.integration.telegram.repository.TelegramPersonMapRepository;
+import com.familyos.ledger.dto.AccountResponse;
+import com.familyos.ledger.dto.CategoryResponse;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.entity.TransactionSource;
 import com.familyos.ledger.entity.TransactionType;
+import com.familyos.ledger.service.AccountService;
+import com.familyos.ledger.service.CategoryService;
 import com.familyos.ledger.service.TransactionService;
 import com.familyos.ledger.service.TransactionStatisticsService;
 import com.familyos.person.entity.Family;
@@ -28,6 +33,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -54,13 +60,16 @@ class TelegramServiceTest {
     @Mock com.familyos.timeline.service.TimelineService timelineService;
     @Mock com.familyos.schedule.service.ScheduleService scheduleService;
     @Mock SoftDeleteSupport softDeleteSupport;
+    @Mock AccountService accountService;
+    @Mock CategoryService categoryService;
 
     TelegramService service;
 
     @BeforeEach
     void setUp() {
         service = new TelegramService(mapRepository, membershipRepository,
-                transactionService, statisticsService, timelineService, scheduleService, softDeleteSupport);
+                transactionService, statisticsService, timelineService, scheduleService, softDeleteSupport,
+                accountService, categoryService);
     }
 
     @AfterEach
@@ -118,5 +127,34 @@ class TelegramServiceTest {
         assertThatThrownBy(() -> service.link(TG_USER))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(com.familyos.common.error.ErrorCode.CONFLICT);
+    }
+
+    @Test
+    void ledgerLookup은_매핑된_Person으로_accountService와_categoryService를_호출한다() {
+        when(mapRepository.findByTelegramUserId(TG_USER))
+                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
+        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
+                .thenReturn(Optional.of(new FamilyMembership(
+                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+
+        List<AccountResponse> accounts = List.of();
+        List<CategoryResponse> categories = List.of();
+        AtomicReference<AuthUser> ctxDuring = new AtomicReference<>();
+        when(accountService.list()).thenAnswer(inv -> {
+            ctxDuring.set(FamilyContext.getOrNull());
+            return accounts;
+        });
+        when(categoryService.list(null)).thenReturn(categories);
+
+        TelegramLedgerLookupResponse res = service.ledgerLookup(TG_USER);
+
+        assertThat(res.accounts()).isSameAs(accounts);
+        assertThat(res.categories()).isSameAs(categories);
+        assertThat(ctxDuring.get()).isNotNull();
+        assertThat(ctxDuring.get().personId()).isEqualTo(PERSON_ID);
+        assertThat(ctxDuring.get().familyId()).isEqualTo(FAMILY_ID);
+        verify(accountService).list();
+        verify(categoryService).list(null);
+        assertThat(FamilyContext.getOrNull()).isNull();
     }
 }

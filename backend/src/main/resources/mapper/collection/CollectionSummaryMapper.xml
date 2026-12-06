@@ -5,33 +5,86 @@
 <!--
   묶음 요약 집계.
   ★ family_id = #{familyId} 와 deleted_at IS NULL 을 모든 서브쿼리 WHERE 에 직접 명시 (Hibernate 필터 미적용).
-  ★ 거래 건수/합계는 TRANSFER 제외. 사진은 묶음에 속한 diary 의 사진 수.
+  ★ 보는 사람 기준 집계: 도메인별 visibility 권한 조건을 WHERE 에 적용(TimelineMapper/TransactionStatisticsMapper 와 동일 규칙).
+     problems/12 F1 — 이전에는 권한 조건이 없어 타인의 PRIVATE 금액·개수가 합산됐다.
+  ★ 거래 건수/합계는 TRANSFER 제외(건수). 사진은 묶음에 속한 (볼 수 있는) diary 의 사진 수.
   table `transaction` 은 예약어이므로 backtick.
 -->
 <mapper namespace="com.familyos.collection.mapper.CollectionSummaryMapper">
+
+    <sql id="txVisible">
+        (t.visibility = 'FAMILY'
+         or (t.visibility = 'PARENTS' and #{isParent} = true)
+         or (t.visibility = 'PRIVATE' and t.created_by = #{personId}))
+    </sql>
+
+    <sql id="scheduleVisible">
+        (s.visibility = 'FAMILY'
+         or (s.visibility = 'PARENTS' and #{isParent} = true)
+         or (s.visibility = 'PRIVATE' and s.created_by = #{personId})
+         or (s.visibility = 'SHARED_PERSONAL'
+             and (s.created_by = #{personId}
+                  or exists (select 1 from schedule_subject ss
+                             where ss.schedule_id = s.id
+                               and ss.family_id = #{familyId}
+                               and ss.deleted_at is null
+                               and ss.person_id = #{personId}))))
+    </sql>
+
+    <!-- alias 를 인자로 받을 수 없으므로 diary 는 d / d2 두 벌 -->
+    <sql id="diaryVisibleD">
+        (d.visibility = 'FAMILY'
+         or (d.visibility = 'PARENTS' and #{isParent} = true)
+         or (d.visibility = 'PRIVATE' and d.created_by = #{personId})
+         or (d.visibility = 'SHARED_PERSONAL'
+             and (d.created_by = #{personId}
+                  or exists (select 1 from diary_subject ds
+                             where ds.diary_id = d.id
+                               and ds.family_id = #{familyId}
+                               and ds.deleted_at is null
+                               and ds.person_id = #{personId}))))
+    </sql>
+
+    <sql id="diaryVisibleD2">
+        (d2.visibility = 'FAMILY'
+         or (d2.visibility = 'PARENTS' and #{isParent} = true)
+         or (d2.visibility = 'PRIVATE' and d2.created_by = #{personId})
+         or (d2.visibility = 'SHARED_PERSONAL'
+             and (d2.created_by = #{personId}
+                  or exists (select 1 from diary_subject ds2
+                             where ds2.diary_id = d2.id
+                               and ds2.family_id = #{familyId}
+                               and ds2.deleted_at is null
+                               and ds2.person_id = #{personId}))))
+    </sql>
 
     <select id="selectSummary" resultType="com.familyos.collection.dto.CollectionSummaryResponse">
         select
             (select coalesce(sum(case when t.transaction_type = 'INCOME' then t.amount else 0 end), 0)
                  from `transaction` t
                  where t.collection_id = #{collectionId} and t.family_id = #{familyId} and t.deleted_at is null
+                   and <include refid="txVisible"/>
             ) as totalIncome,
             (select coalesce(sum(case when t.transaction_type = 'EXPENSE' then t.amount else 0 end), 0)
                  from `transaction` t
                  where t.collection_id = #{collectionId} and t.family_id = #{familyId} and t.deleted_at is null
+                   and <include refid="txVisible"/>
             ) as totalExpense,
             (select count(*)
                  from `transaction` t
                  where t.collection_id = #{collectionId} and t.family_id = #{familyId} and t.deleted_at is null
                    and t.transaction_type &lt;&gt; 'TRANSFER'
+                   and <include refid="txVisible"/>
             ) as transactionCount,
             (select count(*)
                  from schedule s
                  where s.collection_id = #{collectionId} and s.family_id = #{familyId} and s.deleted_at is null
+                   and <include refid="scheduleVisible"/>
             ) as scheduleCount,
             (select count(*)
                  from diary d
                  where d.collection_id = #{collectionId} and d.family_id = #{familyId} and d.deleted_at is null
+                   and <include refid="diaryVisibleD"/>
             ) as diaryCount,
             (select count(*)
                  from photo p
@@ -39,6 +92,7 @@
                    and p.diary_id in (
                        select d2.id from diary d2
                        where d2.collection_id = #{collectionId} and d2.family_id = #{familyId} and d2.deleted_at is null
+                         and <include refid="diaryVisibleD2"/>
                    )
             ) as photoCount
     </select>

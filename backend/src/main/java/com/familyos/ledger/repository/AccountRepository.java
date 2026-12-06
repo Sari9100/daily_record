@@ -21,18 +21,25 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
     List<Account> findByIdInAndFamilyId(Collection<Long> ids, Long familyId);
 
     /**
-     * 본인이 볼 수 있는 계좌 목록 (visibility 를 DB WHERE 에서 필터 — 메모리 필터 금지).
-     * FAMILY 전체 / PARENTS(부모만) / PRIVATE(작성자 본인).
+     * 본인이 볼 수 있는 계좌 목록 — LedgerAccessPolicy.canSee 와 같은 조건(DB WHERE, 메모리 필터 금지).
+     * 공용 / 소유자 / 생성자 / 부모→자녀 소유 / [L1] 부모→다른 부모의 PARENTS·FAMILY 개인 계좌.
+     * childIds·parentIds 가 비면 호출부가 센티널(-1L)을 넣는다(빈 IN 방지).
      */
     @Query("""
             select a from Account a
             where a.familyId = :familyId
-              and (a.visibility = com.familyos.common.domain.Visibility.FAMILY
-                   or (a.visibility = com.familyos.common.domain.Visibility.PARENTS and :isParent = true)
-                   or (a.visibility = com.familyos.common.domain.Visibility.PRIVATE and a.createdBy = :personId))
+              and (a.ownerType = com.familyos.ledger.entity.AccountOwnerType.FAMILY
+                   or a.ownerPersonId = :personId
+                   or a.createdBy = :personId
+                   or (:isParent = true and a.ownerPersonId in :childIds)
+                   or (:isParent = true and a.ownerPersonId in :parentIds
+                       and a.visibility in (com.familyos.common.domain.Visibility.PARENTS,
+                                            com.familyos.common.domain.Visibility.FAMILY)))
             order by a.id asc
             """)
     List<Account> findVisible(@Param("familyId") Long familyId,
                               @Param("personId") Long personId,
-                              @Param("isParent") boolean isParent);
+                              @Param("isParent") boolean isParent,
+                              @Param("childIds") Collection<Long> childIds,
+                              @Param("parentIds") Collection<Long> parentIds);
 }

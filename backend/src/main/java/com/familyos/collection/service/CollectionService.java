@@ -7,6 +7,7 @@ import com.familyos.collection.entity.Collection;
 import com.familyos.collection.mapper.CollectionSummaryMapper;
 import com.familyos.collection.repository.CollectionRepository;
 import com.familyos.common.audit.SoftDeleteSupport;
+import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
@@ -64,9 +65,10 @@ public class CollectionService {
 
     /** 묶음 요약 — 연결된 거래·일정·기록·사진 집계(MyBatis). 존재/가족 검증 후 조회. */
     public CollectionSummaryResponse summary(Long id) {
-        Long familyId = FamilyContext.getFamilyId();
-        load(id, familyId); // 존재·가족 격리 검증(없으면 404)
-        return summaryMapper.selectSummary(familyId, id);
+        AuthUser user = FamilyContext.require();
+        load(id, user.familyId()); // 존재·가족 격리 검증(없으면 404)
+        // 보는 사람 기준 집계 — 권한 밖 거래·일정·기록·사진은 합계/개수에서 제외(problems/12 F1)
+        return summaryMapper.selectSummary(user.familyId(), id, user.personId(), user.isParent());
     }
 
     @Transactional

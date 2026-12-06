@@ -1,6 +1,7 @@
 package com.familyos.integration.telegram.controller;
 
 import com.familyos.common.web.ApiResponse;
+import com.familyos.integration.telegram.dto.TelegramLedgerLookupResponse;
 import com.familyos.integration.telegram.dto.TelegramTransactionRequest;
 import com.familyos.integration.telegram.service.TelegramService;
 import com.familyos.ledger.dto.StatisticsResponse;
@@ -85,5 +86,11 @@ public class TelegramController {
             @RequestParam(required = false) @Nullable ScheduleType type,
             @RequestParam(required = false) @Nullable String scope) {
         return ApiResponse.ok(telegramService.schedules(telegramUserId, from, to, type, scope));
+    }
+
+    /** 계좌·카테고리 조회(Hermes 계좌 매핑용). 거래 등록 전에 이름→id 매핑과 사용 가능 여부 확인. */
+    @GetMapping("/ledger-lookup")
+    public ApiResponse<TelegramLedgerLookupResponse> ledgerLookup(@RequestParam Long telegramUserId) {
+        return ApiResponse.ok(telegramService.ledgerLookup(telegramUserId));
     }
 }

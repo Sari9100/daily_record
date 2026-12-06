@@ -9,6 +9,8 @@ import com.familyos.common.error.NotFoundException;
 import com.familyos.common.security.VisibilityGuard;
 import com.familyos.common.web.PageResponse;
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.ledger.access.LedgerAccessPolicy;
+import com.familyos.ledger.access.ViewerContext;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
 import com.familyos.ledger.entity.Account;
@@ -46,7 +48,8 @@ import java.util.stream.Collectors;
 /**
  * 거래 관리 — 가계부 핵심 규칙 집약.
  *
- * <p>검증 순서(골든 패스): ① 거래유형-계좌 규칙·visibility(422) → ② 참조 alive(422) →
+ * <p>검증 순서(골든 패스): ① 거래유형-계좌 규칙·visibility(422) → ①-b 계좌 사용 권한
+ * (LedgerAccessPolicy, 422 ACCOUNT_NOT_USABLE) → ② 참조 alive(422) →
  * ③ VisibilityGuard(수정/삭제, 404) → ④ 서버 결정값(settlement) → ⑤ 저장/soft-delete.
  */
 @Service
@@ -62,6 +65,7 @@ public class TransactionService {
     private final TransactionTagRepository transactionTagRepository;
     private final VisibilityGuard visibilityGuard;
     private final SoftDeleteSupport softDeleteSupport;
+    private final LedgerAccessPolicy policy;
 
     public TransactionService(TransactionRepository transactionRepository,
                               AccountRepository accountRepository,
@@ -71,7 +75,8 @@ public class TransactionService {
                               TagRepository tagRepository,
                               TransactionTagRepository transactionTagRepository,
                               VisibilityGuard visibilityGuard,
-                              SoftDeleteSupport softDeleteSupport) {
+                              SoftDeleteSupport softDeleteSupport,
+                              LedgerAccessPolicy policy) {
         this.transactionRepository = transactionRepository;
         this.accountRepository = accountRepository;
         this.categoryRepository = categoryRepository;
@@ -81,6 +86,7 @@ public class TransactionService {
         this.transactionTagRepository = transactionTagRepository;
         this.visibilityGuard = visibilityGuard;
         this.softDeleteSupport = softDeleteSupport;
+        this.policy = policy;
     }
 
     public PageResponse<TransactionResponse> list(@Nullable Instant from, @Nullable Instant to,
@@ -116,6 +122,14 @@ public class TransactionService {
         Set<Long> tagIds = new LinkedHashSet<>(req.tagIdsOrEmpty());
         validateTagsAlive(familyId, tagIds);
 
+        // ①-b 계좌 사용 권한(LedgerAccessPolicy)
+        ViewerContext v = policy.viewer();
+        Account src = loadAccountAlive(familyId, req.sourceAccountId());
+        Account tgt = loadAccountAlive(familyId, req.targetAccountId());
+        if (src != null) policy.assertUsable(src, req.transactionType(), true, v);
+        if (tgt != null) policy.assertUsable(tgt, req.transactionType(), false, v);
+        policy.assertVisibilityAllowed(req.visibility(), src, tgt, v);
+
         // ④ 서버 결정값
         SettlementStatus settlement = decideSettlement(req.visibility());
         String currency = (req.currency() == null || req.currency().isBlank()) ? "KRW" : req.currency();
@@ -148,6 +162,18 @@ public class TransactionService {
         validateReferencesAlive(familyId, req);
         Set<Long> tagIds = new LinkedHashSet<>(req.tagIdsOrEmpty());
         validateTagsAlive(familyId, tagIds);
+
+        // ①-b 계좌 사용 권한 — 계좌가 바뀐 쪽만 검증(과거 거래 유지 원칙, 15 §3.2)
+        ViewerContext v = policy.viewer();
+        Account src = loadAccountAlive(familyId, req.sourceAccountId());
+        Account tgt = loadAccountAlive(familyId, req.targetAccountId());
+        if (src != null && !java.util.Objects.equals(req.sourceAccountId(), tx.getSourceAccountId())) {
+            policy.assertUsable(src, req.transactionType(), true, v);
+        }
+        if (tgt != null && !java.util.Objects.equals(req.targetAccountId(), tx.getTargetAccountId())) {
+            policy.assertUsable(tgt, req.transactionType(), false, v);
+        }
+        policy.assertVisibilityAllowed(req.visibility(), src, tgt, v);
 
         SettlementStatus settlement = decideSettlement(req.visibility());
         String currency = (req.currency() == null || req.currency().isBlank()) ? "KRW" : req.currency();
@@ -289,6 +315,13 @@ public class TransactionService {
         if (accountId != null && accountRepository.findByIdAndFamilyId(accountId, familyId).isEmpty()) {
             throw new BusinessException("계좌가 존재하지 않거나 삭제되었습니다: id=" + accountId);
         }
+    }
+
+    /** 계좌 사용 권한 검증용 로딩(alive). alive 자체는 validateReferencesAlive 가 이미 검증했다. */
+    private @Nullable Account loadAccountAlive(Long familyId, @Nullable Long accountId) {
+        if (accountId == null) return null;
+        return accountRepository.findByIdAndFamilyId(accountId, familyId)
+                .orElseThrow(() -> new BusinessException("계좌가 존재하지 않거나 삭제되었습니다: id=" + accountId));
     }
 
     /**

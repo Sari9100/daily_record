@@ -49,7 +49,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException e) {
-        return build(e.getErrorCode(), e.getMessage(), null);
+        Object details = e.getReason() == null ? null : java.util.Map.of("reason", e.getReason());
+        return build(e.getErrorCode(), e.getMessage(), details);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
