@@ -47,7 +47,7 @@ export default function LoginScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.container}>
-          <Text style={[styles.brand, { color: theme.primary }]}>Family OS</Text>
+          <Text style={[styles.brand, { color: theme.primaryInk }]}>Family OS</Text>
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>가족 생활기록</Text>
 
           <Controller

@@ -9,6 +9,7 @@ import {
   AppHeader,
   ComboBox,
   EmptyState,
+  ErrorState,
   SearchSheet,
   SortOrderToggle,
   ViewModeToggle,
@@ -86,7 +87,7 @@ function Row({
         <Ionicons
           name={selected ? 'checkbox' : 'square-outline'}
           size={22}
-          color={selected ? theme.primary : theme.textMuted}
+          color={selected ? theme.primaryInk : theme.textMuted}
         />
       )}
       <View style={styles.rowLeft}>
@@ -282,10 +283,10 @@ export default function LedgerScreen() {
         </View>
       ) : isError ? (
         <View style={styles.center}>
-          <Text style={[styles.errorText, { color: theme.danger }]}>
-            거래를 불러오지 못했습니다.{'\n'}
-            {error instanceof Error ? error.message : ''}
-          </Text>
+          <ErrorState
+            message={`거래를 불러오지 못했습니다.${error instanceof Error ? `\n${error.message}` : ''}`}
+            onRetry={refetch}
+          />
         </View>
       ) : (
         <FlatList
@@ -321,7 +322,7 @@ export default function LedgerScreen() {
       )}
 
       {selecting && selectedIds.size > 0 && (
-        <View style={[styles.actionBar, { backgroundColor: theme.background, borderTopColor: theme.border }]}>
+        <View style={[styles.actionBar, { backgroundColor: theme.surface, borderTopColor: theme.grid }]}>
           <Text style={[styles.actionBarText, { color: theme.text }]}>{selectedIds.size}개 선택됨</Text>
           <View style={styles.actionBarCombo}>
             <ComboBox

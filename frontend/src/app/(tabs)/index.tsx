@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { endOfMonth, format, startOfMonth } from 'date-fns';
 
-import { AppHeader, Badge, EmptyState } from '@/components/ui';
+import { AppHeader, Badge, EmptyState, ErrorState } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useTimeline } from '@/api/timeline';
@@ -31,7 +31,7 @@ function ItemRow({ item, onPress }: { item: TimelineItem; onPress: () => void })
       <Text style={[styles.itemTitle, { color: theme.text }]} numberOfLines={1}>
         {item.title ?? '(비공개)'}
       </Text>
-      {item.amount != null && <Text style={[styles.itemAmount, { color: theme.primary }]}>{formatAmount(item.amount)}</Text>}
+      {item.amount != null && <Text style={[styles.itemAmount, { color: theme.primaryInk }]}>{formatAmount(item.amount)}</Text>}
     </Pressable>
   );
 }
@@ -84,10 +84,10 @@ export default function TimelineScreen() {
   if (isError) {
     return (
       <View style={styles.center}>
-        <Text style={[styles.errorText, { color: theme.danger }]}>
-          타임라인을 불러오지 못했습니다.{'\n'}
-          {error instanceof Error ? error.message : ''}
-        </Text>
+        <ErrorState
+          message={`타임라인을 불러오지 못했습니다.${error instanceof Error ? `\n${error.message}` : ''}`}
+          onRetry={refetch}
+        />
       </View>
     );
   }

@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { endOfMonth, endOfYear, startOfMonth, startOfYear, subMonths } from 'date-fns';
 
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
-import { Card } from '@/components/ui';
+import { Card, ErrorState } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { VISIBILITY_LABEL } from '@/constants/terms';
 import { useTheme } from '@/hooks/use-theme';
@@ -56,7 +56,7 @@ export default function StatisticsScreen() {
     return { from: from.toISOString(), to: to.toISOString(), scope };
   }, [period, scope]);
 
-  const { data, isLoading, isError, error } = useStatistics(params);
+  const { data, isLoading, isError, error, refetch } = useStatistics(params);
 
   const categories: CategoryStat[] = useMemo(() => {
     const list = (data?.byCategory ?? []).filter((c) => c.type === catType);
@@ -77,9 +77,7 @@ export default function StatisticsScreen() {
             <ActivityIndicator />
           </View>
         ) : isError ? (
-          <Text style={{ color: theme.danger, fontSize: 14, paddingVertical: 20, textAlign: 'center' }}>
-            {error instanceof Error ? error.message : '통계를 불러오지 못했습니다.'}
-          </Text>
+          <ErrorState message={error instanceof Error ? error.message : '통계를 불러오지 못했습니다.'} onRetry={refetch} />
         ) : (
           <>
             <View style={styles.cards}>

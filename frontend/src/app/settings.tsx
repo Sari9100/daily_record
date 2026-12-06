@@ -1,9 +1,9 @@
 import { type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
-import { Button, SegmentedControl, type SegmentOption } from '@/components/ui';
+import { Button, SegmentedControl, Toggle, type SegmentOption } from '@/components/ui';
 import { MemberPalette, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -169,7 +169,7 @@ function ShareLedgerSection() {
     <View style={styles.row}>
       <View style={styles.toggleRow}>
         <Text style={[styles.label, { color: theme.text }]}>부모님께 가계부 공개</Text>
-        <Switch value={shared} onValueChange={(v) => updateMut.mutate({ shareLedgerWithParents: v })} disabled={settingsQ.isLoading} />
+        <Toggle value={shared} onValueChange={(v) => updateMut.mutate({ shareLedgerWithParents: v })} disabled={settingsQ.isLoading} />
       </View>
       <Text style={[styles.help, { color: theme.textSecondary }]}>
         끄면: 부모님이 내 가계부를 자동으로 볼 수 없어요.{'\n'}

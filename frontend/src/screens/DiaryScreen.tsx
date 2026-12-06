@@ -9,6 +9,7 @@ import {
   AppHeader,
   Card,
   EmptyState,
+  ErrorState,
   SearchSheet,
   SortOrderToggle,
   ViewModeToggle,
@@ -227,9 +228,7 @@ export function DiaryScreen() {
         </View>
       ) : isError ? (
         <View style={styles.center}>
-          <Text style={{ color: theme.danger, fontSize: 14 }}>
-            {error instanceof Error ? error.message : '기록을 불러오지 못했습니다.'}
-          </Text>
+          <ErrorState message={error instanceof Error ? error.message : '기록을 불러오지 못했습니다.'} onRetry={refetch} />
         </View>
       ) : (
         <FlatList
@@ -266,7 +265,7 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.four },
   list: { padding: Spacing.three, gap: Spacing.three - 2, paddingBottom: 96 },
   emptyBox: { flexGrow: 1 },
-  card: { overflow: 'hidden' },
+  card: { overflow: 'hidden', padding: 0 },
   cover: { width: '100%', height: 180 },
   coverEmpty: { alignItems: 'center', justifyContent: 'center' },
   cardBody: { padding: 14, gap: 4 },

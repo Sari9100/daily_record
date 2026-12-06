@@ -41,14 +41,14 @@ export function AppHeader({
       <View style={styles.right}>
         {onSearch && (
           <Pressable onPress={onSearch} hitSlop={8} accessibilityLabel="검색" style={styles.iconBtn}>
-            <Ionicons name="search" size={20} color={theme.textSecondary} />
+            <Ionicons name="search" size={20} color={theme.text} />
           </Pressable>
         )}
         {links && links.length > 0 && (
           <View style={styles.links}>
             {links.map((l) => (
               <Pressable key={l.label} onPress={l.onPress} hitSlop={8}>
-                <Text style={[styles.link, { color: theme.primary }]}>{l.label}</Text>
+                <Text style={[styles.link, { color: theme.primaryInk }]}>{l.label}</Text>
               </Pressable>
             ))}
           </View>
@@ -65,8 +65,10 @@ export function AppHeader({
 
 const styles = StyleSheet.create({
   header: {
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 4,
+    paddingTop: 4,
+    paddingRight: 12,
+    paddingBottom: 8,
+    paddingLeft: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -74,7 +76,8 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 22, fontWeight: '700', flexShrink: 1 },
   right: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  iconBtn: { padding: 4 },
+  // 보정 492: 터치 영역 44×44 원형.
+  iconBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   links: { flexDirection: 'row', gap: Spacing.three },
   link: { fontSize: 15, fontWeight: '600' },
   avatarBtn: { padding: 2 },

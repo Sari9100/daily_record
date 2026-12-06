@@ -1,10 +1,10 @@
 import { type ReactNode, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { format, parseISO } from 'date-fns';
 
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
 import { CollectionPicker } from '@/components/CollectionPicker';
-import { Button, Chip, TextField } from '@/components/ui';
+import { Button, Chip, TextField, Toggle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { VISIBILITY_LABEL } from '@/constants/terms';
 import { useTheme } from '@/hooks/use-theme';
@@ -136,7 +136,7 @@ export function ScheduleForm({
   };
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.surface }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <TextField label="제목" value={title} onChangeText={setTitle} placeholder="제목" />
 
@@ -146,7 +146,7 @@ export function ScheduleForm({
 
         <View style={styles.switchRow}>
           <Text style={[styles.label, { color: theme.textSecondary }]}>종일</Text>
-          <Switch value={allDay} onValueChange={setAllDay} />
+          <Toggle value={allDay} onValueChange={setAllDay} />
         </View>
 
         {allDay ? (

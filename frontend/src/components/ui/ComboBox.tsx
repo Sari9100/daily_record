@@ -76,10 +76,10 @@ export function ComboBox<T extends string | number>({
                   key={String(o.value)}
                   style={[styles.option, isSelected && { backgroundColor: theme.primarySurface }]}
                   onPress={() => select(o.value)}>
-                  <Text style={[styles.optionText, { color: isSelected ? theme.primary : theme.text }]} numberOfLines={1}>
+                  <Text style={[styles.optionText, { color: isSelected ? theme.primaryInk : theme.text }]} numberOfLines={1}>
                     {o.label}
                   </Text>
-                  {isSelected && <Ionicons name="checkmark" size={18} color={theme.primary} />}
+                  {isSelected && <Ionicons name="checkmark" size={18} color={theme.primaryInk} />}
                 </Pressable>
               );
             })

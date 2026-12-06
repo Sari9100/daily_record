@@ -26,7 +26,7 @@ export function DiaryDetail({
       <View style={styles.headRow}>
         <Text style={[styles.date, { color: theme.textSecondary }]}>{diary.recordedOn}</Text>
         <View style={[styles.badge, { backgroundColor: theme.primarySurface }]}>
-          <Text style={[styles.badgeText, { color: theme.primary }]}>{VISIBILITY_LABEL[diary.visibility]}</Text>
+          <Text style={[styles.badgeText, { color: theme.primaryInk }]}>{VISIBILITY_LABEL[diary.visibility]}</Text>
         </View>
       </View>
 

@@ -90,7 +90,7 @@ export function ProfileMenu() {
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
       <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="메뉴 닫기" />
-      <View style={[styles.popover, { backgroundColor: theme.background, borderColor: theme.border }]}>{content}</View>
+      <View style={[styles.popover, { backgroundColor: theme.surface, borderColor: theme.grid }]}>{content}</View>
     </View>
   );
 }

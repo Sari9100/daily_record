@@ -178,7 +178,7 @@ export default function CategoriesScreen() {
                   { borderColor: theme.border },
                   icon === iconName && { borderColor: theme.primary, backgroundColor: theme.primarySurface },
                 ]}>
-                <Ionicons name={iconName} size={20} color={icon === iconName ? theme.primary : theme.textSecondary} />
+                <Ionicons name={iconName} size={20} color={icon === iconName ? theme.primaryInk : theme.textSecondary} />
               </View>
             </Pressable>
           ))}

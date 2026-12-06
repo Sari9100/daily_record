@@ -62,7 +62,7 @@ export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; init
 
         {Platform.OS === 'web' ? (
           <Pressable style={[styles.addBtn, { borderColor: theme.border }]} onPress={add} disabled={uploading}>
-            {uploading ? <ActivityIndicator color={theme.primary} /> : <Ionicons name="add" size={28} color={theme.primary} />}
+            {uploading ? <ActivityIndicator color={theme.primaryInk} /> : <Ionicons name="add" size={28} color={theme.primaryInk} />}
           </Pressable>
         ) : (
           <Text style={[styles.nativeNote, { color: theme.textMuted }]}>사진 추가는 앱에서 추후 지원</Text>

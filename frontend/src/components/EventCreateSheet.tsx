@@ -34,10 +34,10 @@ function MiniDateField({
           style: {
             padding: 10,
             borderRadius: 8,
-            border: `1px solid ${theme.border}`,
+            border: `1px solid ${theme.ring}`,
             fontSize: 14,
             color: theme.text,
-            backgroundColor: theme.background,
+            backgroundColor: theme.surface,
             fontFamily: 'inherit',
           },
         })}

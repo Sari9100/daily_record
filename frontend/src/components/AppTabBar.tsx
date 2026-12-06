@@ -10,6 +10,7 @@ import { useAuthStore } from '@/store/auth';
 import { useQuickAddStore } from '@/store/quickAdd';
 import { useProfileMenuStore } from '@/store/profileMenu';
 import { MemberAvatar } from '@/components/ui/MemberAvatar';
+import { OfflineBanner } from '@/components/ui/OfflineBanner';
 import { QuickAddSheet } from '@/components/QuickAddSheet';
 import { EventCreateSheet } from '@/components/EventCreateSheet';
 import { ProfileMenu } from '@/components/ProfileMenu';
@@ -50,14 +51,20 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
     }
   };
 
-  const plusButton = (size: number) => (
+  // `raised`=true는 모바일 하단 탭 바의 가운데 ＋(목업 `.tab.plus` — 위로 20 떠 있고 파란 그림자).
+  // 레일(태블릿/데스크톱)에서는 평범한 원형 버튼으로 그린다.
+  const plusButton = (size: number, raised = false) => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={PLUS_TAB.label}
       hitSlop={8}
       onPress={openQuickAdd}
-      style={[styles.plus, { width: size, height: size, borderRadius: size / 2, backgroundColor: theme.primary }]}>
-      <Ionicons name={PLUS_TAB.icon} size={size * 0.5} color="#fff" />
+      style={[
+        styles.plus,
+        { width: size, height: size, borderRadius: size / 2, backgroundColor: theme.primary },
+        raised && styles.plusRaised,
+      ]}>
+      <Ionicons name={PLUS_TAB.icon} size={28} color="#fff" />
     </Pressable>
   );
 
@@ -73,7 +80,8 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
     const routeIndex = findIndex(tab);
     if (routeIndex === -1) return null;
     const isFocused = state.index === routeIndex;
-    const color = isFocused ? theme.primary : theme.textSecondary;
+    // 활성 탭 글자·아이콘은 잉크색(primaryInk) — primary는 채움(버튼·＋)에만 쓴다(스펙 §1 규칙 2).
+    const color = isFocused ? theme.primaryInk : theme.textSecondary;
     const base = variant === 'mobile' ? styles.mobileItem : variant === 'rail' ? styles.railItem : styles.sidebarItem;
     // 아이콘만 있는 rail 모드는 라벨을 bold 할 수 없으니, 색 외에 배경(모양)으로도 활성 상태를 표시한다(접근성 — 색만으로 구분 금지).
     const activeBg = isFocused ? { backgroundColor: theme.primarySurface, borderRadius: Radius.md } : null;
@@ -86,7 +94,7 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
         hitSlop={8}
         onPress={() => goTo(routeIndex)}
         style={[base, activeBg]}>
-        <Ionicons name={tab.icon} size={22} color={color} />
+        <Ionicons name={tab.icon} size={20} color={color} />
         {variant !== 'rail' && (
           <Text style={[styles.itemLabel, { color, fontWeight: isFocused ? '700' : '500' }]} numberOfLines={1}>
             {tab.label}
@@ -101,6 +109,7 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
       <QuickAddSheet />
       <EventCreateSheet />
       <ProfileMenu />
+      <OfflineBanner />
     </>
   );
 
@@ -108,9 +117,9 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
     const [left, right] = [NAV_TABS.slice(0, 2), NAV_TABS.slice(2)];
     return (
       <>
-        <SafeAreaView edges={['bottom']} style={[styles.mobileBar, { backgroundColor: theme.background, borderTopColor: theme.border }]}>
+        <SafeAreaView edges={['bottom']} style={[styles.mobileBar, { backgroundColor: theme.surface, borderTopColor: theme.grid }]}>
           {left.map((tab) => tabItem(tab, 'mobile'))}
-          {plusButton(56)}
+          {plusButton(50, true)}
           {right.map((tab) => tabItem(tab, 'mobile'))}
         </SafeAreaView>
         {overlays}
@@ -126,7 +135,7 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
         edges={['left', 'top', 'bottom']}
         style={[
           styles.rail,
-          { width: isWide ? 214 : 72, backgroundColor: theme.background, borderRightColor: theme.border },
+          { width: isWide ? 214 : 72, backgroundColor: theme.surface, borderRightColor: theme.grid },
         ]}>
         {isWide ? (
           <Pressable
@@ -157,7 +166,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-around',
     borderTopWidth: 1,
-    paddingTop: Spacing.one,
+    minHeight: 80,
+    paddingTop: Spacing.two,
+    paddingHorizontal: Spacing.two - 2,
+    paddingBottom: Spacing.four,
   },
   mobileItem: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: Spacing.one, minHeight: 44, justifyContent: 'center' },
   railItem: { alignItems: 'center', paddingVertical: Spacing.two, minHeight: 44, justifyContent: 'center' },
@@ -169,8 +181,18 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two + 2,
     minHeight: 44,
   },
-  itemLabel: { fontSize: 12 },
+  itemLabel: { fontSize: 11 },
   plus: { alignItems: 'center', justifyContent: 'center', marginVertical: Spacing.two, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 4 },
+  // 모바일 탭 바의 가운데 ＋ 전용 — 위로 20 띄우고 파란 그림자(목업 `.tab.plus`).
+  plusRaised: {
+    marginVertical: 0,
+    marginTop: -20,
+    shadowColor: '#257de0',
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
   rail: { height: '100%', borderRightWidth: 1, alignItems: 'stretch', paddingVertical: Spacing.three, gap: Spacing.two },
   railItems: { flex: 1, gap: Spacing.one },
   railFooter: { alignItems: 'center', paddingVertical: Spacing.two },

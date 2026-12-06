@@ -9,6 +9,7 @@ import {
   AppHeader,
   Badge,
   EmptyState,
+  ErrorState,
   SearchSheet,
   SortOrderToggle,
   ViewModeToggle,
@@ -169,9 +170,7 @@ export function ScheduleScreen() {
         </View>
       ) : isError ? (
         <View style={styles.center}>
-          <Text style={{ color: theme.danger, fontSize: 14 }}>
-            {error instanceof Error ? error.message : '일정을 불러오지 못했습니다.'}
-          </Text>
+          <ErrorState message={error instanceof Error ? error.message : '일정을 불러오지 못했습니다.'} onRetry={refetch} />
         </View>
       ) : (
         <FlatList

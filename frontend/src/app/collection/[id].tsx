@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { format, parseISO } from 'date-fns';
 
-import { Badge, Button } from '@/components/ui';
+import { Badge, Button, ErrorState } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useCachedCollection, useCollectionSummary } from '@/api/collection';
@@ -29,7 +29,7 @@ export default function CollectionSummaryScreen() {
   const router = useRouter();
   const numId = Number(id);
   const collection = useCachedCollection(numId);
-  const { data, isLoading, isError, error } = useCollectionSummary(numId);
+  const { data, isLoading, isError, error, refetch } = useCollectionSummary(numId);
 
   const transactionsQ = useTransactions(useMemo(() => ({ collectionId: numId, page: 0, size: 200 }), [numId]));
   const diariesQ = useDiaries(useMemo(() => ({ collectionId: numId }), [numId]));
@@ -48,7 +48,7 @@ export default function CollectionSummaryScreen() {
             {collection.tags.length > 0 && (
               <View style={styles.tagRow}>
                 {collection.tags.map((t) => (
-                  <Badge key={t} label={t} color={theme.primarySurface} textColor={theme.primary} />
+                  <Badge key={t} label={t} color={theme.primarySurface} textColor={theme.primaryInk} />
                 ))}
               </View>
             )}
@@ -79,7 +79,7 @@ export default function CollectionSummaryScreen() {
         {isLoading ? (
           <ActivityIndicator />
         ) : isError ? (
-          <Text style={{ color: theme.danger, fontSize: 14 }}>{error instanceof Error ? error.message : '요약을 불러오지 못했습니다.'}</Text>
+          <ErrorState message={error instanceof Error ? error.message : '요약을 불러오지 못했습니다.'} onRetry={refetch} />
         ) : (
           <>
             <View style={styles.cards}>
