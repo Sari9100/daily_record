@@ -114,7 +114,10 @@ com.familyos
 ## 4. 도메인별 핵심 규칙 (구현 시 참조)
 
 - **auth**: Access 30분(sub=personId, accountId, familyId, role) / Refresh 14일(jti, familyId·role 불포함). 회전식 + 재사용 감지 시 계정 전체 폐기. **단, revoked 직후 5~10초 grace window**(정상 동시요청은 레이스로 간주). `refresh_token`은 BaseEntity 비상속·물리관리.
-- **ledger/Transaction**: EXPENSE=source만 / INCOME=target만 / TRANSFER=둘 다(서로 다름) → 위반 422. `settlement_status` 서버 결정(공동→PENDING, 개인→NONE). 통계는 **TRANSFER 제외**, MyBatis 집계. 결제계좌는 **소유자 본인에게만 노출**(타인 공유거래는 계좌 마스킹).
+- **ledger/Transaction**: EXPENSE=source만 / INCOME=target만 / TRANSFER=둘 다(서로 다름) → 위반 422. `settlement_status` 서버 결정(공동→PENDING, 개인→NONE). 통계는 **TRANSFER 제외**, MyBatis 집계. 결제계좌는 **그 계좌를 볼 수 있는 사람에게만 노출**(`LedgerAccessPolicy.canSee` 기준, 2026-12 S2 — "소유자 본인에게만"이 아니라 공용/소유자/부모(자녀계좌)/L1 배우자에게도 보임. `AccountMasking` 클래스는 S2에서 삭제됨).
+  **거래를 읽는 모든 MyBatis 쿼리(목록·단건·통계·타임라인·묶음요약)는 `mapper/ledger/LedgerAccessFragments.xml`의
+  `txVisible` 조각을 `<include>`한다 — 열람 규칙(R1~R5, 06-auth-design §4-6)을 다른 매퍼에 복제하지 않는다.**
+  목록·단건은 JPQL이 아니라 MyBatis `TransactionQueryMapper`(2026-12 S2 — 이전 `TransactionRepository.search`는 삭제).
 - **ledger/Account**: soft-delete해도 과거 거래 FK 유지, 신규 입력 선택지에서만 제외. **계좌 열람·관리·사용 권한
   판정은 `ledger/access/LedgerAccessPolicy` 한 곳**(2026-12 가계부 재설계 S1) — `AccountRepository.findVisible`의
   JPQL은 `LedgerAccessPolicy.canSee`와 반드시 같은 조건을 유지한다. 위반 시 계좌 사용은 422(`ACCOUNT_NOT_USABLE` 등,

@@ -220,6 +220,39 @@ PERSON 계좌이며, `account.visibility`가 `PARENTS` 또는 `FAMILY`이면 →
 - 다음 단계(S3)에서 해당 계좌들을 grant(계좌 공유)로 데이터 이관한 뒤 이 규칙을 제거한다 —
   `LedgerAccessPolicy.isLegacyShared`를 지우면 된다(코드에 "S3에서 제거" 주석 있음).
 
+### 4-6. 거래(Transaction) 열람 권한 — R1~R5 (2026-12 가계부 재설계 S2, architecture/15 §4)
+
+거래는 4-1의 일반 visibility 판정이 아니라, 계좌 소유 규칙(4-5)과 결합된 별도 규칙을 쓴다. **단일 정의 원칙**:
+이 규칙은 `resources/mapper/ledger/LedgerAccessFragments.xml`의 `<sql id="txVisible">` 조각 **한 곳**에만
+있고, 거래를 읽는 모든 MyBatis 쿼리(목록 `TransactionQueryMapper`, 단건 `findVisibleId`, 통계 3개
+`TransactionStatisticsMapper`, 타임라인 거래 분기 `TimelineMapper`, 묶음 요약 거래 3개
+`CollectionSummaryMapper`)가 `<include refid="...txVisible"/>`로 참조한다. 조건을 다른 매퍼에 복제하지 않는다.
+
+거래 t가 뷰어 me에게 보이는 조건(하나라도 해당하면 보임):
+
+| 규칙 | 조건 |
+|---|---|
+| R1 | 내가 작성한 거래(`t.created_by = me`) |
+| R2(개인 계좌) | 출금 또는 입금 계좌가 **내가 소유한 PERSON 계좌** |
+| R2(공용 계좌) | **부모**이고 출금 또는 입금 계좌가 **공용(FAMILY) 계좌** — 부모는 공용 계좌의 소유자로 취급 |
+| R3 | **부모**이고, 작성자 또는 관련 계좌 소유자가 **"부모님께 가계부 공개"를 켠 자녀**(`ViewerContext.openChildIds`) — 설정 행이 없으면 공개(기본값 true) |
+| R5 | `visibility = PARENTS`이고 부모, 또는 `visibility = FAMILY`이고 (부모 이거나, 관련 계좌가 공용이거나, 작성자가 부모) |
+
+- R5의 `FAMILY` 분기가 "작성자가 부모"를 포함하는 이유: **형제 간 비공개** — 자녀가 FAMILY로 공개한 거래라도,
+  계좌가 공용이 아니면 다른 자녀에게는 보이지 않는다(부모에게는 항상 보임).
+- 계좌 조인(`LEFT JOIN account sa/ta`)에는 `deleted_at` 조건을 넣지 않는다 — **삭제된 계좌도 R2 소유자 판정에 쓴다**
+  (계좌를 지워서 거래 열람을 피할 수 없게).
+- `ViewerContext.openChildIds`는 `LedgerAccessPolicy.viewer()`가 가족 내 자녀 중 `PersonSetting.shareLedgerWithParents`가
+  `false`인 사람만 제외하고 계산한다(설정 행 없음 = 공개로 간주).
+- 단건 조회(`GET /transactions/{id}`)도 Java 로직을 따로 만들지 않고 같은 조각(`findVisibleId`)으로 판정한다 —
+  권한 밖이면 404.
+- 수정·삭제 권한은 이 열람 규칙과 **별개**다: S2까지는 여전히 **작성자 본인만** 수정·삭제 가능(4-3 그대로).
+  즉 R2/R3/R5로 "보이지만 수정은 안 되는" 거래가 생긴다(응답의 `canEdit` 필드로 프론트에 알려줌).
+- 목록 보기 필터 `view`(`ALL|WRITTEN_BY_ME|MY_ACCOUNTS|MEMBER`)는 이 권한 범위 **안에서** 추가로 좁히는
+  것일 뿐이다 — `view`가 권한 경계를 넘겨주지 않는다(05-2-3).
+- 결제계좌 표시(`sourceAccount`/`targetAccount`)는 더 이상 "본인 것만" 마스킹이 아니라, 그 **계좌를 볼 수 있는지**
+  (`LedgerAccessPolicy.canSee`, 4-5)로 판정한다(`AccountMasking` 클래스는 S2에서 제거됨).
+
 ---
 
 ## 5. RefreshToken 회전 (보안)

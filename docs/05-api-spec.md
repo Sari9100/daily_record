@@ -55,6 +55,8 @@ Authorization: Bearer {accessToken}
 - 가계부 사유 코드(`ledger/access/LedgerRejectReason`): `ACCOUNT_NOT_USABLE`(계좌 사용 권한 없음, §2-3) ·
   `ACCOUNT_OWNER_NOT_ALLOWED`(계좌 생성 소유자 규칙 위반, §2-1) · `ACCOUNT_OWNER_IMMUTABLE`(수정 시 소유자 변경 시도, §2-1) ·
   `VISIBILITY_NOT_ALLOWED`(자녀의 FAMILY 공개 제한 위반, §2-3).
+- 구성원 설정 사유 코드(`person/service/PersonRejectReason`, 2026-12 가계부 재설계 S2 추가): `MEMBER_COLOR_TAKEN`
+  (구성원 색이 다른 구성원의 현재 실제 색과 겹침, §4).
 
 ---
 
@@ -163,24 +165,37 @@ Authorization: Bearer {accessToken}
 
 #### GET /api/v1/categories?type=EXPENSE
 - 가족 카테고리(기본 시딩 + 커스텀). `isSystem` 포함
+- item에 `icon`(2026-12 가계부 재설계 S2 추가, nullable): `@expo/vector-icons` Ionicons 이름(`-outline`, 예: `fast-food-outline`).
+  `null`이면 클라가 유형별 기본 아이콘을 쓴다. Hermes `ledger-lookup` 응답(`CategoryResponse` 재사용)에도 자동 포함.
 #### POST /api/v1/categories  ·  PUT  ·  DELETE
 - isSystem=true는 삭제 불가(422)
+- `icon`(nullable): 패턴 `^[a-z0-9-]+$` 위반 시 400
 
 ### 2-3. Transaction
 
 #### GET /api/v1/transactions
-쿼리: `?from=2026-06-01T00:00:00Z&to=2026-06-30T23:59:59Z&type=EXPENSE&categoryId=3&scope=ALL&collectionId=7&page=0&size=20`
+쿼리: `?from=2026-06-01T00:00:00Z&to=2026-06-30T23:59:59Z&type=EXPENSE&categoryId=3&scope=ALL&collectionId=7&view=ALL&memberId=&page=0&size=20`
 - `scope`: ALL | PRIVATE | PARENTS (보기 필터, 권한 범위 내)
 - `collectionId`(2026-07 리뉴얼 추가): 지정 시 해당 묶음에 연결된 거래만(날짜 범위와 무관하게 전체 기간) 반환 — 묶음 요약 화면에서 사용
-- 응답: 페이지네이션. item에 결제계좌는 **본인 것만 노출**, 타인 공유거래는 계좌 마스킹
+- `view`/`memberId`(2026-12 가계부 재설계 S2 추가): `ALL`(기본) | `WRITTEN_BY_ME`(내가 작성) | `MY_ACCOUNTS`(내 개인계좌가 출금·입금된 거래) | `MEMBER`(특정 구성원이 작성한 거래, `memberId` 필수).
+  `MEMBER`는 **부모만** 쓸 수 있고 `memberId`는 같은 가족 구성원이어야 함 — 위반 시 422(일반 `BUSINESS_RULE`, 본인 포함 모든 뷰는 §4-5 열람 권한 범위 안에서만 결과를 반환).
+- 목록 조회는 MyBatis(`TransactionQueryMapper`, 조각 `LedgerAccessFragments.txVisible`)로 처리(2026-12 S2 — 이전 JPQL `TransactionRepository.search`는 제거됨).
+- 응답: 페이지네이션. item의 계좌는 **그 계좌를 볼 수 있는 사람에게만**(`LedgerAccessPolicy.canSee`) 노출, 그 외는 `null`
 ```json
 { "id": 10, "transactionType": "EXPENSE", "amount": 50000, "currency": "KRW",
-  "category": { "id": 3, "name": "식비" },
-  "sourceAccount": { "id": 5, "name": "신한카드" },   // 타인 거래면 null/마스킹
+  "category": { "id": 3, "name": "식비", "icon": "fast-food-outline" },
+  "sourceAccount": { "id": 5, "name": "신한카드" },   // 볼 수 없는 계좌면 null
+  "targetAccount": null,
   "subjectPersonId": 1, "visibility": "PARENTS",
   "settlementStatus": "PENDING", "occurredAt": "2026-06-19T08:30:00Z",
-  "memo": "마트", "collectionId": null, "tags": ["#장보기"] }
+  "memo": "마트", "collectionId": null, "tags": ["#장보기"],
+  "createdBy": 1, "canEdit": true }
 ```
+- `createdBy`(작성자 person id)·`canEdit`(2026-12 S2 추가): `canEdit`은 **작성자 본인에게만 true**(계좌 소유자의 타인 거래 수정 권한은 S6에서 다룸). `category.icon`은 `CategoryResponse`와 동일(nullable, 없으면 클라가 유형별 기본 아이콘 사용).
+
+#### GET /api/v1/transactions/{id}  (2026-12 가계부 재설계 S2 추가)
+- 단건 조회. 응답은 목록 item과 동일한 `TransactionResponse`.
+- 열람 권한 밖이면 **404**(존재 자체를 숨김) — 목록과 같은 `LedgerAccessFragments.txVisible` 조각으로 판정(`findVisibleId`).
 
 #### POST /api/v1/transactions
 ```json
@@ -213,6 +228,8 @@ Authorization: Bearer {accessToken}
 - author 본인만 수정/삭제
 - (2026-12 S1 추가) 계좌 사용 권한(`ACCOUNT_NOT_USABLE`) 재검증은 **계좌가 바뀐 쪽만**(과거 거래 유지 원칙) —
   sourceAccountId/targetAccountId가 기존 값과 같으면 재검증하지 않는다
+- (2026-12 S2 추가, problems/13 O1) 단, **거래 유형(transactionType)이 바뀌면 계좌 ID가 그대로여도 재검증한다**
+  (계좌 변경 OR 유형 변경 → 재검증). 예: 부모→자녀 계좌 TRANSFER를 같은 계좌의 INCOME으로 바꾸는 시도를 막기 위함
 
 #### GET /api/v1/transactions/statistics
 쿼리: `?from=...&to=...&groupBy=category&scope=PARENTS`
@@ -258,7 +275,10 @@ Authorization: Bearer {accessToken}
 ## 4. 가족 / 구성원 / 계정 관리
 
 #### GET /api/v1/family
-- 현재 가족 정보 + 구성원(Person) 목록 `{ family, members:[{personId, name, role, hasAccount}] }`
+- 현재 가족 정보 + 구성원(Person) 목록 `{ family, members:[{personId, name, role, hasAccount, color}] }`
+- `color`(2026-12 가계부 재설계 S2 추가): 그 구성원의 **실제 배정된** 구성원 색(`MemberColor` enum 8개 중 하나,
+  `ORANGE|AMBER|VIOLET|TEAL|ROSE|SKY|LIME|BROWN`). 본인이 고르지 않았으면 `MemberColorResolver`가 person id 순으로
+  기본 배정(같은 색을 여러 명이 고르면 person id 작은 쪽이 우선, 나머지는 재배정). 항상 값이 있고 `null` 없음.
 
 #### POST /api/v1/family/members  (PARENT만)
 - 자녀 등 Person 추가(계정 없이). `{ "name": "첫째", "role": "CHILD", "birthDate": "2027-01-01" }`
@@ -268,9 +288,20 @@ Authorization: Bearer {accessToken}
 - 데이터 이관 없음 — UserAccount row만 추가
 
 #### GET /api/v1/me/settings  ·  PUT /api/v1/me/settings
-- PersonSetting: `{ "sharedScheduleDetailLevel": "SUMMARY", "ledgerDefaultView": "CALENDAR", "scheduleDefaultView": "CALENDAR", "diaryDefaultView": "CALENDAR" }`
+- PersonSetting: `{ "sharedScheduleDetailLevel": "SUMMARY", "ledgerDefaultView": "CALENDAR", "scheduleDefaultView": "CALENDAR", "diaryDefaultView": "CALENDAR", "shareLedgerWithParents": true, "memberColor": null }`
 - `ledgerDefaultView`/`scheduleDefaultView`/`diaryDefaultView`: `INLINE | CALENDAR` — 가계부/일정/기록 화면을 열었을 때 기본으로 보여줄 뷰(화면 내에서는 언제든 전환 가능, 여기 값은 "기본값"만). 2026-07 리뉴얼에서 추가(V2), 기본값은 CALENDAR(월간)로 통일(V3).
-- PUT은 4개 필드 전체를 보낸다(부분 업데이트 아님) — 클라이언트가 현재 GET 응답에 변경분만 덮어써 전송.
+- `shareLedgerWithParents`(2026-12 가계부 재설계 S2 추가, V5): 자녀의 "부모님께 가계부 공개" 설정(기본 `true`). 설정 행이 없으면 응답은 `true`.
+  **부모 행에서는 의미 없음**(효과 없이 저장만 됨). PUT에서 이 필드가 `null`이면 **기존 값을 유지**(기존 클라이언트가 이 필드 없이 PUT해도 깨지지 않도록).
+- `memberColor`(V5): 본인이 **직접 고른** 색(없으면 `null`). 실제 화면에 쓸 색은 `GET /family`의 `members[].color`(기본 배정 포함)를 쓴다.
+- PUT은 (`memberColor` 제외) 4개 필드 전체를 보낸다(부분 업데이트 아님) — 클라이언트가 현재 GET 응답에 변경분만 덮어써 전송.
+
+#### PUT /api/v1/me/settings/member-color (2026-12 가계부 재설계 S2 추가)
+```json
+{ "color": "VIOLET" }
+```
+- `color`는 8개 팔레트 키 중 하나 또는 `null`(기본 배정으로 되돌림).
+- 같은 가족의 **다른 구성원이 현재 실제로 쓰는 색**(resolver 결과)과 같으면 422, `details.reason = "MEMBER_COLOR_TAKEN"`.
+- 성공 시 갱신된 `PersonSetting`(또는 동등한 응답) 반환.
 
 ---
 

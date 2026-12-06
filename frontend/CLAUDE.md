@@ -46,7 +46,7 @@ frontend/src/
 
 | 상태 | 처리 |
 |------|------|
-| 마스킹된 계좌 (타인 공유거래, `sourceAccount=null`) | "비공개" 회색 칩. **빈칸 금지** |
+| 볼 수 없는 계좌 (`sourceAccount`/`targetAccount=null`, 2026-12 S2 — "타인 공유거래"가 아니라 `LedgerAccessPolicy.canSee` 기준 모든 경우) | "비공개" 회색 칩. **빈칸 금지** |
 | 삭제된 계좌·카테고리 (과거 거래 참조) | "(삭제됨)" 접미사 + 흐린 색. 신규 입력 선택지엔 미노출 |
 | SHARED_PERSONAL SUMMARY 일정 | 일정 카드 **FULL/SUMMARY 2-variant 필수**. SUMMARY는 title "바쁨"·시간만 |
 | 빈 목록 (거래·일정·기록 0건) | 일관된 플레이스홀더 컴포넌트 |

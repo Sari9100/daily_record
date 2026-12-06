@@ -163,6 +163,7 @@
 | type | ENUM('INCOME','EXPENSE') | |
 | parent_id | BIGINT FK→Category NULL | 계층 카테고리 |
 | **is_system** | BOOLEAN DEFAULT FALSE | 기본 제공 카테고리(삭제 방지) |
+| icon | VARCHAR(50) NULL | Ionicons 이름(V5, 2026-12 가계부 재설계 S2). NULL = 유형별 기본 아이콘(클라이언트) |
 | (+ FamilyScopedEntity) | | |
 
 > **기본 시딩**: 가족 생성 시 기본 카테고리 세트(식비/교통/통신/공과금 등)를 자동 생성하며 is_system=TRUE.
@@ -370,6 +371,8 @@
 | ledger_default_view | ENUM('INLINE','CALENDAR') DEFAULT 'CALENDAR' | 가계부 화면 기본 뷰 (V2 추가, V3에서 기본값 CALENDAR로 변경) |
 | schedule_default_view | ENUM('INLINE','CALENDAR') DEFAULT 'CALENDAR' | 일정 화면 기본 뷰 (V2, V3) |
 | diary_default_view | ENUM('INLINE','CALENDAR') DEFAULT 'CALENDAR' | 기록 화면 기본 뷰 (V2, V3) |
+| share_ledger_with_parents | TINYINT(1) NOT NULL DEFAULT 1 | 자녀의 "부모님께 가계부 공개" 설정(V5, 2026-12 가계부 재설계 S2). 부모 행에서는 의미 없음. 거래 열람 R3(06-auth-design §4-6) 입력값 |
+| member_color | VARCHAR(20) NULL | 본인이 고른 구성원 색 팔레트 키(V5). NULL = `MemberColorResolver`가 기본 배정 |
 | (+ BaseEntity) | | |
 
 > **단순화 근거**: 부부 2명 규모에선 "배우자 일정 상세/요약" 전역 설정 하나로 충분.
