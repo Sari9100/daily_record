@@ -51,9 +51,25 @@ function buildServer(tg: string): McpServer {
   const tgNum = Number(tg);
 
   server.registerTool(
+    "ledger_lookup",
+    {
+      description:
+        "가계부 계좌·카테고리 조회. 거래 등록 전 계좌 이름→accountId 매핑에 사용. " +
+        "accounts[].usable.expense.ok 가 true 인 계좌만 지출에 쓸 수 있다(수입: usable.income, 이체: usable.transferSource/transferTarget). " +
+        "categories[].type 은 EXPENSE/INCOME.",
+      inputSchema: {},
+    },
+    async () =>
+      ok(await callApi("GET", "/integrations/telegram/ledger-lookup", {
+        query: { telegramUserId: tg },
+      })),
+  );
+
+  server.registerTool(
     "ledger_add",
     {
-      description: "가계부 거래 등록 (source=TELEGRAM 강제). EXPENSE=source만/INCOME=target만/TRANSFER=둘 다.",
+      description: "가계부 거래 등록 (source=TELEGRAM 강제). EXPENSE=source만/INCOME=target만/TRANSFER=둘 다. " +
+        "계좌 ID를 추측하지 말고 ledger_lookup 결과를 쓴다. 422 details.reason=ACCOUNT_NOT_USABLE 이면 다른 계좌를 사용자에게 확인.",
       inputSchema: {
         transactionType: z.enum(["EXPENSE", "INCOME", "TRANSFER"]),
         amount: z.number().positive(),
