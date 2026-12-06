@@ -62,6 +62,7 @@ family-os-mcp 도구(Family OS REST 매핑):
 | 도구 | → family-os-api |
 |------|------|
 | `ledger_add` | POST `/integrations/telegram/transactions` |
+| `ledger_lookup` (2026-12 가계부 재설계 S1 추가) | GET `/integrations/telegram/ledger-lookup` — 계좌·카테고리 조회(입력 없음). 거래 등록 전 "계좌 이름 → accountId" 매핑에 사용, accountId 추측(1,2,3…) 금지. `ledger_add` 등록보다 **먼저** 호출 |
 | `ledger_stats` | GET `/integrations/telegram/query` |
 | `timeline_get` | GET `/integrations/telegram/timeline` |
 | `schedule_list` | GET `/integrations/telegram/schedules` |
@@ -91,7 +92,7 @@ mcp_servers:
     headers:
       X-Telegram-User-Id: "${FAMILYOS_TG_UID}"   # 프로필 .env
     tools:
-      include: [ledger_add, ledger_stats, timeline_get, schedule_list, schedule_create, schedule_update, schedule_delete]
+      include: [ledger_add, ledger_lookup, ledger_stats, timeline_get, schedule_list, schedule_create, schedule_update, schedule_delete]
 ```
 
 ---
@@ -158,6 +159,17 @@ daily_record/
 ---
 
 ## 9. 후속/미완
+- ⏳ Hermes 스킬 — 계좌·카테고리 매핑 절차 교체(2026-12 가계부 재설계 S1, **diff 작성 완료·적용 전**):
+  `~/.hermes/profiles/ledger/skills/productivity/family-os/SKILL.md`
+  "Account & Category Discovery" 절. accountId 1, 2, 3… 추측 탐색(기존 "trying accountId 1, 2, 3...")을
+  **제거**하고 `ledger_lookup` 호출 후 계좌명으로 매칭하도록 교체 — 매칭 대상은 거래 유형별
+  `usable.{expense,income,transferSource,transferTarget}.ok`가 `true`인 계좌만. 매칭 결과는 사용자 메모리에
+  저장(예: `계좌 매핑: 신한→3`)해 다음부터 재사용. `ledger_add`가 422 `details.reason = "ACCOUNT_NOT_USABLE"`을
+  돌려주면 저장된 매핑이 stale 하거나 본인 계좌가 아니라는 뜻 — 매핑을 버리고 `ledger_lookup`로 재확인한 뒤
+  **사람 확인 없이 계좌를 바꿔 재시도하지 않는다**(잘못된 계좌 기록 방지). 카테고리도 `ledger_lookup`의
+  `categories`에서 `type`이 거래 유형과 같은 것 중 이름 유사도로 추론, 모호하면 `categoryId` 생략(허용).
+  스킬 파일 수정은 백업(`SKILL.md.bak-YYYYMMDD`) 후 diff 승인을 받아 적용하고, `~/.hermes`의 `sessions/`·
+  메모리 파일은 열지 않는다.
 - **Phase 3 백엔드 일정 쓰기 엔드포인트** — ✅ 구현 완료(추가 파일만, 기존 무수정): `TelegramScheduleController`(POST/PUT/DELETE `/integrations/telegram/schedules`) + `TelegramScheduleService`(actingAs 패턴) + DTO 2종. 검증은 기존 `ScheduleService` 가 그대로 적용(family 격리·alive 422·VisibilityGuard 404·종일/시점 이원화). 컴파일 확인됨. (권한/격리 테스트 추가는 후속)
 - ✅ stock 측 정리(D4) 완료 — **stock 소스/컨테이너 무수정**으로 수행(rebuild 회피):
   - 가계부 도구 비활성: stock-app-v2 `@Component` 대신 **Hermes default 프로필 `tools.include` 에서 가계부 6종 제외**(stock-account 12 selected). stock-app-v2 `/mcp` 자체는 그대로 두되 LLM 에 미노출.

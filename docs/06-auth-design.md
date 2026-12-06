@@ -177,6 +177,49 @@ VisibilityGuard.assertCanEdit(resource, authUser);    // 보통 author만, PAREN
 - 타인의 SHARED_PERSONAL 일정 조회 시, 뷰어의 PersonSetting.sharedScheduleDetailLevel 확인
 - SUMMARY면 응답에서 title 일부·상세 마스킹(시간·바쁨만), FULL이면 전체
 
+### 4-5. 가계부 계좌 권한 (2026-12 가계부 재설계 S1, architecture/15 §3)
+
+Transaction/Account는 4-1의 일반 visibility 규칙 대신 **계좌 소유자(owner) 기준**의 별도 권한 체계를 쓴다.
+구현은 `ledger/access/LedgerAccessPolicy` **한 곳**(viewer/canSee/canManage/usability/assertUsable/
+assertCanCreate/assertOwnerUnchanged/assertVisibilityAllowed) — `AccountRepository.findVisible`의
+JPQL은 `canSee`와 반드시 같은 조건을 유지해야 한다.
+
+**생성·수정·삭제**
+| 동작 | 규칙 | 위반 |
+|------|------|------|
+| PERSON 계좌 생성 | `ownerPersonId == me`, 또는 (me가 부모이고 ownerPersonId가 자녀) | 422 `ACCOUNT_OWNER_NOT_ALLOWED` |
+| FAMILY(공용) 계좌 생성 | 부모만 | 422 `ACCOUNT_OWNER_NOT_ALLOWED` |
+| 수정 | `ownerType`/`ownerPersonId` 변경 불가(기존 값과 다르면 거부) | 422 `ACCOUNT_OWNER_IMMUTABLE` |
+| 수정·삭제 권한(관리) | owner, 또는 creator(작성자), 또는 (공용 계좌이고 me가 부모) | 404 |
+| 소유자 변경이 필요할 때 | 새 계좌를 만들고 이체(소유자는 불변) | — |
+
+**사용(거래 입력)** — EXPENSE=source만/INCOME=target만/TRANSFER=둘 다(서로 다름)라는 기존 규칙(05-2-3)에 더해,
+각 계좌가 "이 역할로 쓸 수 있는가"를 추가로 판정한다(`LedgerAccessPolicy.assertUsable`):
+
+| 거래 유형 | source(출금) 사용 가능 | target(입금) 사용 가능 |
+|---|---|---|
+| EXPENSE | owner, 공용, [한시: L1] | — |
+| INCOME | — | owner, 공용, [한시: L1] |
+| TRANSFER | owner, 공용, [한시: L1] | owner, 공용, [한시: L1], **me가 부모이고 계좌 owner가 자녀**(용돈 지급 기본 시나리오) |
+
+위반 시 422 `ACCOUNT_NOT_USABLE` — 볼 수 없는(canSee=false) 계좌를 지정해도 **같은 사유로 응답**(존재 자체를 드러내지 않음).
+검증 시점: 생성 시 항상, 수정 시 **계좌가 바뀐 쪽만**(과거 거래 유지 원칙).
+
+**열람(목록, `GET /accounts`)** — 계좌가 me에게 보이는 조건(하나라도 해당하면 보임):
+1. 공용(ownerType=FAMILY) 2. owner==me 3. creator(작성자)==me(부모가 만든 자녀 계좌 등 과거 데이터 호환)
+4. me가 부모이고 owner가 자녀 5. **[한시] L1 레거시**(아래)
+
+응답(`AccountResponse`)에 뷰어 기준 `relation`(`OWNER|FAMILY|CREATOR|CHILD_VIEW|LEGACY_SHARED`, 우선순위
+이 순서대로) · `canManage` · `usable.{expense,income,transferSource,transferTarget}`(각 `{ok, reason}`)을
+담아 프론트가 계좌 선택지·관리 버튼을 서버 판정대로 그린다(05-2-1).
+
+**L1 레거시 호환 규칙 (한시 — S1~S2만, architecture/15 §3.3)** — *me가 부모이고, 계좌가 다른 부모 소유의
+PERSON 계좌이며, `account.visibility`가 `PARENTS` 또는 `FAMILY`이면 → 열람·사용(지출·수입·이체 양쪽) 모두 가능.*
+- 목적: 현재 부부가 서로의 공유성 개인 계좌로 입력하던 기존 흐름을 재설계 배포 후에도 그대로 유지.
+- 자녀에게는 적용하지 않는다(자녀→부모 계좌는 이후 단계에서 grant로만 공유).
+- 다음 단계(S3)에서 해당 계좌들을 grant(계좌 공유)로 데이터 이관한 뒤 이 규칙을 제거한다 —
+  `LedgerAccessPolicy.isLegacyShared`를 지우면 된다(코드에 "S3에서 제거" 주석 있음).
+
 ---
 
 ## 5. RefreshToken 회전 (보안)

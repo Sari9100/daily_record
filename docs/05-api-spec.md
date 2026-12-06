@@ -45,6 +45,17 @@ Authorization: Bearer {accessToken}
 
 > 타 가족 자원 접근은 정보 노출 방지 위해 403이 아닌 **404**로 응답(존재 자체를 숨김).
 
+### 세부 사유 코드 (`error.details.reason`, 2026-12 가계부 재설계 S1 추가)
+- `BUSINESS_RULE`(422) 중 클라이언트가 분기해야 하는 것은 세부 사유를 `error.details.reason`에 담는다(그 외 422는 `details` 자체가 생략됨 — 필드 없음, `null` 아님).
+```json
+{ "success": false, "data": null,
+  "error": { "code": "BUSINESS_RULE", "message": "이 계좌는 지출에 사용할 수 없어요.",
+             "details": { "reason": "ACCOUNT_NOT_USABLE" } } }
+```
+- 가계부 사유 코드(`ledger/access/LedgerRejectReason`): `ACCOUNT_NOT_USABLE`(계좌 사용 권한 없음, §2-3) ·
+  `ACCOUNT_OWNER_NOT_ALLOWED`(계좌 생성 소유자 규칙 위반, §2-1) · `ACCOUNT_OWNER_IMMUTABLE`(수정 시 소유자 변경 시도, §2-1) ·
+  `VISIBILITY_NOT_ALLOWED`(자녀의 FAMILY 공개 제한 위반, §2-3).
+
 ---
 
 ## 1. 인증 / 인가
@@ -110,8 +121,26 @@ Authorization: Bearer {accessToken}
 ### 2-1. Account
 
 #### GET /api/v1/accounts
-- 본인이 볼 수 있는 계좌 목록(개인 소유 + 공용)
-- 응답 item: `{ id, name, assetType, ownerType, ownerPersonId, visibility }`
+- 본인이 볼 수 있는 계좌 목록(개인 소유 + 공용 + 부모→자녀 소유 + [한시] 배우자의 공유성 개인 계좌)
+- 응답 item(2026-12 가계부 재설계 S1 — `relation`/`canManage`/`usable` 추가, 계좌 권한 판정은 `LedgerAccessPolicy` 한 곳):
+```json
+{ "id": 5, "name": "신한카드", "assetType": "BANK",
+  "ownerType": "PERSON", "ownerPersonId": 10, "visibility": "PRIVATE",
+  "relation": "OWNER",
+  "canManage": true,
+  "usable": {
+    "expense": { "ok": true, "reason": null },
+    "income": { "ok": true, "reason": null },
+    "transferSource": { "ok": true, "reason": null },
+    "transferTarget": { "ok": true, "reason": null }
+  }
+}
+```
+  - `relation`: 뷰어 기준 관계 — `OWNER`(본인 소유) | `FAMILY`(공용) | `CREATOR`(본인이 만든 자녀 계좌 등 과거 데이터) |
+    `CHILD_VIEW`(부모가 보는 자녀 소유 계좌) | `LEGACY_SHARED`(한시: 배우자의 공유성 개인 계좌 — 06-auth-design §4-5)
+  - `canManage`: 이 계좌를 수정·삭제할 수 있는지(소유자/생성자/공용 계좌는 부모 누구나)
+  - `usable.{expense,income,transferSource,transferTarget}`: 거래 입력 폼에서 이 계좌를 각 역할로 쓸 수 있는지(`ok`)와
+    불가 시 화면에 보여줄 한국어 사유(`reason`, 가능하면 `null`)
 
 #### POST /api/v1/accounts
 ```json
@@ -119,11 +148,16 @@ Authorization: Bearer {accessToken}
   "ownerType": "PERSON", "ownerPersonId": 1, "visibility": "PRIVATE" }
 ```
 - ownerType=FAMILY면 ownerPersonId 생략(null)
+- 422 `ACCOUNT_OWNER_NOT_ALLOWED`(2026-12 S1 추가): PERSON 계좌는 `ownerPersonId==본인` 또는(본인이 부모이면) 자녀만 지정 가능,
+  FAMILY(공용) 계좌는 부모만 생성 가능
 
 #### PUT /api/v1/accounts/{id}  ·  DELETE /api/v1/accounts/{id} (soft)
 - 계좌 soft-delete 시 과거 거래의 source/target_account_id는 **유지**(FK 보존)
 - 통계·타임라인은 삭제된 계좌의 과거 거래도 정상 집계, 계좌명은 "(삭제됨)" 표기
 - 삭제된 계좌는 신규 거래 입력 선택지에서만 제외
+- (2026-12 S1 추가) `ownerType`/`ownerPersonId`는 **수정 불가** — 요청값이 기존 값과 다르면 422 `ACCOUNT_OWNER_IMMUTABLE`
+  (소유자를 바꿔야 하면 새 계좌를 만들어 이체)
+- (S1 추가) 수정·삭제 관리 권한이 없으면(소유자도 생성자도 아니고, 공용 계좌인데 부모도 아님) **404**(존재 자체를 숨김)
 
 ### 2-2. Category
 
@@ -162,6 +196,10 @@ Authorization: Bearer {accessToken}
 - INCOME: targetAccountId 필수, sourceAccountId 금지
 - TRANSFER: source·target 모두 필수, 서로 달라야 함
 - settlementStatus는 서버가 규칙으로 결정(공동→PENDING, 개인→NONE). 클라 전송 무시
+- (2026-12 가계부 재설계 S1 추가) `ACCOUNT_NOT_USABLE`: source/targetAccountId가 이 거래 유형(지출/수입/이체의
+  출금·입금)으로 사용할 수 없는 계좌 — 열람조차 안 되는 계좌를 지정해도 **같은 사유로 응답**(존재 노출 방지).
+  계좌 권한 규칙은 06-auth-design §4-5, 사유 코드는 §0 참조
+- (S1 추가) `VISIBILITY_NOT_ALLOWED`: visibility=FAMILY인데 작성자가 자녀이고 관련 계좌가 가족 공용 계좌가 아님
 
 #### POST /api/v1/transactions/link-collection (2026-07 리뉴얼 추가)
 가계부 다중선택 → 묶음 일괄연결. 다른 필드는 건드리지 않음(서버가 로드한 엔티티에 collectionId만 변경).
@@ -173,6 +211,8 @@ Authorization: Bearer {accessToken}
 
 #### PUT /api/v1/transactions/{id}  ·  DELETE (soft)
 - author 본인만 수정/삭제
+- (2026-12 S1 추가) 계좌 사용 권한(`ACCOUNT_NOT_USABLE`) 재검증은 **계좌가 바뀐 쪽만**(과거 거래 유지 원칙) —
+  sourceAccountId/targetAccountId가 기존 값과 같으면 재검증하지 않는다
 
 #### GET /api/v1/transactions/statistics
 쿼리: `?from=...&to=...&groupBy=category&scope=PARENTS`
@@ -325,6 +365,23 @@ Authorization: Bearer {accessToken}
 - 입력은 Hermes(봇)가 내부 API 호출 형태 → `POST /api/v1/transactions` (source=TELEGRAM)
 - 영수증 이미지: Hermes가 비전 추출 → 확인 게이트 후 등록
 - 조회 질의: Hermes가 통계/타임라인 API 호출
+
+#### GET /api/v1/integrations/telegram/ledger-lookup (2026-12 가계부 재설계 S1 추가)
+- Hermes 계좌·카테고리 조회 — 거래 등록 전 "계좌 이름 → accountId" 매핑용. **accountId 추측(1, 2, 3…) 금지**가 목적
+- 쿼리: `?telegramUserId=999`
+- 인증: 다른 `/integrations/telegram/*`와 동일하게 서비스 토큰(`X-Service-Token`), JWT 아님(06-auth-design §6-2)
+- 매핑된 Person 권한 범위로 `AccountService.list()`/`CategoryService.list(null)`를 그대로 호출 — 계좌 권한 필터가 자동 적용
+- 응답: `{ accounts: AccountResponse[] (§2-1, usable 포함), categories: CategoryResponse[] }`
+```json
+{ "success": true, "data": {
+  "accounts": [ { "id": 5, "name": "신한카드", "assetType": "BANK",
+                  "ownerType": "PERSON", "ownerPersonId": 10, "visibility": "PRIVATE",
+                  "relation": "OWNER", "canManage": true,
+                  "usable": { "expense": { "ok": true, "reason": null }, "income": { "ok": true, "reason": null },
+                              "transferSource": { "ok": true, "reason": null }, "transferTarget": { "ok": true, "reason": null } } } ],
+  "categories": [ { "id": 3, "name": "식비", "type": "EXPENSE", "parentId": null, "isSystem": true } ]
+}}
+```
 
 ---
 

@@ -115,7 +115,10 @@ com.familyos
 
 - **auth**: Access 30분(sub=personId, accountId, familyId, role) / Refresh 14일(jti, familyId·role 불포함). 회전식 + 재사용 감지 시 계정 전체 폐기. **단, revoked 직후 5~10초 grace window**(정상 동시요청은 레이스로 간주). `refresh_token`은 BaseEntity 비상속·물리관리.
 - **ledger/Transaction**: EXPENSE=source만 / INCOME=target만 / TRANSFER=둘 다(서로 다름) → 위반 422. `settlement_status` 서버 결정(공동→PENDING, 개인→NONE). 통계는 **TRANSFER 제외**, MyBatis 집계. 결제계좌는 **소유자 본인에게만 노출**(타인 공유거래는 계좌 마스킹).
-- **ledger/Account**: soft-delete해도 과거 거래 FK 유지, 신규 입력 선택지에서만 제외.
+- **ledger/Account**: soft-delete해도 과거 거래 FK 유지, 신규 입력 선택지에서만 제외. **계좌 열람·관리·사용 권한
+  판정은 `ledger/access/LedgerAccessPolicy` 한 곳**(2026-12 가계부 재설계 S1) — `AccountRepository.findVisible`의
+  JPQL은 `LedgerAccessPolicy.canSee`와 반드시 같은 조건을 유지한다. 위반 시 계좌 사용은 422(`ACCOUNT_NOT_USABLE` 등,
+  details.reason), 관리 권한 없음은 404.
 - **schedule**: visibility 4단계. 종일=DATE/시점=Instant 이원화. google 동기화 필드(google_event_id/sync_status)는 **클라가 못 고친다** — 서버·동기화 모듈만.
 - **diary/Photo**: 업로드 2단계(presign→complete). photo_hash 중복 시 기존 반환. 사진도 **권한 통제 대상** — 직접 URL 노출 금지(인증 후 서빙).
 - **timeline**: 전부 MyBatis. 날짜 그룹 키(일정=start_date/started_at 로컬날짜, 기록=recorded_on, 거래=occurred_at 로컬날짜, 사진=taken_at 로컬날짜). 시각 없는 종일/DATE 항목은 그룹 맨 위. visibility+family WHERE 필수.
