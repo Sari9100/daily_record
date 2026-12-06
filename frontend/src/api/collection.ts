@@ -38,7 +38,7 @@ export function useCreateCollection() {
   return useMutation({
     mutationFn: async (body: CollectionCreate) => {
       const res = await api.post<ApiResponse<Collection>>('/collections', body);
-      if (!res.data.data) throw new Error(res.data.error?.message ?? '묶음 저장에 실패했습니다.');
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '이벤트 저장에 실패했습니다.');
       return res.data.data;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['collections'] }),
@@ -50,7 +50,7 @@ export function useUpdateCollection() {
   return useMutation({
     mutationFn: async ({ id, body }: { id: number; body: CollectionCreate }) => {
       const res = await api.put<ApiResponse<Collection>>(`/collections/${id}`, body);
-      if (!res.data.data) throw new Error(res.data.error?.message ?? '묶음 수정에 실패했습니다.');
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '이벤트 수정에 실패했습니다.');
       return res.data.data;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['collections'] }),

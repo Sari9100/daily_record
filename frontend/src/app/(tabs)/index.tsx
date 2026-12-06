@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { endOfMonth, format, startOfMonth } from 'date-fns';
 
-import { Badge, EmptyState, Fab } from '@/components/ui';
+import { AppHeader, Badge, EmptyState } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useTimeline } from '@/api/timeline';
@@ -95,7 +95,8 @@ export default function TimelineScreen() {
   const days = data?.days ?? [];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['bottom']}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
+      <AppHeader title="홈" />
       <FlatList
         data={days}
         keyExtractor={(d) => d.date}
@@ -105,7 +106,6 @@ export default function TimelineScreen() {
         refreshing={isRefetching}
         ListEmptyComponent={<EmptyState text={'이번 달 기록이 아직 없어요.\n가계부·일정·기록을 추가해 보세요.'} />}
       />
-      <Fab onPress={() => router.push('/transaction/new')} />
     </SafeAreaView>
   );
 }

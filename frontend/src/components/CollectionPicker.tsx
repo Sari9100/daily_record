@@ -10,10 +10,10 @@ import { useCreateTag, useTags } from '@/api/tag';
 const NONE = 0;
 
 /**
- * 묶음(컬렉션) 검색형 단일 선택(ComboBox) — "없음"(value 0 → null) 포함.
- * 묶음 생성은 일정(Schedule)을 베이스로 하고 가계부·기록은 기존 묶음에 연결만 하는 방식이라,
- * "+ 새 묶음" 생성 버튼은 `allowCreate`(기본 true)를 켠 곳(일정 작성)에서만 노출한다.
- * `suggestedDates` — 일정 작성 화면에서 넘겨주는 그 일정의 날짜. 새 묶음 생성 시 startedAt/endedAt에 반영(묶음은 날짜 기준).
+ * 이벤트(컬렉션) 검색형 단일 선택(ComboBox) — "없음"(value 0 → null) 포함.
+ * 이벤트 생성은 일정(Schedule)을 베이스로 하고 가계부·기록은 기존 이벤트에 연결만 하는 방식이라,
+ * "+ 새 이벤트" 생성 버튼은 `allowCreate`(기본 true)를 켠 곳(일정 작성)에서만 노출한다.
+ * `suggestedDates` — 일정 작성 화면에서 넘겨주는 그 일정의 날짜. 새 이벤트 생성 시 startedAt/endedAt에 반영(이벤트는 날짜 기준).
  */
 export function CollectionPicker({
   value,
@@ -74,7 +74,7 @@ export function CollectionPicker({
 
   const save = async () => {
     if (!name.trim()) {
-      setError('묶음 이름을 입력하세요.');
+      setError('이벤트 이름을 입력하세요.');
       return;
     }
     try {
@@ -97,12 +97,12 @@ export function CollectionPicker({
         options={options}
         value={value ?? NONE}
         onChange={(v) => onChange(v === NONE ? null : v)}
-        placeholder="묶음 없음"
-        searchPlaceholder="묶음 이름·태그 검색"
+        placeholder="이벤트 없음"
+        searchPlaceholder="이벤트 이름·태그 검색"
       />
-      {allowCreate && <Button label="+ 새 묶음" variant="outline" onPress={openCreate} style={styles.newBtn} />}
+      {allowCreate && <Button label="+ 새 이벤트" variant="outline" onPress={openCreate} style={styles.newBtn} />}
 
-      <BottomSheetModal visible={creating} onClose={() => setCreating(false)} title="새 묶음">
+      <BottomSheetModal visible={creating} onClose={() => setCreating(false)} title="새 이벤트">
         <TextField label="이름" value={name} onChangeText={setName} placeholder="예) 제주 여행" />
 
         <Text style={[styles.label, { color: theme.textSecondary }]}>태그 (선택, 검색 목적)</Text>

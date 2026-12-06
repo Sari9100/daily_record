@@ -6,6 +6,7 @@ import { endOfMonth, endOfYear, startOfMonth, startOfYear, subMonths } from 'dat
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
 import { Card } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
+import { VISIBILITY_LABEL } from '@/constants/terms';
 import { useTheme } from '@/hooks/use-theme';
 import { useStatistics } from '@/api/ledger';
 import type { CategoryStat, CategoryType, StatScope } from '@/domain/ledger';
@@ -19,8 +20,8 @@ const PERIOD_OPTIONS: ChipOption<Period>[] = [
 ];
 const SCOPE_OPTIONS: ChipOption<StatScope>[] = [
   { value: 'ALL', label: '전체' },
-  { value: 'PRIVATE', label: '개인' },
-  { value: 'PARENTS', label: '부모공유' },
+  { value: 'PRIVATE', label: VISIBILITY_LABEL.PRIVATE },
+  { value: 'PARENTS', label: VISIBILITY_LABEL.PARENTS },
 ];
 const CAT_TYPE_OPTIONS: ChipOption<CategoryType>[] = [
   { value: 'EXPENSE', label: '지출' },

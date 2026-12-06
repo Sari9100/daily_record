@@ -6,10 +6,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { endOfMonth, format, parseISO, startOfMonth } from 'date-fns';
 
 import {
+  AppHeader,
   ComboBox,
   EmptyState,
-  Fab,
-  ScreenHeader,
   SearchSheet,
   SortOrderToggle,
   ViewModeToggle,
@@ -222,10 +221,10 @@ export default function LedgerScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top']}>
-      <ScreenHeader
+      <AppHeader
         title="가계부"
+        onSearch={() => setSearchOpen(true)}
         links={[
-          { label: '검색', onPress: () => setSearchOpen(true) },
           { label: selecting ? '선택 취소' : '선택', onPress: toggleSelecting },
           { label: '통계', onPress: () => router.push('/statistics') },
           { label: '계좌', onPress: () => router.push('/accounts') },
@@ -329,9 +328,9 @@ export default function LedgerScreen() {
               options={collectionOptions}
               value={null}
               onChange={linkSelectedTo}
-              placeholder="묶음에 연결"
-              searchPlaceholder="묶음 이름·태그 검색"
-              emptyText="연결할 수 있는 묶음이 없어요. 일정 작성 화면에서 먼저 만들어보세요."
+              placeholder="이벤트에 연결"
+              searchPlaceholder="이벤트 이름·태그 검색"
+              emptyText="연결할 수 있는 이벤트가 없어요. 이벤트 탭에서 먼저 만들어보세요."
             />
           </View>
         </View>
@@ -341,8 +340,6 @@ export default function LedgerScreen() {
           {linkMut.error instanceof Error ? linkMut.error.message : '연결에 실패했습니다.'}
         </Text>
       )}
-
-      {!selecting && <Fab onPress={() => router.push('/transaction/new')} />}
     </SafeAreaView>
   );
 }

@@ -10,6 +10,7 @@ import { queryClient } from '@/lib/query';
 import { useAuthStore } from '@/store/auth';
 import { bootstrapSession } from '@/api/session';
 import { saveRefreshToken } from '@/lib/storage';
+import { Toast } from '@/components/ui/Toast';
 
 /**
  * router.replace() 는 실제 브라우저 URL(window.location.pathname) 갱신을 비동기로 반영한다
@@ -105,8 +106,8 @@ function AuthGate() {
         name="diary/[id]"
         options={{ presentation: 'modal', headerShown: true, title: '기록 편집' }}
       />
-      <Stack.Screen name="collections" options={{ headerShown: true, title: '이벤트 묶음' }} />
-      <Stack.Screen name="collection/[id]" options={{ headerShown: true, title: '묶음 요약' }} />
+      <Stack.Screen name="collections" options={{ headerShown: true, title: '이벤트' }} />
+      <Stack.Screen name="collection/[id]" options={{ headerShown: true, title: '이벤트 요약' }} />
       <Stack.Screen name="family" options={{ headerShown: true, title: '가족·구성원' }} />
       <Stack.Screen name="integrations" options={{ headerShown: true, title: '외부연동' }} />
       <Stack.Screen name="settings" options={{ headerShown: true, title: '개인 설정' }} />
@@ -122,6 +123,7 @@ export default function RootLayout() {
         <SafeAreaProvider>
           <StatusBar style="auto" />
           <AuthGate />
+          <Toast />
         </SafeAreaProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>

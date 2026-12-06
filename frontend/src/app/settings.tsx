@@ -32,8 +32,8 @@ export default function SettingsScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['bottom']}>
       <View style={styles.container}>
         <SettingRow
-          label="공유개인 일정 표시 수준"
-          help='다른 구성원이 내 "공유개인(SHARED_PERSONAL)" 일정을 볼 때, 제목·장소를 그대로 보여줄지(상세) 또는 "바쁨"으로 가릴지(요약) 정합니다.'>
+          label="지정한 사람 일정 표시 수준"
+          help='다른 구성원이 내 "지정한 사람(SHARED_PERSONAL)" 일정을 볼 때, 제목·장소를 그대로 보여줄지(상세) 또는 "바쁨"으로 가릴지(요약) 정합니다.'>
           {settingsQ.isLoading ? (
             <ActivityIndicator />
           ) : (

@@ -155,7 +155,7 @@ export function useLinkTransactionsToCollection() {
   return useMutation({
     mutationFn: async ({ transactionIds, collectionId }: { transactionIds: number[]; collectionId: number | null }) => {
       const res = await api.post<ApiResponse<number>>('/transactions/link-collection', { transactionIds, collectionId });
-      if (res.data.data == null) throw new Error(res.data.error?.message ?? '묶음 연결에 실패했습니다.');
+      if (res.data.data == null) throw new Error(res.data.error?.message ?? '이벤트 연결에 실패했습니다.');
       return res.data.data;
     },
     onSuccess: () => {

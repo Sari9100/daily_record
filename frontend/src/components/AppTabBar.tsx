@@ -1,0 +1,187 @@
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { NAV_TABS, PLUS_TAB, type NavTab } from '@/constants/nav';
+import { Radius, Spacing } from '@/constants/theme';
+import { useBreakpoint } from '@/hooks/use-breakpoint';
+import { useTheme } from '@/hooks/use-theme';
+import { useAuthStore } from '@/store/auth';
+import { useQuickAddStore } from '@/store/quickAdd';
+import { useProfileMenuStore } from '@/store/profileMenu';
+import { MemberAvatar } from '@/components/ui/MemberAvatar';
+import { QuickAddSheet } from '@/components/QuickAddSheet';
+import { EventCreateSheet } from '@/components/EventCreateSheet';
+import { ProfileMenu } from '@/components/ProfileMenu';
+
+/**
+ * `Tabs`의 `tabBar` 렌더 프롭(18번 §2.2). react-navigation의 `BottomTabBarProps`를
+ * expo-router가 공개 타입으로 재노출하지 않아서, 실제로 쓰는 부분만 최소로 타입을 둔다
+ * (구조적 타이핑이라 실제 props를 그대로 전달해도 문제 없다).
+ */
+type TabRoute = { key: string; name: string };
+type TabState = { routes: TabRoute[]; index: number };
+type TabNavigation = {
+  navigate: (name: string) => void;
+  emit: (e: { type: string; target: string; canPreventDefault?: boolean }) => { defaultPrevented: boolean };
+};
+export type AppTabBarProps = { state: TabState; navigation: TabNavigation };
+
+/**
+ * 반응형 셸의 탭바(18번 §2.2): mobile=하단 바(4탭+가운데 ＋), tablet/desktop=72px 아이콘 레일,
+ * wide=214px 라벨 사이드바. ＋ 와 아바타(메뉴)는 라우트가 아니라 이 컴포넌트가 직접 그린다.
+ * ＋ 시트·이벤트 만들기 시트·아바타 메뉴를 여기 한 번만 마운트한다(셸 전체에 하나).
+ */
+export function AppTabBar({ state, navigation }: AppTabBarProps) {
+  const theme = useTheme();
+  const breakpoint = useBreakpoint();
+  const me = useAuthStore((s) => s.me);
+  const openQuickAdd = useQuickAddStore((s) => s.open);
+  const openProfileMenu = useProfileMenuStore((s) => s.open);
+
+  const findIndex = (tab: NavTab) => state.routes.findIndex((r) => r.name === tab.screenName);
+
+  const goTo = (routeIndex: number) => {
+    const route = state.routes[routeIndex];
+    const isFocused = state.index === routeIndex;
+    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+    if (!isFocused && !event.defaultPrevented) {
+      navigation.navigate(route.name);
+    }
+  };
+
+  const plusButton = (size: number) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={PLUS_TAB.label}
+      hitSlop={8}
+      onPress={openQuickAdd}
+      style={[styles.plus, { width: size, height: size, borderRadius: size / 2, backgroundColor: theme.primary }]}>
+      <Ionicons name={PLUS_TAB.icon} size={size * 0.5} color="#fff" />
+    </Pressable>
+  );
+
+  const avatarButton = (
+    me && (
+      <Pressable accessibilityRole="button" accessibilityLabel="내 메뉴" hitSlop={8} onPress={openProfileMenu}>
+        <MemberAvatar personId={me.personId} size="md" />
+      </Pressable>
+    )
+  );
+
+  const tabItem = (tab: NavTab, variant: 'mobile' | 'rail' | 'sidebar') => {
+    const routeIndex = findIndex(tab);
+    if (routeIndex === -1) return null;
+    const isFocused = state.index === routeIndex;
+    const color = isFocused ? theme.primary : theme.textSecondary;
+    const base = variant === 'mobile' ? styles.mobileItem : variant === 'rail' ? styles.railItem : styles.sidebarItem;
+    // 아이콘만 있는 rail 모드는 라벨을 bold 할 수 없으니, 색 외에 배경(모양)으로도 활성 상태를 표시한다(접근성 — 색만으로 구분 금지).
+    const activeBg = isFocused ? { backgroundColor: theme.primarySurface, borderRadius: Radius.md } : null;
+    return (
+      <Pressable
+        key={tab.key}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: isFocused }}
+        accessibilityLabel={tab.label}
+        hitSlop={8}
+        onPress={() => goTo(routeIndex)}
+        style={[base, activeBg]}>
+        <Ionicons name={tab.icon} size={22} color={color} />
+        {variant !== 'rail' && (
+          <Text style={[styles.itemLabel, { color, fontWeight: isFocused ? '700' : '500' }]} numberOfLines={1}>
+            {tab.label}
+          </Text>
+        )}
+      </Pressable>
+    );
+  };
+
+  const overlays = (
+    <>
+      <QuickAddSheet />
+      <EventCreateSheet />
+      <ProfileMenu />
+    </>
+  );
+
+  if (breakpoint === 'mobile') {
+    const [left, right] = [NAV_TABS.slice(0, 2), NAV_TABS.slice(2)];
+    return (
+      <>
+        <SafeAreaView edges={['bottom']} style={[styles.mobileBar, { backgroundColor: theme.background, borderTopColor: theme.border }]}>
+          {left.map((tab) => tabItem(tab, 'mobile'))}
+          {plusButton(56)}
+          {right.map((tab) => tabItem(tab, 'mobile'))}
+        </SafeAreaView>
+        {overlays}
+      </>
+    );
+  }
+
+  const isWide = breakpoint === 'wide';
+
+  return (
+    <>
+      <SafeAreaView
+        edges={['left', 'top', 'bottom']}
+        style={[
+          styles.rail,
+          { width: isWide ? 214 : 72, backgroundColor: theme.background, borderRightColor: theme.border },
+        ]}>
+        {isWide ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={PLUS_TAB.label}
+            hitSlop={8}
+            onPress={openQuickAdd}
+            style={[styles.newButton, { backgroundColor: theme.primary }]}>
+            <Ionicons name={PLUS_TAB.icon} size={18} color="#fff" />
+            <Text style={styles.newButtonLabel}>새로 만들기</Text>
+          </Pressable>
+        ) : (
+          plusButton(48)
+        )}
+
+        <View style={styles.railItems}>{NAV_TABS.map((tab) => tabItem(tab, isWide ? 'sidebar' : 'rail'))}</View>
+
+        <View style={styles.railFooter}>{avatarButton}</View>
+      </SafeAreaView>
+      {overlays}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  mobileBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    borderTopWidth: 1,
+    paddingTop: Spacing.one,
+  },
+  mobileItem: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: Spacing.one, minHeight: 44, justifyContent: 'center' },
+  railItem: { alignItems: 'center', paddingVertical: Spacing.two, minHeight: 44, justifyContent: 'center' },
+  sidebarItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+    minHeight: 44,
+  },
+  itemLabel: { fontSize: 12 },
+  plus: { alignItems: 'center', justifyContent: 'center', marginVertical: Spacing.two, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 4 },
+  rail: { height: '100%', borderRightWidth: 1, alignItems: 'stretch', paddingVertical: Spacing.three, gap: Spacing.two },
+  railItems: { flex: 1, gap: Spacing.one },
+  railFooter: { alignItems: 'center', paddingVertical: Spacing.two },
+  newButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.one,
+    marginHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+    borderRadius: Radius.pill,
+  },
+  newButtonLabel: { color: '#fff', fontSize: 14, fontWeight: '700' },
+});

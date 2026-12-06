@@ -7,6 +7,7 @@ import { CollectionPicker } from '@/components/CollectionPicker';
 import { TagPicker } from '@/components/TagPicker';
 import { Button, Chip, TextField } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
+import { VISIBILITY_LABEL } from '@/constants/terms';
 import { useTheme } from '@/hooks/use-theme';
 import { useFamilyMembers } from '@/api/schedule';
 import { useTags } from '@/api/tag';
@@ -14,10 +15,10 @@ import type { Diary, DiaryCreate } from '@/domain/diary';
 import type { Visibility } from '@/domain/types';
 
 const VISIBILITY_OPTIONS: ChipOption<Visibility>[] = [
-  { value: 'PRIVATE', label: '개인' },
-  { value: 'SHARED_PERSONAL', label: '공유개인' },
-  { value: 'PARENTS', label: '부모공유' },
-  { value: 'FAMILY', label: '가족' },
+  { value: 'PRIVATE', label: VISIBILITY_LABEL.PRIVATE },
+  { value: 'SHARED_PERSONAL', label: VISIBILITY_LABEL.SHARED_PERSONAL },
+  { value: 'PARENTS', label: VISIBILITY_LABEL.PARENTS },
+  { value: 'FAMILY', label: VISIBILITY_LABEL.FAMILY },
 ];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -129,7 +130,7 @@ export function DiaryForm({
           </Field>
         )}
 
-        <Field label="묶음 (선택, 일정에서 생성)">
+        <Field label="이벤트 (선택)">
           <CollectionPicker value={collectionId} onChange={setCollectionId} allowCreate={false} />
         </Field>
 

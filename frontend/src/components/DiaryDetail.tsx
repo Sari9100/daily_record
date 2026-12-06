@@ -2,16 +2,10 @@ import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
+import { VISIBILITY_LABEL } from '@/constants/terms';
 import { useTheme } from '@/hooks/use-theme';
 import { mediaUrl } from '@/domain/config';
 import type { Diary } from '@/domain/diary';
-
-const VISIBILITY_LABEL: Record<Diary['visibility'], string> = {
-  PRIVATE: '개인',
-  SHARED_PERSONAL: '공유개인',
-  PARENTS: '부모공유',
-  FAMILY: '가족',
-};
 
 /** 기록 읽기 전용 보기 — 기록 목록에서 카드를 탭하면 먼저 이 화면이 뜨고, "수정" 버튼으로 편집 화면(DiaryForm)으로 전환. */
 export function DiaryDetail({

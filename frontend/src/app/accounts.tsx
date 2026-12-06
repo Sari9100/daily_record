@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
 import { BottomSheetModal, Button, EmptyState, Fab, ListRow, TextField } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
+import { VISIBILITY_LABEL } from '@/constants/terms';
 import { useTheme } from '@/hooks/use-theme';
 import {
   useAccounts,
@@ -28,9 +29,9 @@ const OWNER_OPTIONS: ChipOption<AccountOwnerType>[] = [
   { value: 'FAMILY', label: '가족공용' },
 ];
 const VISIBILITY_OPTIONS: ChipOption<Visibility>[] = [
-  { value: 'PRIVATE', label: '개인' },
-  { value: 'PARENTS', label: '부모공유' },
-  { value: 'FAMILY', label: '가족' },
+  { value: 'PRIVATE', label: VISIBILITY_LABEL.PRIVATE },
+  { value: 'PARENTS', label: VISIBILITY_LABEL.PARENTS },
+  { value: 'FAMILY', label: VISIBILITY_LABEL.FAMILY },
 ];
 
 export default function AccountsScreen() {

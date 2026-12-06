@@ -6,6 +6,7 @@ import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
 import { CollectionPicker } from '@/components/CollectionPicker';
 import { Button, Chip, TextField } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
+import { VISIBILITY_LABEL } from '@/constants/terms';
 import { useTheme } from '@/hooks/use-theme';
 import { useFamilyMembers } from '@/api/schedule';
 import type { Schedule, ScheduleCreate, ScheduleType } from '@/domain/schedule';
@@ -17,10 +18,10 @@ const TYPE_OPTIONS: ChipOption<ScheduleType>[] = [
   { value: 'REMINDER', label: '리마인더' },
 ];
 const VISIBILITY_OPTIONS: ChipOption<Visibility>[] = [
-  { value: 'PRIVATE', label: '개인' },
-  { value: 'SHARED_PERSONAL', label: '공유개인' },
-  { value: 'PARENTS', label: '부모공유' },
-  { value: 'FAMILY', label: '가족' },
+  { value: 'PRIVATE', label: VISIBILITY_LABEL.PRIVATE },
+  { value: 'SHARED_PERSONAL', label: VISIBILITY_LABEL.SHARED_PERSONAL },
+  { value: 'PARENTS', label: VISIBILITY_LABEL.PARENTS },
+  { value: 'FAMILY', label: VISIBILITY_LABEL.FAMILY },
 ];
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -184,7 +185,7 @@ export function ScheduleForm({
         <TextField label="장소 (선택)" value={location} onChangeText={setLocation} placeholder="장소" />
         <TextField label="메모 (선택)" value={description} onChangeText={setDescription} placeholder="메모" />
 
-        <Field label="묶음 (선택)">
+        <Field label="이벤트 (선택)">
           <CollectionPicker value={collectionId} onChange={setCollectionId} suggestedDates={suggestedDates} />
         </Field>
 
