@@ -9,9 +9,10 @@ public record CategoryResponse(
         String name,
         CategoryType type,
         @Nullable Long parentId,
-        boolean isSystem
+        boolean isSystem,
+        @Nullable String icon
 ) {
     public static CategoryResponse from(Category c) {
-        return new CategoryResponse(c.getId(), c.getName(), c.getType(), c.getParentId(), c.isSystem());
+        return new CategoryResponse(c.getId(), c.getName(), c.getType(), c.getParentId(), c.isSystem(), c.getIcon());
     }
 }

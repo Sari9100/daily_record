@@ -46,7 +46,7 @@ public class CategoryService {
         Long familyId = FamilyContext.getFamilyId();
         validateParentAlive(familyId, req.parentId());
         Category category = categoryRepository.save(
-                new Category(familyId, req.name(), req.type(), req.parentId(), false));
+                new Category(familyId, req.name(), req.type(), req.parentId(), false, req.icon()));
         return CategoryResponse.from(category);
     }
 
@@ -58,7 +58,7 @@ public class CategoryService {
         if (req.parentId() != null && req.parentId().equals(id)) {
             throw new BusinessException("카테고리는 자기 자신을 부모로 가질 수 없습니다.");
         }
-        category.update(req.name(), req.parentId());
+        category.update(req.name(), req.parentId(), req.icon());
         return CategoryResponse.from(category);
     }
 

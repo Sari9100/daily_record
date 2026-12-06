@@ -1,27 +1,39 @@
 package com.familyos.person.service;
 
 import com.familyos.common.context.FamilyContext;
+import com.familyos.common.error.BusinessException;
 import com.familyos.person.dto.PersonSettingResponse;
 import com.familyos.person.entity.DetailLevel;
+import com.familyos.person.entity.MemberColor;
 import com.familyos.person.entity.PersonSetting;
 import com.familyos.person.entity.ViewMode;
+import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.PersonSettingRepository;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 개인 설정 — lazy 생성.
  *
- * <p>GET: 행이 없으면 기본값(FULL / 화면별 CALENDAR) 응답(404 아님). PUT: 최초 호출 시 행 생성(upsert).
+ * <p>GET: 행이 없으면 기본값(FULL / 화면별 CALENDAR / shareLedgerWithParents=true / memberColor=null)
+ * 응답(404 아님). PUT: 최초 호출 시 행 생성(upsert).
  */
 @Service
 @Transactional(readOnly = true)
 public class PersonSettingService {
 
     private final PersonSettingRepository settingRepository;
+    private final FamilyMembershipRepository membershipRepository;
 
-    public PersonSettingService(PersonSettingRepository settingRepository) {
+    public PersonSettingService(PersonSettingRepository settingRepository,
+                                FamilyMembershipRepository membershipRepository) {
         this.settingRepository = settingRepository;
+        this.membershipRepository = membershipRepository;
     }
 
     public PersonSettingResponse getMySettings() {
@@ -29,7 +41,7 @@ public class PersonSettingService {
         return settingRepository.findByPersonId(personId)
                 .map(this::toResponse)
                 .orElseGet(() -> new PersonSettingResponse(
-                        DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR));
+                        DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, true, null));
     }
 
     @Transactional
@@ -37,7 +49,8 @@ public class PersonSettingService {
             DetailLevel sharedScheduleDetailLevel,
             ViewMode ledgerDefaultView,
             ViewMode scheduleDefaultView,
-            ViewMode diaryDefaultView) {
+            ViewMode diaryDefaultView,
+            @Nullable Boolean shareLedgerWithParents) {
         Long personId = FamilyContext.getPersonId();
         PersonSetting setting = settingRepository.findByPersonId(personId)
                 .orElseGet(() -> new PersonSetting(personId, sharedScheduleDetailLevel));
@@ -45,8 +58,53 @@ public class PersonSettingService {
         setting.changeLedgerDefaultView(ledgerDefaultView);
         setting.changeScheduleDefaultView(scheduleDefaultView);
         setting.changeDiaryDefaultView(diaryDefaultView);
+        if (shareLedgerWithParents != null) {
+            setting.changeShareLedgerWithParents(shareLedgerWithParents);
+        }
         settingRepository.save(setting); // upsert
         return toResponse(setting);
+    }
+
+    /**
+     * 구성원 색 변경(S2). 같은 가족의 다른 구성원의 현재 실제 색(MemberColorResolver 결과)과 같으면 422.
+     * null 은 기본 배정으로 되돌림(항상 허용).
+     */
+    @Transactional
+    public PersonSettingResponse changeMemberColor(@Nullable MemberColor color) {
+        Long personId = FamilyContext.getPersonId();
+        if (color != null) {
+            assertColorNotTakenByOthers(personId, color);
+        }
+        PersonSetting setting = settingRepository.findByPersonId(personId)
+                .orElseGet(() -> new PersonSetting(personId, DetailLevel.FULL));
+        setting.changeMemberColor(color);
+        settingRepository.save(setting); // upsert
+        return toResponse(setting);
+    }
+
+    /**
+     * problems/15 §3 B1: 나를 뺀 구성원만으로 resolve하면 "내가 없을 때의 색"과 비교하게 되어 결함이 생긴다
+     * (나를 뺀 계산에서는 상대의 기본 색이 당겨져, 상대의 "현재 실제 색"을 내가 그대로 고를 수 있었음).
+     * 가족 전체(나 포함, 내 현재 explicit 그대로)로 resolve한 뒤 **나를 제외한 값**에 요청 색이 있는지로 판정한다.
+     */
+    private void assertColorNotTakenByOthers(Long personId, MemberColor requested) {
+        Long familyId = FamilyContext.getFamilyId();
+        List<Long> allPersonIds = membershipRepository.findAliveByFamilyIdFetchPerson(familyId).stream()
+                .map(m -> m.getPerson().getId())
+                .toList();
+        if (allPersonIds.size() <= 1) {
+            return;
+        }
+        Map<Long, MemberColor> explicit = settingRepository.findByPersonIdIn(allPersonIds).stream()
+                .filter(s -> s.getMemberColor() != null)
+                .collect(Collectors.toMap(PersonSetting::getPersonId, PersonSetting::getMemberColor));
+        Map<Long, MemberColor> resolved = MemberColorResolver.resolve(allPersonIds, explicit);
+        boolean takenByOther = resolved.entrySet().stream()
+                .anyMatch(e -> !e.getKey().equals(personId) && e.getValue() == requested);
+        if (takenByOther) {
+            throw BusinessException.withReason(PersonRejectReason.MEMBER_COLOR_TAKEN,
+                    "이미 다른 가족 구성원이 사용 중인 색이에요.");
+        }
     }
 
     private PersonSettingResponse toResponse(PersonSetting setting) {
@@ -54,6 +112,8 @@ public class PersonSettingService {
                 setting.getSharedScheduleDetailLevel(),
                 setting.getLedgerDefaultView(),
                 setting.getScheduleDefaultView(),
-                setting.getDiaryDefaultView());
+                setting.getDiaryDefaultView(),
+                setting.isShareLedgerWithParents(),
+                setting.getMemberColor());
     }
 }

@@ -1,6 +1,7 @@
 package com.familyos.person.dto;
 
 import com.familyos.common.domain.FamilyRole;
+import com.familyos.person.entity.MemberColor;
 
 import java.util.List;
 
@@ -17,7 +18,8 @@ public record FamilyOverviewResponse(
             Long personId,
             String name,
             FamilyRole role,
-            boolean hasAccount
+            boolean hasAccount,
+            MemberColor color
     ) {
     }
 }

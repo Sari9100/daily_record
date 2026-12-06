@@ -1,6 +1,7 @@
 package com.familyos.person.controller;
 
 import com.familyos.common.web.ApiResponse;
+import com.familyos.person.dto.ChangeMemberColorRequest;
 import com.familyos.person.dto.PersonSettingResponse;
 import com.familyos.person.dto.UpdatePersonSettingRequest;
 import com.familyos.person.service.PersonSettingService;
@@ -34,6 +35,14 @@ public class MeSettingsController {
                 request.sharedScheduleDetailLevel(),
                 request.ledgerDefaultView(),
                 request.scheduleDefaultView(),
-                request.diaryDefaultView()));
+                request.diaryDefaultView(),
+                request.shareLedgerWithParents()));
+    }
+
+    /** 구성원 색 변경(S2). color=null 이면 기본 배정으로 되돌린다. */
+    @PutMapping("/member-color")
+    public ApiResponse<PersonSettingResponse> changeMemberColor(
+            @Valid @RequestBody ChangeMemberColorRequest request) {
+        return ApiResponse.ok(settingService.changeMemberColor(request.color()));
     }
 }

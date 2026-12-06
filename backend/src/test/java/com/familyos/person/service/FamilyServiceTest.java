@@ -14,6 +14,7 @@ import com.familyos.person.entity.UserAccount;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.FamilyRepository;
 import com.familyos.person.repository.PersonRepository;
+import com.familyos.person.repository.PersonSettingRepository;
 import com.familyos.person.repository.UserAccountRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +48,7 @@ class FamilyServiceTest {
     @Mock PersonRepository personRepository;
     @Mock FamilyMembershipRepository membershipRepository;
     @Mock UserAccountRepository userAccountRepository;
+    @Mock PersonSettingRepository settingRepository;
     @Mock PasswordEncoder passwordEncoder;
 
     FamilyService familyService;
@@ -54,7 +56,7 @@ class FamilyServiceTest {
     @BeforeEach
     void setUp() {
         familyService = new FamilyService(familyRepository, personRepository,
-                membershipRepository, userAccountRepository, passwordEncoder);
+                membershipRepository, userAccountRepository, settingRepository, passwordEncoder);
         // 현재 가족=1, 부모로 로그인한 상태를 가정
         FamilyContext.set(new AuthUser(1L, 10L, FAMILY_ID, FamilyRole.PARENT));
     }

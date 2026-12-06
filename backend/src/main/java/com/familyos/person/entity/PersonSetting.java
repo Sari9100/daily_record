@@ -6,10 +6,12 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 개인별 표시 설정. family_id 없음.
- * lazy 생성 — 행이 없으면 기본값(FULL/화면별 CALENDAR)으로 간주, PUT 최초 시 upsert.
+ * lazy 생성 — 행이 없으면 기본값(FULL/화면별 CALENDAR, shareLedgerWithParents=true, memberColor=null)으로
+ * 간주, PUT 최초 시 upsert.
  */
 @Entity
 @Table(name = "person_setting")
@@ -33,6 +35,15 @@ public class PersonSetting extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "diary_default_view", nullable = false)
     private ViewMode diaryDefaultView = ViewMode.CALENDAR;
+
+    /** 자녀의 부모 자동 열람(R3, S2). 부모 행에서는 의미 없음. 기본 공개. */
+    @Column(name = "share_ledger_with_parents", nullable = false)
+    private boolean shareLedgerWithParents = true;
+
+    /** 구성원 색 — 본인이 명시적으로 고른 값(S2). null = 기본 배정(MemberColorResolver). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "member_color")
+    private @Nullable MemberColor memberColor;
 
     protected PersonSetting() {
     }
@@ -76,5 +87,21 @@ public class PersonSetting extends BaseEntity {
 
     public void changeDiaryDefaultView(ViewMode mode) {
         this.diaryDefaultView = mode;
+    }
+
+    public boolean isShareLedgerWithParents() {
+        return shareLedgerWithParents;
+    }
+
+    public void changeShareLedgerWithParents(boolean shareLedgerWithParents) {
+        this.shareLedgerWithParents = shareLedgerWithParents;
+    }
+
+    public @Nullable MemberColor getMemberColor() {
+        return memberColor;
+    }
+
+    public void changeMemberColor(@Nullable MemberColor memberColor) {
+        this.memberColor = memberColor;
     }
 }

@@ -11,11 +11,14 @@ import com.familyos.person.dto.FamilyOverviewResponse;
 import com.familyos.person.dto.MemberCreatedResponse;
 import com.familyos.person.entity.Family;
 import com.familyos.person.entity.FamilyMembership;
+import com.familyos.person.entity.MemberColor;
 import com.familyos.person.entity.Person;
+import com.familyos.person.entity.PersonSetting;
 import com.familyos.person.entity.UserAccount;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.FamilyRepository;
 import com.familyos.person.repository.PersonRepository;
+import com.familyos.person.repository.PersonSettingRepository;
 import com.familyos.person.repository.UserAccountRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -23,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -40,42 +44,58 @@ public class FamilyService {
     private final PersonRepository personRepository;
     private final FamilyMembershipRepository membershipRepository;
     private final UserAccountRepository userAccountRepository;
+    private final PersonSettingRepository settingRepository;
     private final PasswordEncoder passwordEncoder;
 
     public FamilyService(FamilyRepository familyRepository,
                          PersonRepository personRepository,
                          FamilyMembershipRepository membershipRepository,
                          UserAccountRepository userAccountRepository,
+                         PersonSettingRepository settingRepository,
                          PasswordEncoder passwordEncoder) {
         this.familyRepository = familyRepository;
         this.personRepository = personRepository;
         this.membershipRepository = membershipRepository;
         this.userAccountRepository = userAccountRepository;
+        this.settingRepository = settingRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
-    /** 현재 가족 개요(구성원 + 계정 보유 여부). */
+    /** 현재 가족 개요(구성원 + 계정 보유 여부 + 실제 구성원 색). */
     public FamilyOverviewResponse getCurrentFamily() {
         Long familyId = FamilyContext.getFamilyId();
         Family family = familyRepository.findById(familyId)
                 .orElseThrow(() -> NotFoundException.of("가족", familyId));
 
         List<FamilyMembership> memberships = membershipRepository.findAliveByFamilyIdFetchPerson(familyId);
+        List<Long> personIds = memberships.stream().map(m -> m.getPerson().getId()).toList();
 
-        Set<Long> personIdsWithAccount = accountHoldingPersonIds(
-                memberships.stream().map(m -> m.getPerson().getId()).toList());
+        Set<Long> personIdsWithAccount = accountHoldingPersonIds(personIds);
+        Map<Long, MemberColor> colors = resolveMemberColors(personIds);
 
         List<FamilyOverviewResponse.MemberDto> members = memberships.stream()
                 .map(m -> new FamilyOverviewResponse.MemberDto(
                         m.getPerson().getId(),
                         m.getPerson().getName(),
                         m.getRole(),
-                        personIdsWithAccount.contains(m.getPerson().getId())))
+                        personIdsWithAccount.contains(m.getPerson().getId()),
+                        colors.get(m.getPerson().getId())))
                 .toList();
 
         return new FamilyOverviewResponse(
                 new FamilyOverviewResponse.FamilyDto(family.getId(), family.getName()),
                 members);
+    }
+
+    /** 구성원 색(S2) — 본인이 고른 색(explicit)을 우선하고, 나머지는 MemberColorResolver 가 기본 배정한다. */
+    private Map<Long, MemberColor> resolveMemberColors(List<Long> personIds) {
+        if (personIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, MemberColor> explicit = settingRepository.findByPersonIdIn(personIds).stream()
+                .filter(s -> s.getMemberColor() != null)
+                .collect(Collectors.toMap(PersonSetting::getPersonId, PersonSetting::getMemberColor));
+        return MemberColorResolver.resolve(personIds, explicit);
     }
 
     /** 구성원 추가 (계정 없음). PARENT 전용 — 컨트롤러 @PreAuthorize 로 강제. */
