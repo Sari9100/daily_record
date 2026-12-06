@@ -25,6 +25,8 @@ export type Transaction = {
   tags: string[];
 };
 
+export type AccountUsable = { ok: boolean; reason: string | null };
+
 export type Account = {
   id: number;
   name: string;
@@ -32,6 +34,15 @@ export type Account = {
   ownerType: string;
   ownerPersonId: number | null;
   visibility: Visibility;
+  /** 뷰어 기준 관계 (backend LedgerAccessPolicy) */
+  relation: 'OWNER' | 'FAMILY' | 'CREATOR' | 'CHILD_VIEW' | 'LEGACY_SHARED';
+  canManage: boolean;
+  usable: {
+    expense: AccountUsable;
+    income: AccountUsable;
+    transferSource: AccountUsable;
+    transferTarget: AccountUsable;
+  };
 };
 
 export type Category = {

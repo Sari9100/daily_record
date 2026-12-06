@@ -80,6 +80,14 @@ api.interceptors.response.use(
       await clearRefreshToken();
       useAuthStore.getState().clear();
     }
+    // 4xx/5xx 도 서버의 한국어 메시지를 화면에 쓰도록 error.message 를 교체하고 세부 사유를 붙인다.
+    const body = error.response?.data as
+      | { error?: { message?: string; details?: { reason?: string } | null } }
+      | undefined;
+    if (body?.error?.message) {
+      error.message = body.error.message;
+      (error as AxiosError & { reason?: string }).reason = body.error.details?.reason ?? undefined;
+    }
     return Promise.reject(error);
   },
 );

@@ -74,11 +74,13 @@ export default function AccountsScreen() {
       setError('계좌 이름을 입력하세요.');
       return;
     }
+    const editing = editingId != null ? accountsQ.data?.find((a) => a.id === editingId) ?? null : null;
     const body = {
       name: name.trim(),
       assetType,
-      ownerType,
-      ownerPersonId: ownerType === 'PERSON' ? (me?.personId ?? null) : null,
+      // 수정 시 소유자는 바꿀 수 없음(서버 422 ACCOUNT_OWNER_IMMUTABLE) — 기존 값 그대로 보낸다.
+      ownerType: editing ? (editing.ownerType as AccountOwnerType) : ownerType,
+      ownerPersonId: editing ? editing.ownerPersonId : ownerType === 'PERSON' ? (me?.personId ?? null) : null,
       visibility,
     };
     try {
@@ -114,12 +116,14 @@ export default function AccountsScreen() {
           renderItem={({ item }) => (
             <ListRow
               title={item.name}
-              subtitle={`${ASSET_TYPE_LABEL[item.assetType as AssetType] ?? item.assetType} · ${item.ownerType === 'FAMILY' ? '가족공용' : '개인'}`}
-              onPress={() => openEdit(item)}
+              subtitle={`${ASSET_TYPE_LABEL[item.assetType as AssetType] ?? item.assetType} · ${item.ownerType === 'FAMILY' ? '가족공용' : '개인'}${item.relation === 'LEGACY_SHARED' ? ' · 배우자 계좌' : ''}`}
+              onPress={item.canManage ? () => openEdit(item) : undefined}
               trailing={
-                <Pressable hitSlop={10} onPress={() => remove(item)}>
-                  <Ionicons name="trash-outline" size={20} color={theme.danger} />
-                </Pressable>
+                item.canManage ? (
+                  <Pressable hitSlop={10} onPress={() => remove(item)}>
+                    <Ionicons name="trash-outline" size={20} color={theme.danger} />
+                  </Pressable>
+                ) : undefined
               }
             />
           )}
@@ -134,8 +138,12 @@ export default function AccountsScreen() {
         <Text style={[styles.label, { color: theme.textSecondary }]}>자산 유형</Text>
         <ChipGroup options={ASSET_OPTIONS} value={assetType} onChange={setAssetType} />
 
-        <Text style={[styles.label, { color: theme.textSecondary }]}>소유</Text>
-        <ChipGroup options={OWNER_OPTIONS} value={ownerType} onChange={setOwnerType} />
+        {editingId == null && (
+          <>
+            <Text style={[styles.label, { color: theme.textSecondary }]}>소유</Text>
+            <ChipGroup options={OWNER_OPTIONS} value={ownerType} onChange={setOwnerType} />
+          </>
+        )}
 
         <Text style={[styles.label, { color: theme.textSecondary }]}>공개 범위</Text>
         <ChipGroup options={VISIBILITY_OPTIONS} value={visibility} onChange={setVisibility} />

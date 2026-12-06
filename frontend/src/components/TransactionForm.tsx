@@ -9,7 +9,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAccounts, useCategories } from '@/api/ledger';
 import { useTags } from '@/api/tag';
-import type { TransactionCreate, TransactionType } from '@/domain/ledger';
+import type { Account, TransactionCreate, TransactionType } from '@/domain/ledger';
 import type { Visibility } from '@/domain/types';
 
 const TYPE_OPTIONS: ChipOption<TransactionType>[] = [
@@ -93,9 +93,30 @@ export function TransactionForm({
     if (type === 'INCOME') setSourceId(null);
   }, [type, typeTouched]);
 
-  const accountOptions: ChipOption<number>[] = useMemo(
-    () => (accountsQ.data ?? []).map((a) => ({ value: a.id, label: a.name })),
-    [accountsQ.data],
+  // 역할별 사용 가능 계좌만 선택지로(S1). 사용 불가 계좌의 "흐리게 + 이유" 표시는 UX-2에서 ChipGroup 확장 후.
+  // 편집 중인 거래의 기존 계좌는 사용 불가여도 유지(계좌를 바꾸지 않는 수정은 허용 — 서버 규칙과 동일).
+  const buildOptions = (pick: (a: Account) => boolean, keepId: number | null | undefined): ChipOption<number>[] =>
+    (accountsQ.data ?? [])
+      .filter((a) => pick(a) || a.id === keepId)
+      .map((a) => ({ value: a.id, label: accountLabel(a) }));
+
+  const sourceOptions = useMemo(
+    () =>
+      buildOptions(
+        (a) => (type === 'TRANSFER' ? a.usable.transferSource.ok : a.usable.expense.ok),
+        initial?.sourceId,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [accountsQ.data, type, initial?.sourceId],
+  );
+  const targetOptions = useMemo(
+    () =>
+      buildOptions(
+        (a) => (type === 'TRANSFER' ? a.usable.transferTarget.ok : a.usable.income.ok),
+        initial?.targetId,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [accountsQ.data, type, initial?.targetId],
   );
   const categoryOptions: ChipOption<number>[] = useMemo(
     () => (categoriesQ.data ?? []).map((c) => ({ value: c.id, label: c.name })),
@@ -157,10 +178,10 @@ export function TransactionForm({
         {showSource && (
           <Field label={type === 'TRANSFER' ? '출금 계좌' : '결제 계좌'}>
             <ChipGroup
-              options={accountOptions}
+              options={sourceOptions}
               value={sourceId}
               onChange={setSourceId}
-              emptyText={accountsQ.isLoading ? '불러오는 중…' : '계좌가 없습니다. 계좌를 먼저 추가하세요.'}
+              emptyText={accountsQ.isLoading ? '불러오는 중…' : '사용할 수 있는 계좌가 없습니다. 계좌를 먼저 추가하세요.'}
             />
           </Field>
         )}
@@ -168,10 +189,10 @@ export function TransactionForm({
         {showTarget && (
           <Field label="입금 계좌">
             <ChipGroup
-              options={accountOptions}
+              options={targetOptions}
               value={targetId}
               onChange={setTargetId}
-              emptyText={accountsQ.isLoading ? '불러오는 중…' : '계좌가 없습니다.'}
+              emptyText={accountsQ.isLoading ? '불러오는 중…' : '사용할 수 있는 계좌가 없습니다.'}
             />
           </Field>
         )}
@@ -227,3 +248,10 @@ const styles = StyleSheet.create({
   field: { gap: Spacing.two },
   label: { fontSize: 13, fontWeight: '600' },
 });
+
+/** 다른 사람 소유 계좌는 구분되게 표시(공유성 레거시·자녀 계좌). 이름 앞 소유자명 표기는 UX-2에서 구성원 이름으로 교체. */
+function accountLabel(a: Account): string {
+  if (a.relation === 'LEGACY_SHARED') return `${a.name} (배우자)`;
+  if (a.relation === 'CHILD_VIEW' || (a.relation === 'CREATOR' && a.ownerType === 'PERSON')) return `${a.name} (자녀)`;
+  return a.name;
+}
