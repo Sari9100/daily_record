@@ -118,3 +118,81 @@
 - 타임라인 항목에서 묶음(Collection)으로 바로 이동하는 기능 — `TimelineItem`에 `collectionId`가 없어 백엔드 `TimelineMapper`/DTO 변경 필요(1단계 문서에서 범위 밖으로 명시했던 항목).
 - 가계부 캘린더 뷰의 월 단위 재조회(size=200)가 실제 거래량이 매우 많은 가족에서 충분한지 — 필요시 서버 페이지네이션을 캘린더 모드에도 적용하는 방안 검토.
 - 네이티브(iOS/Android) 사진 업로드 미구현 상태는 그대로 — 이번 리뉴얼 범위 밖.
+
+---
+
+## 7. UX-1·UX-2 완료 (2026-12, 반응형 셸·탭 재구성 + 빠른 지출 입력)
+
+> 근거: `architecture/18_execution_spec_ux1_ux2.md`(실행 스펙), `architecture/16_execution_spec_ledger_stage1.md`(S1, 선행), `problems/16_ux1_ux2_round1_verification.md`(재검증). 기준 커밋 `3a3fe76`(S2) 이후 작업.
+
+### 7-1. UX-1 — 반응형 셸·탭 재구성
+- 플랫폼 공통 브레이크포인트 4단계(`hooks/use-breakpoint.ts`: `mobile`<640/`tablet`<1024/`desktop`<1280/`wide`) —
+  이전엔 `Platform.OS==='web'`로 웹만 고정 220px 사이드바, 네이티브만 하단탭이라 **웹에서 좁은 화면(휴대폰
+  브라우저) 대응이 전혀 없었다.** 지금은 `Tabs`(Expo Router) + 커스텀 `tabBar`(`AppTabBar.tsx`) 하나로
+  모든 플랫폼을 그리고, `tabBarPosition`만 브레이크포인트로 전환(모바일=하단, 그 외=좌측 레일/사이드바).
+- 탭 5개(홈·캘린더·＋·가계부·이벤트)로 재구성, 탭 정의는 `constants/nav.ts` 한 곳. "더보기" 탭은
+  아바타 메뉴(`ProfileMenu.tsx`)로 흡수. 일정·기록은 캘린더 탭 안의 세그먼트로 통합(임시 — 레이어 완전
+  통합은 UX-6).
+- ＋ 빠른 추가 시트(`QuickAddSheet.tsx`)가 탭 화면의 `Fab`을 전부 대체. 옛 라우트(`/schedule`,`/diary`,
+  `/more`,`/collections`)는 북마크·StandBy 호환을 위해 남기고 새 위치로 `router.replace`.
+- 공통 토큰/컴포넌트: `constants/terms.ts`(용어 사전 — 묶음→이벤트, 개인→나만 보기 등), `Amount.tsx`
+  (고정폭 숫자+부호+색), `MemberAvatar.tsx`, `PermissionBadge.tsx`, `Toast.tsx`+`store/toast.ts`(실행
+  취소 토스트), `Chip`/`ChipGroup` 확장(`disabled`/`hint`/`leading`).
+
+### 7-2. UX-2 — 빠른 지출 입력
+- `TransactionForm.tsx`(단일 폼, 생성/편집 겸용이지만 UX 개선 여지가 컸음) → `TransactionEntry.tsx` +
+  `AmountInput`/`DatePill`/`AccountPicker`/`CategoryGrid`/`VisibilitySelector`(`components/ledger/*`)로
+  분리 교체. 큰 금액 입력(모바일은 앱 전용 숫자패드, 그 외는 물리 키보드), 날짜 칩(오늘/어제/직접선택),
+  계좌 칩(소유자명 표기·최근사용순·사용불가 계좌는 숨기지 않고 흐리게+이유), 카테고리 그리드(최근사용
+  상위 6개), 접이식 "더 입력"(공개범위·메모·이벤트·태그)로 재구성.
+- 공개범위는 역할별 선택지(부모 3개/자녀 2개+조건부)이고, 선택한 계좌가 **전부** 가족 공용일 때만 기본값이
+  "가족 모두"로 자동 전환되며 사용자가 직접 바꾼 뒤에는 자동 전환을 멈춘다. `lib/visibleTo.ts`가 저장 시
+  누가 보게 되는지 화면 설명용으로 근사해 보여준다(서버 판정 대체 아님).
+- 저장 성공 시 "저장했어요·실행 취소"(5초, `DELETE`) 토스트, 422는 폼 상단 배너 + `reason===
+  'ACCOUNT_NOT_USABLE'`이면 계좌 재조회, 그 외(네트워크/5xx)는 입력값 유지 + 재시도 토스트.
+
+### 7-3. 검증
+- `npx tsc --noEmit`: 클린.
+- `npx expo lint`: 이번 작업으로 새로 생긴 코드 중 `components/ledger/TransactionEntry.tsx`에 기존
+  `DiaryForm.tsx`/`ScheduleForm.tsx`와 동일한 패턴(비동기 태그 프리필 `useMemo`+`useEffect`, 그리고 같은
+  모양의 계좌/공개범위 기본값 설정 `useEffect`들)이 React Compiler 린트 규칙(`react-hooks/
+  preserve-manual-memoization`, `react-hooks/set-state-in-effect`)에 걸린다 — 이 패턴은 리뉴얼 전부터
+  폼 3종이 공유하던 것이라, 이번 한 파일만 따로 고치지 않고 **기존 폼들과 함께 다룰 후속 과제**로 남겼다.
+  그 외 린트 경고/에러(`standby/*`, `SearchSheet.tsx`, `use-color-scheme.web.ts`, `family.tsx`,
+  `api/client.ts`)는 이번 작업과 무관한 기존 상태다.
+- `npx expo lint`는 이 저장소에 eslint 설정이 없을 때 최초 실행 시 설정 파일을 자동 생성한다
+  (`frontend/eslint.config.js`) — `package.json`/lock 변경은 없지만, 이번 단계에서는 **커밋하지
+  않는다**(린트를 정식 도입할지는 별도 결정 사항).
+- **폭별(390/800/1100/1400) 브라우저 실동작 확인은 아직 하지 않았다** — 실행 세션·재검증 세션 모두
+  브라우저 도구가 없었다. 배포 전 사용자가 직접 확인해야 한다(`problems/16` §1).
+
+### 7-4. 알려진 차이/남은 항목
+- 캘린더 탭에서 선택한 날짜가 ＋ 시트의 `?date=` 자동채움으로 연결되지 않음 → UX-6(캘린더 레이어 통합)
+  때 연결.
+- `/collection/[id]`(이벤트 요약)의 ＋ 시트 "○○에 추가" 3타일 변형은 구현은 됐지만, 그 화면이 탭 그룹
+  밖이라 ＋ 자체가 안 보여 현재 도달 불가 → UX-5(이벤트 상세 개편) 때 화면 안 "추가" 버튼으로 연결.
+- `docs/07-frontend-design.md` §1(내비게이션)·§4(핵심 UX 흐름)는 이번 구조로 갱신 완료. `frontend/
+  CLAUDE.md`도 내비게이션·브레이크포인트·용어 규칙을 반영했다.
+
+### 7-5. 변경 파일 목록 (git status 기준, 프론트엔드만 — 백엔드·MCP·배포 변경 없음)
+
+**신규**: `hooks/use-breakpoint.ts`, `hooks/use-recent-ledger.ts`, `constants/nav.ts`, `constants/
+terms.ts`, `lib/{prefs,amount,occurredAt,accountLabel,recentRank,visibleTo}.ts`, `store/{quickAdd,
+toast,eventCreate,profileMenu}.ts`, `components/{AppTabBar,QuickAddSheet,EventCreateSheet,
+ProfileMenu}.tsx`, `components/ui/{AppHeader,MemberAvatar,PermissionBadge,Toast,Amount}.tsx`,
+`components/ledger/{TransactionEntry,EntryContainer,AmountInput,DatePill,AccountPicker,CategoryGrid,
+VisibilitySelector}.tsx`, `screens/{ScheduleScreen,DiaryScreen,EventsScreen}.tsx`, `app/(tabs)/
+{calendar,events}.tsx`
+
+**수정**: `app/(tabs)/{_layout,index,ledger,schedule,diary,more}.tsx`, `app/_layout.tsx`(Toast 호스트
+추가 + Stack 제목 2개 "이벤트 묶음"→"이벤트"/"묶음 요약"→"이벤트 요약" 예외 수정, `AuthGate`·standby
+로직은 무변경), `app/collections.tsx`, `app/transaction/{new,[id]}.tsx`, `components/{ChipGroup,
+CollectionPicker,ScheduleForm,DiaryForm,DiaryDetail}.tsx`, `components/ui/{Chip,SidePanel,index}.tsx`,
+`constants/theme.ts`, `api/{collection,ledger}.ts`, `app/{accounts,statistics,settings}.tsx`,
+`frontend/CLAUDE.md`, `docs/07-frontend-design.md`(이 문서)
+
+**삭제**: `components/TransactionForm.tsx`, `components/ui/ScreenHeader.tsx`(사용처 0)
+
+> 아직 커밋되지 않은 워킹 디렉토리 변경사항 기준으로 작성했다 — 실제 커밋은 `architecture/18` §7의
+> 4단위(①공통 컴포넌트·토큰·용어 ②반응형 셸·탭·＋ 시트·아바타 메뉴·이벤트 탭 ③빠른 지출 입력 ④문서)로
+> 나눠 올라간다.
