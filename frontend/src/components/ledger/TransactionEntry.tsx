@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
+import { Ionicons } from '@expo/vector-icons';
 
-import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
-import { Button } from '@/components/ui';
+import { Banner, Button, SegmentedControl, type SegmentOption } from '@/components/ui';
 import { AccountPicker } from './AccountPicker';
 import { AmountInput } from './AmountInput';
 import { CategoryGrid } from './CategoryGrid';
@@ -26,7 +26,7 @@ import { visibleTo } from '@/lib/visibleTo';
 import type { Transaction, TransactionCreate, TransactionType } from '@/domain/ledger';
 import type { Visibility } from '@/domain/types';
 
-const TYPE_OPTIONS: ChipOption<TransactionType>[] = [
+const TYPE_OPTIONS: SegmentOption<TransactionType>[] = [
   { value: 'EXPENSE', label: '지출' },
   { value: 'INCOME', label: '수입' },
   { value: 'TRANSFER', label: '이체' },
@@ -288,13 +288,20 @@ export function TransactionEntry({
   if (!me) return null;
 
   return (
-    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.surface }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <ChipGroup options={TYPE_OPTIONS} value={type} onChange={changeType} />
+        <View style={styles.segRow}>
+          <View style={styles.segTrack}>
+            <SegmentedControl options={TYPE_OPTIONS} value={type} onChange={changeType} />
+          </View>
+        </View>
 
         {formError && (
-          <View style={[styles.errorBanner, { backgroundColor: theme.dangerSurface }]} accessibilityRole="alert">
-            <Text style={[styles.errorText, { color: theme.danger }]}>{formError}</Text>
+          <View accessibilityRole="alert">
+            <Banner variant="crit">
+              <Ionicons name="alert-circle-outline" size={18} color={theme.dangerInk} />
+              <Text style={[styles.errorText, { color: theme.dangerInk }]}>{formError}</Text>
+            </Banner>
           </View>
         )}
 
@@ -331,7 +338,10 @@ export function TransactionEntry({
           defaultExpanded={mode === 'edit'}
         />
 
-        <Text style={[styles.visibleToText, { color: theme.textMuted }]}>👁 볼 수 있는 사람: {visibleToResult.label}</Text>
+        <View style={styles.visibleToRow}>
+          <Ionicons name="eye-outline" size={14} color={theme.textSecondary} style={styles.visibleToIcon} />
+          <Text style={[styles.visibleToText, { color: theme.textSecondary }]}>볼 수 있는 사람: {visibleToResult.label}</Text>
+        </View>
 
         <View style={styles.actions}>
           {mode === 'create' && (
@@ -351,9 +361,12 @@ export function TransactionEntry({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   container: { padding: Spacing.three, gap: Spacing.three },
-  errorBanner: { borderRadius: 10, padding: Spacing.two },
-  errorText: { fontSize: 14 },
-  visibleToText: { fontSize: 13 },
+  segRow: { flexDirection: 'row', justifyContent: 'center' },
+  segTrack: { width: 220 },
+  errorText: { fontSize: 14, flex: 1 },
+  visibleToRow: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
+  visibleToIcon: { marginTop: 1 },
+  visibleToText: { fontSize: 12 },
   actions: { flexDirection: 'row', gap: Spacing.two },
   flexBtn: { flex: 1 },
 });

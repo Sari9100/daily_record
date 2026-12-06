@@ -1,8 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
-import { Chip } from '@/components/ui/Chip';
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
 import { Button, TextField } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
@@ -142,8 +141,8 @@ export function AccountPicker({
             onPress={swap}
             accessibilityRole="button"
             accessibilityLabel="출금·입금 바꾸기"
-            hitSlop={8}
-            style={[styles.swapBtn, { borderColor: theme.border }]}>
+            hitSlop={12}
+            style={[styles.swapBtn, { backgroundColor: theme.grid }]}>
             <Ionicons name="swap-vertical" size={20} color={theme.text} />
           </Pressable>
         </View>
@@ -179,7 +178,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** mobile = 가로 스크롤 한 줄(줄바꿈 없음), 그 외 = 줄바꿈(ChipGroup 기본 동작). */
+/** 카드형 칩(§2 `.acct`). mobile = 가로 스크롤 한 줄(줄바꿈 없음), 그 외 = 줄바꿈(ChipGroup 기본 동작). */
 function AccountChipRow({
   options,
   value,
@@ -199,23 +198,15 @@ function AccountChipRow({
   if (options.length === 0) {
     return <Text style={[styles.muted, { color: theme.textMuted }]}>{emptyText}</Text>;
   }
-  if (!isMobile) {
-    return <ChipGroup options={options} value={value} onChange={onChange} onDisabledPress={onDisabledPress} />;
-  }
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollRow}>
-      {options.map((opt) => (
-        <Chip
-          key={opt.value}
-          label={opt.label}
-          selected={opt.value === value}
-          onPress={() => onChange(opt.value)}
-          disabled={opt.disabled}
-          hint={opt.hint}
-          onDisabledPress={() => onDisabledPress(opt)}
-        />
-      ))}
-    </ScrollView>
+    <ChipGroup
+      options={options}
+      value={value}
+      onChange={onChange}
+      onDisabledPress={onDisabledPress}
+      variant="card"
+      scroll={isMobile}
+    />
   );
 }
 
@@ -265,20 +256,20 @@ function AddAccountInline({ mePersonId, onCreated }: { mePersonId: number; onCre
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: Spacing.three },
-  field: { gap: Spacing.two },
-  fieldLabel: { fontSize: 13, fontWeight: '600' },
+  // 필드 라벨이 각자 marginTop/marginBottom을 갖게 되어(§3 row 4, `.field-label` 패턴) 상위 gap은 제거한다.
+  wrap: {},
+  field: {},
+  fieldLabel: { fontSize: 12, fontWeight: '600', marginTop: 12, marginBottom: 2 },
   muted: { fontSize: 13 },
-  scrollRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
-  swapRow: { alignItems: 'flex-start' },
+  swapRow: { alignItems: 'center' },
   swapBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    marginVertical: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  note: { fontSize: 12 },
+  note: { fontSize: 12, marginTop: 8 },
   addWrap: { gap: Spacing.two },
 });

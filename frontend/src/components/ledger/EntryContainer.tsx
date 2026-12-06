@@ -23,9 +23,9 @@ export function EntryContainer({ title, onClose, children }: { title: string; on
   return (
     <View style={styles.root}>
       <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: theme.overlay }]} onPress={onClose} />
-      <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+      <View style={[styles.sheet, { backgroundColor: theme.surface }]}>
         <View style={styles.grabRow}>
-          <View style={[styles.grab, { backgroundColor: theme.border }]} />
+          <View style={[styles.grab, { backgroundColor: theme.base }]} />
         </View>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="닫기">
@@ -44,17 +44,17 @@ const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   sheet: {
     height: '90%',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: -2 },
-    elevation: 8,
+    shadowOpacity: 0.18,
+    shadowRadius: 30,
+    shadowOffset: { width: 0, height: -8 },
+    elevation: 12,
   },
-  grabRow: { alignItems: 'center', paddingTop: Spacing.two },
-  grab: { width: 36, height: 4, borderRadius: 2 },
+  grabRow: { alignItems: 'center', paddingTop: 10 },
+  grab: { width: 40, height: 4, borderRadius: 2 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

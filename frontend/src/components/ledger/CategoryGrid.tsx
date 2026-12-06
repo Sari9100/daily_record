@@ -2,7 +2,6 @@ import { useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
-import { Spacing } from '@/constants/theme';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { useTheme } from '@/hooks/use-theme';
 import { useRecentLedger } from '@/hooks/use-recent-ledger';
@@ -52,41 +51,42 @@ export function CategoryGrid({
         const selected = value === c.id;
         const icon = (c.icon as IconName | null) ?? (type === 'INCOME' ? 'cash-outline' : 'pricetag-outline');
         return (
-          <Pressable
-            key={c.id}
-            onPress={() => onChange(selected ? null : c.id)}
-            style={[styles.cell, { width: `${100 / cols}%` }]}
-            accessibilityRole="button"
-            accessibilityState={{ selected }}
-            accessibilityLabel={c.name}>
-            <View
+          <View key={c.id} style={[styles.cell, { width: `${100 / cols}%` }]}>
+            <Pressable
+              onPress={() => onChange(selected ? null : c.id)}
               style={[
-                styles.iconWrap,
+                styles.tile,
                 {
-                  backgroundColor: selected ? theme.primarySurface : theme.backgroundElement,
-                  borderColor: selected ? theme.primary : 'transparent',
+                  backgroundColor: selected ? theme.primarySurface : theme.surface,
+                  borderColor: selected ? theme.primary : theme.ring,
+                  borderWidth: selected ? 2 : 1,
                 },
-              ]}>
-              <Ionicons name={icon} size={20} color={selected ? theme.primary : theme.textSecondary} />
-            </View>
-            <Text style={[styles.label, { color: selected ? theme.primary : theme.textSecondary }]} numberOfLines={1}>
-              {c.name}
-            </Text>
-          </Pressable>
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              accessibilityLabel={c.name}>
+              <Ionicons name={icon} size={20} color={selected ? theme.primaryInk : theme.textSecondary} />
+              <Text
+                style={[styles.label, { color: selected ? theme.primaryInk : theme.textSecondary, fontWeight: selected ? '700' : '400' }]}
+                numberOfLines={1}>
+                {c.name}
+              </Text>
+            </Pressable>
+          </View>
         );
       })}
 
       {hasMore && (
-        <Pressable
-          onPress={() => setExpanded(true)}
-          style={[styles.cell, { width: `${100 / cols}%` }]}
-          accessibilityRole="button"
-          accessibilityLabel="카테고리 더보기">
-          <View style={[styles.iconWrap, { backgroundColor: theme.backgroundElement }]}>
+        <View style={[styles.cell, { width: `${100 / cols}%` }]}>
+          <Pressable
+            onPress={() => setExpanded(true)}
+            style={[styles.tile, { backgroundColor: theme.surface, borderColor: theme.ring, borderWidth: 1 }]}
+            accessibilityRole="button"
+            accessibilityLabel="카테고리 더보기">
             <Ionicons name="add" size={20} color={theme.textSecondary} />
-          </View>
-          <Text style={[styles.label, { color: theme.textSecondary }]}>더보기</Text>
-        </Pressable>
+            <Text style={[styles.label, { color: theme.textSecondary }]}>더보기</Text>
+          </Pressable>
+        </View>
       )}
     </View>
   );
@@ -94,8 +94,9 @@ export function CategoryGrid({
 
 const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  cell: { alignItems: 'center', gap: 4, paddingVertical: Spacing.two, minHeight: 44 },
-  iconWrap: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 },
+  // 33.33%/16.66% 폭 + 4px 패딩으로 8px 간격을 흉내낸다(RN gap은 %width + flexWrap과 함께 쓰면 줄 수가 깨짐).
+  cell: { padding: 4, minHeight: 44 },
+  tile: { alignItems: 'center', justifyContent: 'center', gap: 2, paddingVertical: 8, paddingHorizontal: 0, borderRadius: 12 },
   label: { fontSize: 12 },
   muted: { fontSize: 13 },
 });

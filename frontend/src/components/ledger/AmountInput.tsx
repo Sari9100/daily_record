@@ -31,6 +31,7 @@ export function AmountInput({
   const breakpoint = useBreakpoint();
   const isMobile = breakpoint === 'mobile';
   const [padOpen, setPadOpen] = useState(initialPadOpen);
+  const [focused, setFocused] = useState(false);
   const inputRef = useRef<TextInput>(null);
 
   const numeric = value ? Number(value) : 0;
@@ -39,6 +40,8 @@ export function AmountInput({
   const sign = type === 'EXPENSE' ? '-' : type === 'INCOME' ? '+' : '';
   const amountColor = type === 'EXPENSE' ? theme.danger : type === 'INCOME' ? theme.success : theme.text;
   const a11yLabel = `금액 ${formatted}원`;
+  // 입력 중(모바일 패드 열림 / 데스크톱 포커스) 커서 표시 — 스펙 "입력 중 커서 2×40 primary".
+  const editing = isMobile ? padOpen : focused;
 
   const applyPastedOrTyped = (text: string) => {
     const digits = text.replace(/[^0-9]/g, '').slice(0, 12);
@@ -61,7 +64,7 @@ export function AmountInput({
         accessibilityLabel={a11yLabel}
         style={styles.displayRow}>
         {sign ? <Text style={[styles.sign, { color: amountColor }]}>{sign}</Text> : null}
-        <Text style={[styles.won, { color: theme.textMuted }]}>₩</Text>
+        <Text style={[styles.won, { color: theme.textSecondary }]}>₩</Text>
         {isMobile ? (
           <Text style={[styles.display, { color: theme.text }]}>{isEmpty ? '0' : formatted}</Text>
         ) : (
@@ -69,6 +72,8 @@ export function AmountInput({
             ref={inputRef}
             value={isEmpty ? '' : formatted}
             onChangeText={applyPastedOrTyped}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
             keyboardType="numeric"
             inputMode="numeric"
             placeholder="0"
@@ -77,6 +82,7 @@ export function AmountInput({
             accessibilityLabel={a11yLabel}
           />
         )}
+        {editing && <View style={[styles.caret, { backgroundColor: theme.primary }]} />}
       </Pressable>
 
       {isEmpty && <Text style={[styles.hint, { color: theme.danger }]}>금액을 입력해 주세요</Text>}
@@ -87,9 +93,9 @@ export function AmountInput({
             key={delta}
             onPress={() => onChange(addAmount(value, delta))}
             hitSlop={8}
-            style={[styles.quickChip, { borderColor: theme.border }]}
+            style={[styles.quickChip, { backgroundColor: theme.surface, borderColor: theme.ring }]}
             accessibilityLabel={`${delta.toLocaleString('ko-KR')}원 더하기`}>
-            <Text style={{ color: theme.textSecondary, fontSize: 13 }}>+{delta.toLocaleString('ko-KR')}</Text>
+            <Text style={{ color: theme.textSecondary, fontSize: 14 }}>+{delta.toLocaleString('ko-KR')}</Text>
           </Pressable>
         ))}
       </View>
@@ -97,14 +103,15 @@ export function AmountInput({
       {isMobile && padOpen && (
         <View style={styles.pad}>
           {PAD_KEYS.map((key) => (
-            <Pressable
-              key={key}
-              onPress={() => handlePadPress(key)}
-              style={styles.padKey}
-              hitSlop={4}
-              accessibilityLabel={key === '⌫' ? '지우기' : `숫자 ${key}`}>
-              <Text style={[styles.padKeyText, { color: theme.text }]}>{key}</Text>
-            </Pressable>
+            <View key={key} style={styles.padKeyCell}>
+              <Pressable
+                onPress={() => handlePadPress(key)}
+                style={[styles.padKey, { backgroundColor: theme.grid }]}
+                hitSlop={4}
+                accessibilityLabel={key === '⌫' ? '지우기' : `숫자 ${key}`}>
+                <Text style={[styles.padKeyText, { color: theme.text }]}>{key}</Text>
+              </Pressable>
+            </View>
           ))}
         </View>
       )}
@@ -115,14 +122,17 @@ export function AmountInput({
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', gap: Spacing.two },
   displayRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', minHeight: 48 },
-  sign: { fontSize: 40, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  won: { fontSize: 24, fontWeight: '600', marginRight: 2 },
-  display: { fontSize: 40, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  sign: { fontSize: 44, fontWeight: '700', letterSpacing: -0.9, fontVariant: ['tabular-nums'] },
+  won: { fontSize: 28, fontWeight: '600', marginRight: 4 },
+  display: { fontSize: 44, fontWeight: '700', letterSpacing: -0.9, fontVariant: ['tabular-nums'] },
   webInput: { minWidth: 160, textAlign: 'center', padding: 0, borderWidth: 0 },
+  caret: { width: 2, height: 40, marginLeft: 2, alignSelf: 'center' },
   hint: { fontSize: 13 },
   quickRow: { flexDirection: 'row', gap: Spacing.two },
-  quickChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, borderWidth: 1, minHeight: 44, justifyContent: 'center' },
-  pad: { flexDirection: 'row', flexWrap: 'wrap', width: '100%', marginTop: Spacing.two },
-  padKey: { width: '33.33%', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, minHeight: 44 },
-  padKeyText: { fontSize: 22, fontWeight: '600' },
+  quickChip: { paddingHorizontal: 12, height: 40, borderRadius: 17, borderWidth: 1, justifyContent: 'center' },
+  pad: { flexDirection: 'row', flexWrap: 'wrap', width: '100%', marginTop: 10 },
+  // 33.33% 폭 + 3px 패딩으로 6px 간격을 흉내낸다(RN의 gap은 %width와 함께 쓰면 줄바꿈이 깨짐).
+  padKeyCell: { width: '33.33%', padding: 3 },
+  padKey: { height: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  padKeyText: { fontSize: 20, fontWeight: '600' },
 });

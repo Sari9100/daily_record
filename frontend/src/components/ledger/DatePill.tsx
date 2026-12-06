@@ -46,7 +46,9 @@ export function DatePill({ value, onChange }: { value: string; onChange: (iso: s
 
   return (
     <View>
-      <ChipGroup options={options} value={selection} onChange={handleChipChange} />
+      <View style={styles.chipRow}>
+        <ChipGroup options={options} value={selection} onChange={handleChipChange} />
+      </View>
 
       {Platform.OS === 'web' ? (
         customOpen && (
@@ -105,4 +107,6 @@ function WebDateInput({
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: Spacing.two },
   half: { flex: 1 },
+  // 가운데 정렬 한 줄(§3 row 3) — ChipGroup 내부 줄바꿈 Row가 부모 폭에 늘어지지 않도록 alignItems:center로 감싼다.
+  chipRow: { alignItems: 'center' },
 });

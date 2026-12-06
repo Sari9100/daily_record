@@ -4,19 +4,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 
 import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
-import { Radius, Spacing } from '@/constants/theme';
+import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useQuickAddStore } from '@/store/quickAdd';
 import { useEventCreateStore } from '@/store/eventCreate';
 import { useCachedCollection } from '@/api/collection';
 import { getLastQuickAdd, setLastQuickAdd, type QuickAddKind } from '@/lib/prefs';
 
-type Tile = { key: QuickAddKind; label: string; icon: keyof typeof Ionicons.glyphMap };
+type Tile = { key: QuickAddKind; label: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap };
 
-const EXPENSE: Tile = { key: 'EXPENSE', label: '지출', icon: 'cash-outline' };
-const SCHEDULE: Tile = { key: 'SCHEDULE', label: '일정', icon: 'calendar-outline' };
-const DIARY: Tile = { key: 'DIARY', label: '기록', icon: 'image-outline' };
-const EVENT: Tile = { key: 'EVENT', label: '이벤트', icon: 'sparkles-outline' };
+const EXPENSE: Tile = { key: 'EXPENSE', label: '지출', subtitle: '금액 · 계좌', icon: 'cash-outline' };
+const SCHEDULE: Tile = { key: 'SCHEDULE', label: '일정', subtitle: '날짜 · 참여자', icon: 'calendar-outline' };
+const DIARY: Tile = { key: 'DIARY', label: '기록', subtitle: '사진 · 글', icon: 'image-outline' };
+const EVENT: Tile = { key: 'EVENT', label: '이벤트', subtitle: '여행·행사 묶기', icon: 'sparkles-outline' };
 
 const ROUTE: Record<'EXPENSE' | 'SCHEDULE' | 'DIARY', string> = {
   EXPENSE: '/transaction/new',
@@ -82,6 +82,7 @@ export function QuickAddSheet() {
   // (여기서 조기에 return null 하면 애니메이션 없이 즉시 사라진다).
   return (
     <BottomSheetModal visible={visible} onClose={close} title={heading}>
+      <Text style={[styles.subtitle, { color: theme.textSecondary }]}>무엇을 추가할까요?</Text>
       <View style={styles.grid}>
         {tiles.map((tile, i) => {
           const hot = i === 0;
@@ -94,18 +95,17 @@ export function QuickAddSheet() {
               style={[
                 styles.tile,
                 {
-                  borderColor: hot ? theme.primary : theme.border,
-                  backgroundColor: hot ? theme.primarySurface : theme.background,
+                  // 선택 링은 primary 그대로(채움용), 바탕은 surface/surface 전수 분류 대상(시트 위 타일).
+                  borderWidth: hot ? 2 : 1,
+                  borderColor: hot ? theme.primary : theme.ring,
+                  backgroundColor: hot ? theme.primarySurface : theme.surface,
                 },
               ]}>
-              <Ionicons name={tile.icon} size={26} color={hot ? theme.primary : theme.textSecondary} />
-              <Text
-                style={[
-                  styles.tileLabel,
-                  { color: hot ? theme.primary : theme.text, fontWeight: hot ? '700' : '500' },
-                ]}>
-                {tile.label}
-              </Text>
+              <View style={[styles.iconCircle, { backgroundColor: theme.grid }]}>
+                <Ionicons name={tile.icon} size={22} color={hot ? theme.primaryInk : theme.textSecondary} />
+              </View>
+              <Text style={[styles.tileLabel, { color: hot ? theme.primaryInk : theme.text }]}>{tile.label}</Text>
+              <Text style={[styles.tileSubtitle, { color: theme.textSecondary }]}>{tile.subtitle}</Text>
             </Pressable>
           );
         })}
@@ -115,15 +115,18 @@ export function QuickAddSheet() {
 }
 
 const styles = StyleSheet.create({
+  subtitle: { fontSize: 12 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   tile: {
     width: '47%',
     minHeight: 88,
-    borderWidth: 1,
-    borderRadius: Radius.lg,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     gap: Spacing.one,
+    padding: 16,
   },
-  tileLabel: { fontSize: 15 },
+  iconCircle: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  tileLabel: { fontSize: 15, fontWeight: '700' },
+  tileSubtitle: { fontSize: 12 },
 });

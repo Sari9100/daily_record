@@ -98,9 +98,12 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const styles = StyleSheet.create({
   wrap: { gap: Spacing.two },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingVertical: Spacing.two },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingVertical: 10 },
   toggleText: { fontSize: 14, flex: 1 },
-  body: { gap: Spacing.three, paddingTop: Spacing.one },
-  field: { gap: Spacing.two },
-  fieldLabel: { fontSize: 13, fontWeight: '600' },
+  // Field 라벨이 자체 marginTop:12를 갖게 되어(바로 아래) 중복 간격을 피하려 gap을 줄인다(TextField 등
+  // Field로 감싸지 않은 항목과의 최소 간격만 여기서 담당).
+  body: { gap: Spacing.one, paddingTop: Spacing.one },
+  // 필드 라벨이 각자 marginTop/marginBottom을 갖도록 바꿔(§3 row 4) field 자체 gap은 제거한다.
+  field: {},
+  fieldLabel: { fontSize: 12, fontWeight: '600', marginTop: 12, marginBottom: 2 },
 });
