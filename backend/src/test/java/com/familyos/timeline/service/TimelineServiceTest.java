@@ -7,16 +7,20 @@ import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
 import com.familyos.person.entity.Person;
 import com.familyos.person.repository.PersonRepository;
+import com.familyos.photo.entity.Photo;
+import com.familyos.photo.repository.PhotoRepository;
 import com.familyos.storage.UrlSigner;
 import com.familyos.timeline.dto.TimelineResponse;
 import com.familyos.timeline.dto.TimelineRow;
 import com.familyos.timeline.mapper.TimelineMapper;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -30,6 +34,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,14 +49,21 @@ class TimelineServiceTest {
     @Mock PersonRepository personRepository;
     @Mock UrlSigner urlSigner;
     @Mock LedgerAccessPolicy policy;
+    @Mock PhotoRepository photoRepository;
 
     TimelineService service;
 
     @BeforeEach
     void setUp() {
-        service = new TimelineService(timelineMapper, personRepository, urlSigner, policy);
+        service = new TimelineService(timelineMapper, personRepository, urlSigner, policy, photoRepository);
         FamilyContext.set(new AuthUser(1L, 10L, 1L, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(new ViewerContext(1L, 1L, true, Set.of(1L), Set.of(), Set.of()));
+    }
+
+    private static Photo photoFixture(Long id, Long diaryId, @Nullable Instant takenAt) {
+        Photo photo = new Photo(1L, diaryId, "key-" + id, "orig.jpg", "hash-" + id, takenAt, null, null);
+        ReflectionTestUtils.setField(photo, "id", id);
+        return photo;
     }
 
     @AfterEach
@@ -79,16 +92,68 @@ class TimelineServiceTest {
         assertThat(d.date()).isEqualTo(day);
         assertThat(d.items()).hasSize(3);
 
-        // 종일 일정: 시각 null, 맨 위
+        // 종일 일정: 시각 null, 맨 위, DIARY 가 아니므로 photoCount/photos 는 null
         assertThat(d.items().get(0).type()).isEqualTo("SCHEDULE");
         assertThat(d.items().get(0).time()).isNull();
+        assertThat(d.items().get(0).photoCount()).isNull();
+        assertThat(d.items().get(0).photos()).isNull();
         // 거래: 02:30Z → KST 11:30
         assertThat(d.items().get(1).type()).isEqualTo("TRANSACTION");
         assertThat(d.items().get(1).time()).isEqualTo("11:30");
         assertThat(d.items().get(1).amount()).isEqualByComparingTo("35000");
-        // 사진: 04:00Z → 13:00, 서명 썸네일 URL
+        // 사진: 04:00Z → 13:00, 서명 썸네일 URL, takenAt = sortInstant
         assertThat(d.items().get(2).type()).isEqualTo("PHOTO");
         assertThat(d.items().get(2).time()).isEqualTo("13:00");
         assertThat(d.items().get(2).thumbnailUrl()).contains("/api/v1/photos/55/raw?exp=");
+        assertThat(d.items().get(2).takenAt()).isEqualTo(Instant.parse("2026-06-19T04:00:00Z"));
+        assertThat(d.items().get(2).photoCount()).isNull();
+        assertThat(d.items().get(2).photos()).isNull();
+    }
+
+    @Test
+    void DIARY_행에_붙은_사진을_일괄로딩해_최대4장_정렬해_채운다() {
+        LocalDate day = LocalDate.parse("2026-06-19");
+        when(personRepository.findById(1L)).thenReturn(Optional.of(new Person("나", null, "Asia/Seoul")));
+        lenient().when(urlSigner.expiryEpochSecond()).thenReturn(1_000L);
+        lenient().when(urlSigner.sign(anyLong(), anyLong())).thenReturn("sig");
+
+        List<TimelineRow> rows = List.of(
+                new TimelineRow("DIARY", 100L, day, Instant.parse("2026-06-19T01:00:00Z"), "오늘 기록", null),
+                new TimelineRow("DIARY", 101L, day, Instant.parse("2026-06-19T05:00:00Z"), "사진 없는 기록", null));
+
+        // 100번 기록에 사진 6장: takenAt null 2장(id 7, 9) + 서로 다른/같은 takenAt 조합으로 정렬 규칙을 모두 건드린다.
+        List<Photo> photos100 = List.of(
+                photoFixture(9L, 100L, null),
+                photoFixture(7L, 100L, null),
+                photoFixture(3L, 100L, Instant.parse("2026-01-01T00:00:00Z")),
+                photoFixture(1L, 100L, Instant.parse("2026-01-01T00:00:00Z")), // 3번과 동일 takenAt → id 오름차순
+                photoFixture(5L, 100L, Instant.parse("2026-02-01T00:00:00Z")),
+                photoFixture(2L, 100L, Instant.parse("2026-03-01T00:00:00Z")));
+        when(photoRepository.findByDiaryIdInAndFamilyId(any(), any())).thenReturn(photos100);
+
+        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any()))
+                .thenReturn(rows);
+
+        TimelineResponse res = service.timeline(day, null, null);
+
+        TimelineResponse.TimelineDay d = res.days().getFirst();
+        TimelineResponse.TimelineItem diaryWithPhotos = d.items().stream()
+                .filter(i -> i.id().equals(100L)).findFirst().orElseThrow();
+        TimelineResponse.TimelineItem diaryWithoutPhotos = d.items().stream()
+                .filter(i -> i.id().equals(101L)).findFirst().orElseThrow();
+
+        // 6장 중 4장만, photoCount 는 전체 6
+        assertThat(diaryWithPhotos.photoCount()).isEqualTo(6);
+        assertThat(diaryWithPhotos.photos()).hasSize(4);
+        // 정렬: takenAt 오름차순(null 뒤), 동일 takenAt/둘다 null 이면 id 오름차순
+        assertThat(diaryWithPhotos.photos().stream().map(TimelineResponse.PhotoThumb::id).toList())
+                .containsExactly(1L, 3L, 5L, 2L);
+
+        // 사진 없는 기록: photoCount 0, photos 빈 리스트(null 아님)
+        assertThat(diaryWithoutPhotos.photoCount()).isEqualTo(0);
+        assertThat(diaryWithoutPhotos.photos()).isNotNull().isEmpty();
+
+        // 일괄 로딩은 DIARY 가 2건이어도 정확히 1회
+        verify(photoRepository, times(1)).findByDiaryIdInAndFamilyId(any(), any());
     }
 }

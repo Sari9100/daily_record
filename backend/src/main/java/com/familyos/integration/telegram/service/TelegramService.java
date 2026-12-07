@@ -145,10 +145,24 @@ public class TelegramService {
                         day.date(),
                         day.items().stream()
                                 .filter(item -> !"PHOTO".equals(item.type()))
+                                .map(this::stripPhotos)
                                 .collect(Collectors.toList())))
                 .filter(day -> !day.items().isEmpty())
                 .collect(Collectors.toList());
         return new TimelineResponse(days);
+    }
+
+    /**
+     * DIARY 항목의 서명된 사진 URL({@code photos})이 LLM(Hermes)으로 가지 않도록 제거한다(R-a §1.5).
+     * {@code photoCount} 는 URL이 아니므로 그대로 둔다("사진 3장" 같은 문구에 쓸 수 있다).
+     */
+    private TimelineResponse.TimelineItem stripPhotos(TimelineResponse.TimelineItem item) {
+        if (!"DIARY".equals(item.type())) {
+            return item;
+        }
+        return new TimelineResponse.TimelineItem(
+                item.type(), item.id(), item.time(), item.title(), item.amount(), item.thumbnailUrl(),
+                item.takenAt(), item.photoCount(), null);
     }
 
     /** Hermes 조회(일정). "내일 일정?" 등. visibility 권한 범위 내. */

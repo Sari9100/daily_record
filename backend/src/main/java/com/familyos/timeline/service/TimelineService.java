@@ -6,8 +6,11 @@ import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
 import com.familyos.person.entity.Person;
 import com.familyos.person.repository.PersonRepository;
+import com.familyos.photo.entity.Photo;
+import com.familyos.photo.repository.PhotoRepository;
 import com.familyos.storage.UrlSigner;
 import com.familyos.timeline.dto.TimelineResponse;
+import com.familyos.timeline.dto.TimelineResponse.PhotoThumb;
 import com.familyos.timeline.dto.TimelineResponse.TimelineDay;
 import com.familyos.timeline.dto.TimelineResponse.TimelineItem;
 import com.familyos.timeline.dto.TimelineRow;
@@ -22,9 +25,11 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 통합 타임라인(MyBatis). 4개 도메인을 날짜축으로 병합, visibility+family 는 매퍼 WHERE 에서 처리.
@@ -40,13 +45,15 @@ public class TimelineService {
     private final PersonRepository personRepository;
     private final UrlSigner urlSigner;
     private final LedgerAccessPolicy policy;
+    private final PhotoRepository photoRepository;
 
     public TimelineService(TimelineMapper timelineMapper, PersonRepository personRepository, UrlSigner urlSigner,
-                           LedgerAccessPolicy policy) {
+                           LedgerAccessPolicy policy, PhotoRepository photoRepository) {
         this.timelineMapper = timelineMapper;
         this.personRepository = personRepository;
         this.urlSigner = urlSigner;
         this.policy = policy;
+        this.photoRepository = photoRepository;
     }
 
     /** date(단일) 또는 from~to(기간). date 가 있으면 우선. */
@@ -68,10 +75,21 @@ public class TimelineService {
                 v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
                 fromDate, toDate, zoneOffset);
 
+        // DIARY 행에 붙은 사진을 일괄 로딩(N+1 금지) — 매퍼가 이미 visibility+family 로 걸러준 기록만
+        // 대상이므로(권한은 기록을 따름), 추가 권한 검사 없이 그대로 쓴다.
+        List<Long> diaryIds = rows.stream()
+                .filter(row -> "DIARY".equals(row.type()))
+                .map(TimelineRow::id)
+                .toList();
+        Map<Long, List<Photo>> photosByDiaryId = diaryIds.isEmpty()
+                ? Map.of()
+                : photoRepository.findByDiaryIdInAndFamilyId(diaryIds, v.familyId()).stream()
+                        .collect(Collectors.groupingBy(Photo::getDiaryId));
+
         // 매퍼가 (group_date, 시각없음 우선, 시각, type) 순으로 정렬해 반환 → 순서 유지하며 날짜로 그룹핑
         Map<LocalDate, List<TimelineItem>> byDate = new LinkedHashMap<>();
         for (TimelineRow row : rows) {
-            byDate.computeIfAbsent(row.groupDate(), d -> new ArrayList<>()).add(toItem(row, zone));
+            byDate.computeIfAbsent(row.groupDate(), d -> new ArrayList<>()).add(toItem(row, zone, photosByDiaryId));
         }
 
         List<TimelineDay> days = byDate.entrySet().stream()
@@ -80,10 +98,26 @@ public class TimelineService {
         return new TimelineResponse(days);
     }
 
-    private TimelineItem toItem(TimelineRow row, ZoneId zone) {
+    private TimelineItem toItem(TimelineRow row, ZoneId zone, Map<Long, List<Photo>> photosByDiaryId) {
         String time = row.sortInstant() == null ? null : row.sortInstant().atZone(zone).format(HHMM);
         String thumbnailUrl = "PHOTO".equals(row.type()) ? signedPhotoUrl(row.id()) : null;
-        return new TimelineItem(row.type(), row.id(), time, row.title(), row.amount(), thumbnailUrl);
+        Instant takenAt = "PHOTO".equals(row.type()) ? row.sortInstant() : null;
+
+        Integer photoCount = null;
+        List<PhotoThumb> photos = null;
+        if ("DIARY".equals(row.type())) {
+            List<Photo> diaryPhotos = photosByDiaryId.getOrDefault(row.id(), List.of());
+            photoCount = diaryPhotos.size();
+            photos = diaryPhotos.stream()
+                    .sorted(Comparator.comparing(Photo::getTakenAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                            .thenComparing(Photo::getId))
+                    .limit(4)
+                    .map(photo -> new PhotoThumb(photo.getId(), signedPhotoUrl(photo.getId()), photo.getTakenAt()))
+                    .toList();
+        }
+
+        return new TimelineItem(row.type(), row.id(), time, row.title(), row.amount(), thumbnailUrl,
+                takenAt, photoCount, photos);
     }
 
     private String signedPhotoUrl(Long photoId) {

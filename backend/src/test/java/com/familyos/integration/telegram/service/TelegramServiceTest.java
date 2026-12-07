@@ -172,9 +172,10 @@ class TelegramServiceTest {
 
         LocalDate date = LocalDate.of(2026, 6, 19);
         TimelineResponse.TimelineItem photoItem = new TimelineResponse.TimelineItem(
-                "PHOTO", 1L, "09:00", null, null, "/api/v1/photos/1/raw?exp=1&sig=a");
+                "PHOTO", 1L, "09:00", null, null, "/api/v1/photos/1/raw?exp=1&sig=a",
+                Instant.parse("2026-06-19T00:00:00Z"), null, null);
         TimelineResponse.TimelineItem diaryItem = new TimelineResponse.TimelineItem(
-                "DIARY", 2L, "10:00", "오늘 기록", null, null);
+                "DIARY", 2L, "10:00", "오늘 기록", null, null, null, null, null);
         TimelineResponse raw = new TimelineResponse(
                 List.of(new TimelineResponse.TimelineDay(date, List.of(photoItem, diaryItem))));
         when(timelineService.timeline(date, null, null)).thenReturn(raw);
@@ -197,9 +198,10 @@ class TelegramServiceTest {
         LocalDate photoOnlyDay = LocalDate.of(2026, 6, 19);
         LocalDate mixedDay = LocalDate.of(2026, 6, 20);
         TimelineResponse.TimelineItem photoItem = new TimelineResponse.TimelineItem(
-                "PHOTO", 1L, "09:00", null, null, "/api/v1/photos/1/raw?exp=1&sig=a");
+                "PHOTO", 1L, "09:00", null, null, "/api/v1/photos/1/raw?exp=1&sig=a",
+                Instant.parse("2026-06-19T00:00:00Z"), null, null);
         TimelineResponse.TimelineItem scheduleItem = new TimelineResponse.TimelineItem(
-                "SCHEDULE", 3L, "11:00", "병원", null, null);
+                "SCHEDULE", 3L, "11:00", "병원", null, null, null, null, null);
         TimelineResponse raw = new TimelineResponse(List.of(
                 new TimelineResponse.TimelineDay(photoOnlyDay, List.of(photoItem)),
                 new TimelineResponse.TimelineDay(mixedDay, List.of(photoItem, scheduleItem))));
@@ -210,5 +212,33 @@ class TelegramServiceTest {
         assertThat(result.days()).hasSize(1);
         assertThat(result.days().get(0).date()).isEqualTo(mixedDay);
         assertThat(result.days().get(0).items()).containsExactly(scheduleItem);
+    }
+
+    @Test
+    void timeline은_DIARY_항목의_photos를_null로_지우고_photoCount는_유지한다() {
+        when(mapRepository.findByTelegramUserId(TG_USER))
+                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
+        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
+                .thenReturn(Optional.of(new FamilyMembership(
+                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+
+        LocalDate date = LocalDate.of(2026, 6, 19);
+        List<TimelineResponse.PhotoThumb> photoThumbs = List.of(
+                new TimelineResponse.PhotoThumb(1L, "/api/v1/photos/1/raw?exp=1&sig=a",
+                        Instant.parse("2026-06-19T00:00:00Z")));
+        TimelineResponse.TimelineItem diaryItem = new TimelineResponse.TimelineItem(
+                "DIARY", 2L, "10:00", "오늘 기록", null, null, null, 3, photoThumbs);
+        TimelineResponse raw = new TimelineResponse(
+                List.of(new TimelineResponse.TimelineDay(date, List.of(diaryItem))));
+        when(timelineService.timeline(date, null, null)).thenReturn(raw);
+
+        TimelineResponse result = service.timeline(TG_USER, date, null, null);
+
+        assertThat(result.days()).hasSize(1);
+        TimelineResponse.TimelineItem resultItem = result.days().get(0).items().get(0);
+        assertThat(resultItem.type()).isEqualTo("DIARY");
+        assertThat(resultItem.id()).isEqualTo(2L);
+        assertThat(resultItem.photos()).isNull();
+        assertThat(resultItem.photoCount()).isEqualTo(3);
     }
 }
