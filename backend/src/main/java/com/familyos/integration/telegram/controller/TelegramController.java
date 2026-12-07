@@ -27,7 +27,8 @@ import java.util.List;
 
 /**
  * Hermes 내부 API. 사용자 JWT 가 아니라 서비스 토큰({@code X-Service-Token})으로 인증
- * ({@code HermesServiceTokenFilter}). 행동 주체는 본문/파라미터의 telegramUserId 로 결정된다.
+ * ({@code HermesServiceTokenFilter}). 행동 주체는 {@code X-Agent-Token}(있으면 우선, architecture/23 §3.1)
+ * 또는 본문/파라미터의 telegramUserId 로 결정된다({@code TelegramActorResolver}).
  */
 @RestController
 @RequestMapping("/api/v1/integrations/telegram")
@@ -49,7 +50,7 @@ public class TelegramController {
     /** 조회 질의(통계). 예: "이번 달 식비 얼마?" → from/to 범위 집계. */
     @GetMapping("/query")
     public ApiResponse<StatisticsResponse> query(
-            @RequestParam Long telegramUserId,
+            @RequestParam(required = false) @Nullable Long telegramUserId,
             @RequestParam(required = false) @Nullable Instant from,
             @RequestParam(required = false) @Nullable Instant to,
             @RequestParam(required = false) @Nullable String scope) {
@@ -59,7 +60,7 @@ public class TelegramController {
     /** 거래 검색(개별 목록, memo 자유텍스트). 예: "스타벅스 거래 찾아줘". 통계가 아닌 목록. */
     @GetMapping("/transactions")
     public ApiResponse<List<TransactionResponse>> searchTransactions(
-            @RequestParam Long telegramUserId,
+            @RequestParam(required = false) @Nullable Long telegramUserId,
             @RequestParam String q,
             @RequestParam(required = false) @Nullable Instant from,
             @RequestParam(required = false) @Nullable Instant to,
@@ -70,7 +71,7 @@ public class TelegramController {
     /** 통합 타임라인. 예: "오늘 타임라인" → date, "이번 주" → from/to (날짜). */
     @GetMapping("/timeline")
     public ApiResponse<TimelineResponse> timeline(
-            @RequestParam Long telegramUserId,
+            @RequestParam(required = false) @Nullable Long telegramUserId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Nullable LocalDate date,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Nullable LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Nullable LocalDate to) {
@@ -80,7 +81,7 @@ public class TelegramController {
     /** 일정. 예: "내일 일정?" → from/to(시점) 범위. */
     @GetMapping("/schedules")
     public ApiResponse<List<ScheduleResponse>> schedules(
-            @RequestParam Long telegramUserId,
+            @RequestParam(required = false) @Nullable Long telegramUserId,
             @RequestParam(required = false) @Nullable Instant from,
             @RequestParam(required = false) @Nullable Instant to,
             @RequestParam(required = false) @Nullable ScheduleType type,
@@ -90,7 +91,8 @@ public class TelegramController {
 
     /** 계좌·카테고리 조회(Hermes 계좌 매핑용). 거래 등록 전에 이름→id 매핑과 사용 가능 여부 확인. */
     @GetMapping("/ledger-lookup")
-    public ApiResponse<TelegramLedgerLookupResponse> ledgerLookup(@RequestParam Long telegramUserId) {
+    public ApiResponse<TelegramLedgerLookupResponse> ledgerLookup(
+            @RequestParam(required = false) @Nullable Long telegramUserId) {
         return ApiResponse.ok(telegramService.ledgerLookup(telegramUserId));
     }
 }

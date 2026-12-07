@@ -8,8 +8,8 @@ import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
 import com.familyos.integration.telegram.dto.TelegramLedgerLookupResponse;
-import com.familyos.integration.telegram.entity.TelegramPersonMap;
 import com.familyos.integration.telegram.repository.TelegramPersonMapRepository;
+import com.familyos.integration.telegram.security.TelegramActorResolver;
 import com.familyos.ledger.dto.AccountResponse;
 import com.familyos.ledger.dto.CategoryResponse;
 import com.familyos.ledger.dto.TransactionRequest;
@@ -19,10 +19,6 @@ import com.familyos.ledger.service.AccountService;
 import com.familyos.ledger.service.CategoryService;
 import com.familyos.ledger.service.TransactionService;
 import com.familyos.ledger.service.TransactionStatisticsService;
-import com.familyos.person.entity.Family;
-import com.familyos.person.entity.FamilyMembership;
-import com.familyos.person.entity.Person;
-import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.timeline.dto.TimelineResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +32,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,7 +41,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * TelegramService: 행동 대행(매핑된 Person 으로 FamilyContext 세팅) + source=TELEGRAM 강제 + 연결 규칙.
+ * TelegramService: 행동 대행(resolver 가 결정한 Person 으로 FamilyContext 세팅) + source=TELEGRAM 강제 + 연결 규칙.
+ *
+ * <p>행동 주체 결정 자체(X-Agent-Token 우선순위·telegramUserId 매핑·404/400)는
+ * {@code TelegramActorResolver}(단위: {@link com.familyos.integration.telegram.security.TelegramActorResolverTest})
+ * 책임이라 여기서는 mock 해 둔다.
  */
 @ExtendWith(MockitoExtension.class)
 class TelegramServiceTest {
@@ -54,9 +53,10 @@ class TelegramServiceTest {
     private static final Long TG_USER = 999L;
     private static final Long PERSON_ID = 5L;
     private static final Long FAMILY_ID = 1L;
+    private static final AuthUser ACTOR = new AuthUser(PERSON_ID, null, FAMILY_ID, FamilyRole.PARENT);
 
     @Mock TelegramPersonMapRepository mapRepository;
-    @Mock FamilyMembershipRepository membershipRepository;
+    @Mock TelegramActorResolver actorResolver;
     @Mock TransactionService transactionService;
     @Mock TransactionStatisticsService statisticsService;
     @Mock com.familyos.timeline.service.TimelineService timelineService;
@@ -69,7 +69,7 @@ class TelegramServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new TelegramService(mapRepository, membershipRepository,
+        service = new TelegramService(mapRepository, actorResolver,
                 transactionService, statisticsService, timelineService, scheduleService, softDeleteSupport,
                 accountService, categoryService);
     }
@@ -86,12 +86,8 @@ class TelegramServiceTest {
     }
 
     @Test
-    void 거래등록시_매핑된_Person으로_대행하고_source는_TELEGRAM으로_강제한다() {
-        when(mapRepository.findByTelegramUserId(TG_USER))
-                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
-        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
-                .thenReturn(Optional.of(new FamilyMembership(
-                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+    void 거래등록시_resolver가_결정한_Person으로_대행하고_source는_TELEGRAM으로_강제한다() {
+        when(actorResolver.resolve(TG_USER)).thenReturn(ACTOR);
 
         // create 호출 시점의 FamilyContext 를 포착
         AtomicReference<AuthUser> ctxDuring = new AtomicReference<>();
@@ -102,7 +98,7 @@ class TelegramServiceTest {
 
         service.registerTransaction(TG_USER, baseExpense());
 
-        // 대행 주체 = 매핑된 Person/family
+        // 대행 주체 = resolver 가 결정한 Person/family
         assertThat(ctxDuring.get()).isNotNull();
         assertThat(ctxDuring.get().personId()).isEqualTo(PERSON_ID);
         assertThat(ctxDuring.get().familyId()).isEqualTo(FAMILY_ID);
@@ -115,8 +111,8 @@ class TelegramServiceTest {
     }
 
     @Test
-    void 연결되지_않은_텔레그램_사용자는_404() {
-        when(mapRepository.findByTelegramUserId(TG_USER)).thenReturn(Optional.empty());
+    void resolver가_404를_던지면_그대로_전파된다() {
+        when(actorResolver.resolve(TG_USER)).thenThrow(new NotFoundException("연결된 텔레그램 사용자가 없습니다."));
         assertThatThrownBy(() -> service.registerTransaction(TG_USER, baseExpense()))
                 .isInstanceOf(NotFoundException.class);
     }
@@ -132,12 +128,8 @@ class TelegramServiceTest {
     }
 
     @Test
-    void ledgerLookup은_매핑된_Person으로_accountService와_categoryService를_호출한다() {
-        when(mapRepository.findByTelegramUserId(TG_USER))
-                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
-        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
-                .thenReturn(Optional.of(new FamilyMembership(
-                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+    void ledgerLookup은_resolver가_결정한_Person으로_accountService와_categoryService를_호출한다() {
+        when(actorResolver.resolve(TG_USER)).thenReturn(ACTOR);
 
         List<AccountResponse> accounts = List.of();
         List<CategoryResponse> categories = List.of();
@@ -164,11 +156,7 @@ class TelegramServiceTest {
 
     @Test
     void timeline은_PHOTO_항목을_빼고_같은_날의_다른_항목은_남긴다() {
-        when(mapRepository.findByTelegramUserId(TG_USER))
-                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
-        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
-                .thenReturn(Optional.of(new FamilyMembership(
-                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+        when(actorResolver.resolve(TG_USER)).thenReturn(ACTOR);
 
         LocalDate date = LocalDate.of(2026, 6, 19);
         TimelineResponse.TimelineItem photoItem = new TimelineResponse.TimelineItem(
@@ -189,11 +177,7 @@ class TelegramServiceTest {
 
     @Test
     void timeline에서_PHOTO만_있던_날은_날짜째_빠진다() {
-        when(mapRepository.findByTelegramUserId(TG_USER))
-                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
-        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
-                .thenReturn(Optional.of(new FamilyMembership(
-                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+        when(actorResolver.resolve(TG_USER)).thenReturn(ACTOR);
 
         LocalDate photoOnlyDay = LocalDate.of(2026, 6, 19);
         LocalDate mixedDay = LocalDate.of(2026, 6, 20);
@@ -216,11 +200,7 @@ class TelegramServiceTest {
 
     @Test
     void timeline은_DIARY_항목의_photos를_null로_지우고_photoCount는_유지한다() {
-        when(mapRepository.findByTelegramUserId(TG_USER))
-                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
-        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
-                .thenReturn(Optional.of(new FamilyMembership(
-                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+        when(actorResolver.resolve(TG_USER)).thenReturn(ACTOR);
 
         LocalDate date = LocalDate.of(2026, 6, 19);
         List<TimelineResponse.PhotoThumb> photoThumbs = List.of(

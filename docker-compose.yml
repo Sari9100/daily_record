@@ -38,7 +38,7 @@ services:
       FAMILYOS_API_BASE_URL: http://family-os-api:8080/api/v1
       PORT: "3000"
     ports:
-      - "8088:3000"   # Hermes(호스트)가 localhost:8088 로 접근 (Tailscale)
+      - "127.0.0.1:8088:3000"   # Hermes(같은 호스트)만 접근 — architecture/23 §3.3(C2, 인증 없는 LAN 노출 차단)
     depends_on: [family-os-api]
     restart: always
     networks: [stock-network-v2]

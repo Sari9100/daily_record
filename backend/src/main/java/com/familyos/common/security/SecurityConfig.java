@@ -1,8 +1,11 @@
 package com.familyos.common.security;
 
+import com.familyos.assistant.AgentIdentityResolver;
+import com.familyos.assistant.config.AssistantProperties;
 import com.familyos.integration.google.GoogleProperties;
 import com.familyos.integration.telegram.HermesProperties;
 import com.familyos.integration.telegram.TelegramSenderProperties;
+import com.familyos.integration.telegram.security.AgentTokenFilter;
 import com.familyos.integration.telegram.security.HermesServiceTokenFilter;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -37,23 +40,27 @@ import java.util.List;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({JwtProperties.class, HermesProperties.class, GoogleProperties.class, TelegramSenderProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, HermesProperties.class, GoogleProperties.class,
+        TelegramSenderProperties.class, AssistantProperties.class})
 public class SecurityConfig {
 
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
     private final HermesProperties hermesProperties;
+    private final AgentIdentityResolver agentIdentityResolver;
     private final ObjectMapper objectMapper;
     private final List<String> allowedOrigins;
 
     public SecurityConfig(RestAuthenticationEntryPoint authenticationEntryPoint,
                           RestAccessDeniedHandler accessDeniedHandler,
                           HermesProperties hermesProperties,
+                          AgentIdentityResolver agentIdentityResolver,
                           ObjectMapper objectMapper,
                           @org.springframework.beans.factory.annotation.Value("${app.cors.allowed-origins}") List<String> allowedOrigins) {
         this.authenticationEntryPoint = authenticationEntryPoint;
         this.accessDeniedHandler = accessDeniedHandler;
         this.hermesProperties = hermesProperties;
+        this.agentIdentityResolver = agentIdentityResolver;
         this.objectMapper = objectMapper;
         this.allowedOrigins = allowedOrigins;
     }
@@ -82,6 +89,13 @@ public class SecurityConfig {
                 // 서비스 토큰 검증을 JWT 필터보다 먼저 (텔레그램 경로만 관여)
                 .addFilterBefore(new HermesServiceTokenFilter(hermesProperties.serviceToken(), objectMapper),
                         UsernamePasswordAuthenticationFilter.class)
+                // 에이전트 토큰(X-Agent-Token, architecture/23 §3.1) — 서비스 토큰을 대체하지 않고 추가.
+                // HermesServiceTokenFilter 바로 다음 순번에 둬서 서비스 토큰 검증이 항상 먼저 끝나게
+                // 보장한다(이 필터가 관여하는 /integrations/telegram/** 경로는 JWT 를 쓰지 않으므로
+                // JwtAuthenticationFilter 와의 상대 순서는 기능적으로 의미가 없다 — 신경 쓸 지점은
+                // "서비스 토큰 필터가 먼저"뿐이다).
+                .addFilterAfter(new AgentTokenFilter(agentIdentityResolver, objectMapper),
+                        HermesServiceTokenFilter.class)
                 .addFilterBefore(new JwtAuthenticationFilter(jwtProvider),
                         UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(e -> e

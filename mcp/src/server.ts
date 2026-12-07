@@ -1,9 +1,13 @@
 // family-os-mcp — Family OS 전용 MCP 서버 (Streamable HTTP)
 // 설계: scratchpad/deploy-integration-plan.md, phase-drafts.md (Phase 6), member-provisioning.md
+//       architecture/23 §3.2(앱 ↔ Hermes 직접 연결, 2026-12)
 //
 // 역할: Hermes(구성원별 프로필) → POST /mcp → family-os-api REST 어댑터.
-// 신원: 요청 헤더 X-Telegram-User-Id 를 telegramUserId 로 family-os-api 에 전달(LLM 인자 아님 — 위변조 방지).
-//       헤더 없으면 401(fail-closed). 아웃바운드는 X-Service-Token.
+// 신원(architecture/23 §3.1): X-Agent-Token 또는 X-Telegram-User-Id 중 하나가 필요(fail-closed).
+//   둘 다 있으면 토큰을 쓴다. 토큰 모드에서는 family-os-api 호출에 telegramUserId 인자를 보내지
+//   않고(위변조 방지 — LLM 인자 아님) X-Agent-Token 헤더만 전달한다. 기존 ledger 프로필
+//   (X-Telegram-User-Id)과의 호환은 그대로 유지한다.
+// 토큰 값은 어떤 경우에도 로그에 남기지 않는다. 아웃바운드는 X-Service-Token(+토큰 모드면 X-Agent-Token).
 // ※ SDK 버전별 API 차이 가능 — registerTool / StreamableHTTPServerTransport 시그니처는 설치 버전에 맞춰 조정.
 
 import express from "express";
@@ -21,10 +25,13 @@ if (!SERVICE_TOKEN) {
 
 type Query = Record<string, string | number | boolean | undefined>;
 
+/** 요청 1건의 신원(architecture/23 §3.1) — 토큰 모드가 있으면 그것만, 없으면 텔레그램 id. */
+type Identity = { kind: "token"; token: string } | { kind: "telegram"; tg: string };
+
 async function callApi(
   method: string,
   path: string,
-  opts: { body?: unknown; query?: Query },
+  opts: { body?: unknown; query?: Query; agentToken?: string },
 ): Promise<string> {
   const url = new URL(API_BASE + path);
   if (opts.query) {
@@ -32,9 +39,16 @@ async function callApi(
       if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     }
   }
+  const headers: Record<string, string> = {
+    "X-Service-Token": SERVICE_TOKEN,
+    "Content-Type": "application/json",
+  };
+  if (opts.agentToken) {
+    headers["X-Agent-Token"] = opts.agentToken;
+  }
   const res = await fetch(url, {
     method,
-    headers: { "X-Service-Token": SERVICE_TOKEN, "Content-Type": "application/json" },
+    headers,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   const text = await res.text();
@@ -45,10 +59,23 @@ function ok(text: string) {
   return { content: [{ type: "text" as const, text }] };
 }
 
-// 발신자 telegram id(헤더)로 고정된 도구 세트를 가진 MCP 서버를 요청마다 생성(stateless)
-function buildServer(tg: string): McpServer {
+/** 토큰 모드면 비워둔다(telegramUserId 인자를 보내지 않음 — 신원은 X-Agent-Token 헤더만). */
+function identityQuery(identity: Identity): Query {
+  return identity.kind === "telegram" ? { telegramUserId: identity.tg } : {};
+}
+
+function identityBody(identity: Identity): Record<string, unknown> {
+  return identity.kind === "telegram" ? { telegramUserId: Number(identity.tg) } : {};
+}
+
+function agentTokenOf(identity: Identity): string | undefined {
+  return identity.kind === "token" ? identity.token : undefined;
+}
+
+// 발신자 신원(요청 헤더)으로 고정된 도구 세트를 가진 MCP 서버를 요청마다 생성(stateless)
+function buildServer(identity: Identity): McpServer {
   const server = new McpServer({ name: "family-os", version: "0.1.0" });
-  const tgNum = Number(tg);
+  const agentToken = agentTokenOf(identity);
 
   server.registerTool(
     "ledger_lookup",
@@ -61,7 +88,8 @@ function buildServer(tg: string): McpServer {
     },
     async () =>
       ok(await callApi("GET", "/integrations/telegram/ledger-lookup", {
-        query: { telegramUserId: tg },
+        query: identityQuery(identity),
+        agentToken,
       })),
   );
 
@@ -87,7 +115,8 @@ function buildServer(tg: string): McpServer {
     },
     async (args) =>
       ok(await callApi("POST", "/integrations/telegram/transactions", {
-        body: { telegramUserId: tgNum, transaction: args },
+        body: { ...identityBody(identity), transaction: args },
+        agentToken,
       })),
   );
 
@@ -104,7 +133,8 @@ function buildServer(tg: string): McpServer {
     },
     async (a) =>
       ok(await callApi("GET", "/integrations/telegram/transactions", {
-        query: { telegramUserId: tg, ...a },
+        query: { ...identityQuery(identity), ...a },
+        agentToken,
       })),
   );
 
@@ -120,7 +150,8 @@ function buildServer(tg: string): McpServer {
     },
     async (a) =>
       ok(await callApi("GET", "/integrations/telegram/query", {
-        query: { telegramUserId: tg, ...a },
+        query: { ...identityQuery(identity), ...a },
+        agentToken,
       })),
   );
 
@@ -136,7 +167,8 @@ function buildServer(tg: string): McpServer {
     },
     async (a) =>
       ok(await callApi("GET", "/integrations/telegram/timeline", {
-        query: { telegramUserId: tg, ...a },
+        query: { ...identityQuery(identity), ...a },
+        agentToken,
       })),
   );
 
@@ -153,7 +185,8 @@ function buildServer(tg: string): McpServer {
     },
     async (a) =>
       ok(await callApi("GET", "/integrations/telegram/schedules", {
-        query: { telegramUserId: tg, ...a },
+        query: { ...identityQuery(identity), ...a },
+        agentToken,
       })),
   );
 
@@ -182,7 +215,8 @@ function buildServer(tg: string): McpServer {
     { description: "일정 등록 (백엔드 텔레그램 일정 쓰기 엔드포인트 필요).", inputSchema: scheduleShape },
     async (a) =>
       ok(await callApi("POST", "/integrations/telegram/schedules", {
-        body: { telegramUserId: tgNum, schedule: a },
+        body: { ...identityBody(identity), schedule: a },
+        agentToken,
       })),
   );
 
@@ -191,7 +225,8 @@ function buildServer(tg: string): McpServer {
     { description: "일정 수정.", inputSchema: { id: z.number(), ...scheduleShape } },
     async ({ id, ...rest }) =>
       ok(await callApi("PUT", `/integrations/telegram/schedules/${id}`, {
-        body: { telegramUserId: tgNum, schedule: rest },
+        body: { ...identityBody(identity), schedule: rest },
+        agentToken,
       })),
   );
 
@@ -200,7 +235,8 @@ function buildServer(tg: string): McpServer {
     { description: "일정 삭제(soft).", inputSchema: { id: z.number() } },
     async ({ id }) =>
       ok(await callApi("DELETE", `/integrations/telegram/schedules/${id}`, {
-        body: { telegramUserId: tgNum },
+        body: identityBody(identity),
+        agentToken,
       })),
   );
 
@@ -215,17 +251,24 @@ app.get("/health", (_req, res) => {
 });
 
 app.post("/mcp", async (req, res) => {
+  // 신원 우선순위(architecture/23 §3.1): 토큰이 있으면 그것만, 없으면 텔레그램 id(ledger 프로필 호환).
+  const agentToken = req.header("X-Agent-Token");
   const tg = req.header("X-Telegram-User-Id");
-  if (!tg) {
+  let identity: Identity;
+  if (agentToken) {
+    identity = { kind: "token", token: agentToken };
+  } else if (tg) {
+    identity = { kind: "telegram", tg };
+  } else {
     res.status(401).json({
       jsonrpc: "2.0",
       id: null,
-      error: { code: -32001, message: "X-Telegram-User-Id header required" },
+      error: { code: -32001, message: "X-Agent-Token or X-Telegram-User-Id header required" },
     });
     return;
   }
   try {
-    const server = buildServer(tg);
+    const server = buildServer(identity);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined }); // stateless
     res.on("close", () => {
       transport.close();
@@ -234,6 +277,7 @@ app.post("/mcp", async (req, res) => {
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (e) {
+    // 토큰 값은 식별자(identity)에 담겨 있지만 e(에러 객체)에는 포함되지 않는다 — 로그에 남기지 않음.
     console.error("[family-os-mcp] error", e);
     if (!res.headersSent) {
       res.status(500).json({ jsonrpc: "2.0", id: null, error: { code: -32603, message: String(e) } });

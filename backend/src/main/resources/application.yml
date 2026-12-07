@@ -88,3 +88,7 @@ familyos:
   photo:
     meta-backfill:
       enabled: true
+  # 구성원별 Hermes 직접 연결(architecture/23 §3.1). 비어 있으면 채팅은 "사용 불가"(기동은 정상).
+  # 각 agent: PERSON_ID/BASE_URL/API_KEY/MCP_TOKEN (.env FAMILYOS_ASSISTANT_AGENTS_{N}_*)
+  assistant:
+    agents: []
