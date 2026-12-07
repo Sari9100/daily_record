@@ -9,6 +9,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { useAuthStore } from '@/store/auth';
 import { useProfileMenuStore } from '@/store/profileMenu';
 import { signOut } from '@/api/session';
+import { useAssistantStatus } from '@/api/assistant';
 
 type MenuItem = {
   label: string;
@@ -28,6 +29,8 @@ export function ProfileMenu() {
   const me = useAuthStore((s) => s.me);
   const visible = useProfileMenuStore((s) => s.visible);
   const close = useProfileMenuStore((s) => s.close);
+  // 비서가 연결된 사람에게만 노출(architecture/23 §5). 메뉴가 열릴 때만 필요하니 staleTime 캐시로 충분.
+  const { data: assistantStatus } = useAssistantStatus();
 
   const go = (path: string) => {
     close();
@@ -38,6 +41,9 @@ export function ProfileMenu() {
     { label: '개인 설정', icon: 'settings-outline', onPress: () => go('/settings') },
     ...(me?.role === 'PARENT'
       ? [{ label: '가족·구성원', icon: 'people-outline' as const, onPress: () => go('/family') }]
+      : []),
+    ...(assistantStatus?.isAvailable
+      ? [{ label: 'Hermes 비서', icon: 'chatbubbles-outline' as const, onPress: () => go('/assistant') }]
       : []),
     { label: '외부 연동', icon: 'link-outline', onPress: () => go('/integrations') },
     { label: '비밀번호 변경', icon: 'key-outline', onPress: () => go('/change-password') },

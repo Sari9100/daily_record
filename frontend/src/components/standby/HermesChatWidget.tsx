@@ -3,37 +3,24 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { format, parseISO } from 'date-fns';
 
 import { Button, TextField } from '@/components/ui';
-import { useHermesMessages, useSendHermesChat, type HermesMessage } from '@/api/hermesChat';
 import { useStandbyStore } from '@/store/standby';
 import { StandbyColors } from './theme';
+import { useHermesChatWidget } from './useHermesChatWidget';
 
 const MAX_LENGTH = 4000;
 
 /**
- * Hermes 봇과의 대화창. 발신은 POST /me/telegram/send, 수신은 telegram-sender의
- * MTProto 세션을 통해 GET /me/telegram/messages 폴링으로 가져온다(Hermes 쪽 수정 없음 —
- * features/10_standby_redesign_feasibility_matrix.md §A).
+ * Hermes 봇과의 대화창(architecture/23 §5). 데이터 소스는 {@link useHermesChatWidget} 가 고른다 —
+ * 비서가 연결돼 있으면(available) 앱 채팅 경로(SSE, 폴링 없음), 아니면 기존 텔레그램 발신/수신
+ * 폴링 경로(features/10_standby_redesign_feasibility_matrix.md §A, C-4 전 호환). 겉모양은 그대로다.
  */
 export function HermesChatWidget() {
-  const lastSeenMessageId = useStandbyStore((s) => s.lastSeenMessageId);
-  const waitingForReply = useStandbyStore((s) => s.waitingForReply);
   const draftText = useStandbyStore((s) => s.draftText);
   const setDraftText = useStandbyStore((s) => s.setDraftText);
-  const markSent = useStandbyStore((s) => s.markSent);
-  const markSeen = useStandbyStore((s) => s.markSeen);
 
-  const { data } = useHermesMessages(lastSeenMessageId, waitingForReply);
-  const sendMut = useSendHermesChat();
+  const { messages, send, sending, error } = useHermesChatWidget();
   const [text, setText] = useState('');
   const scrollRef = useRef<ScrollView>(null);
-
-  // useHermesMessages의 쿼리키가 lastSeenMessageId(afterId)에 묶여 있어, 새 배치를
-  // "본 것으로" 표시하고 나면 그 직후부터는 다음 afterId 기준 빈 배열이 돌아온다 — 즉
-  // data를 그대로 렌더링하면 방금 도착한 메시지가 화면에 뜨자마자 다음 쿼리로 가려진다
-  // (라이브 검증에서 실측 확인: 실제 전송→Hermes 응답까지 API는 정상 왕복했지만 화면엔
-  // 전혀 안 보였음). 그래서 배치가 들어올 때마다 로컬 누적 리스트에 합쳐 보여준다 —
-  // afterId 자체는 "중복 재조회 방지용 커서"로만 쓰고, 화면 표시는 별도로 누적한다.
-  const [messages, setMessages] = useState<HermesMessage[]>([]);
 
   useEffect(() => {
     if (draftText !== null) {
@@ -43,31 +30,18 @@ export function HermesChatWidget() {
   }, [draftText, setDraftText]);
 
   useEffect(() => {
-    if (data && data.length > 0) {
-      setMessages((prev) => {
-        const seen = new Set(prev.map((m) => m.id));
-        const merged = [...prev, ...data.filter((m) => !seen.has(m.id))];
-        return merged;
-      });
-      markSeen(Math.max(...data.map((m) => m.id)));
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }
-  }, [data, markSeen]);
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, [messages]);
 
-  const send = async () => {
+  const onSend = async () => {
     const trimmed = text.trim();
     if (!trimmed) return;
+    setText('');
     try {
-      const { messageId } = await sendMut.mutateAsync(trimmed);
-      // markSent()가 lastSeenMessageId를 이 메시지의 id로 올려버리므로(= afterId 커서가
-      // 이 id를 제외하고 전진), 이후 폴링은 이 메시지 자체를 다시 돌려주지 않는다(exclusive
-      // afterId). 그래서 내가 보낸 말풍선은 낙관적으로 직접 추가해둔다 — Hermes의 응답은
-      // id가 더 크므로 정상적으로 폴링에 걸려 위 useEffect가 누적해준다.
-      setMessages((prev) => [...prev, { id: messageId, text: trimmed, fromMe: true, sentAt: new Date().toISOString() }]);
-      markSent(messageId);
-      setText('');
+      await send(trimmed);
     } catch {
       // 실패 시 입력 내용을 그대로 둔다(제안서 4.5절 "전송 실패 시 입력 내용 유지").
+      setText(trimmed);
     }
   };
 
@@ -89,18 +63,16 @@ export function HermesChatWidget() {
         placeholder="예) 오늘 일정 알려줘"
         multiline
         blurOnSubmit
-        onSubmitEditing={send}
+        onSubmitEditing={onSend}
       />
       <View style={styles.row}>
         <Text style={styles.counter}>
           {text.length}/{MAX_LENGTH}
         </Text>
-        <Button label="전송" onPress={send} loading={sendMut.isPending} disabled={sendMut.isPending} />
+        <Button label="전송" onPress={onSend} loading={sending} disabled={sending} />
       </View>
-      {sendMut.isError && (
-        <Text style={{ color: StandbyColors.danger, fontSize: 13 }}>
-          {sendMut.error instanceof Error ? sendMut.error.message : '전송에 실패했습니다.'}
-        </Text>
+      {error && (
+        <Text style={{ color: StandbyColors.danger, fontSize: 13 }}>{error}</Text>
       )}
     </View>
   );
