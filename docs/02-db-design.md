@@ -301,13 +301,19 @@
 | storage_key | VARCHAR(500) | **상대 키** (family_3/2026/05/photo_abc.jpg) |
 | **original_filename** | VARCHAR(255) | **원본 파일명** (IMG_0234.JPG) — 다운로드·복원용 |
 | photo_hash | CHAR(64) | SHA-256, 중복제거·무결성 |
-| width | INT | |
-| height | INT | |
+| width | INT | 화면에 보이는 크기(EXIF Orientation 5~8이면 가로·세로 교환 후 저장) |
+| height | INT | 위와 같음 |
 | taken_at | DATETIME(6) UTC NULL | EXIF 촬영시각 (타임라인 정렬) |
 | file_size | BIGINT | bytes |
 | mime_type | VARCHAR(50) | image/jpeg 등 |
 | collection_id | BIGINT FK→Collection NULL | |
 | (+ FamilyScopedEntity) | | |
+
+> **R-a(2026-12)**: `taken_at`/`width`/`height`는 클라이언트가 아니라 **서버**(`PhotoService.uploadBinary`
+> → `PhotoMetaExtractor`)가 업로드된 바이트에서 직접 추출해 채운다(JDK `ImageIO` + 직접 구현한 EXIF
+> 파서, 외부 라이브러리 없음). 클라이언트가 값을 보내면(N-3 네이티브 등) 그 값이 우선하고, 서버 추출은
+> 비어 있는 필드만 채운다(`Photo.fillMissingMeta`). 배포 시 기존 행은 `PhotoMetaBackfillRunner`가
+> 1회성으로 백필한다(`familyos.photo.meta-backfill.enabled`, 기본 true).
 
 > **확장 메모**: 영수증 PDF·증명서·가족 문서 저장 니즈가 구체화되면 Attachment(상위, 타입 무관) +
 > Photo(하위, 이미지 메타) 구조로 분리. 지금 일반화는 이른 추상화 위험 → MVP는 Photo 유지.

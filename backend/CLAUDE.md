@@ -123,7 +123,11 @@ com.familyos
   JPQL은 `LedgerAccessPolicy.canSee`와 반드시 같은 조건을 유지한다. 위반 시 계좌 사용은 422(`ACCOUNT_NOT_USABLE` 등,
   details.reason), 관리 권한 없음은 404.
 - **schedule**: visibility 4단계. 종일=DATE/시점=Instant 이원화. google 동기화 필드(google_event_id/sync_status)는 **클라가 못 고친다** — 서버·동기화 모듈만.
-- **diary/Photo**: 업로드 2단계(presign→complete). photo_hash 중복 시 기존 반환. 사진도 **권한 통제 대상** — 직접 URL 노출 금지(인증 후 서빙).
+- **diary/Photo**: 업로드 2단계(presign→complete). `taken_at`/`width`/`height`는 클라 값이 우선이고, 비어
+  있으면 서버가 `uploadBinary`에서 EXIF를 직접 추출해 채운다(`PhotoMetaExtractor`, 새 의존성 없음,
+  `fillMissingMeta`는 null인 필드만 채움). photo_hash 중복은 **같은 기록+같은 작성자일 때만** 기존 행을
+  반환한다 — 그 외(다른 기록/다른 작성자)는 `storage_key`를 공유하는 새 행을 만든다(R-a, 2026-12).
+  사진도 **권한 통제 대상** — 직접 URL 노출 금지(인증 후 서빙).
 - **timeline**: 전부 MyBatis. 날짜 그룹 키(일정=start_date/started_at 로컬날짜, 기록=recorded_on, 거래=occurred_at 로컬날짜, 사진=taken_at 로컬날짜). 시각 없는 종일/DATE 항목은 그룹 맨 위. visibility+family WHERE 필수.
 - **PersonSetting**: lazy — GET 시 행 없으면 기본값(FULL) 응답(404 아님), PUT 최초 시 upsert.
 

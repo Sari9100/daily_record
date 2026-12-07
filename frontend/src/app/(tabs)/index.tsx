@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { endOfMonth, format, startOfMonth } from 'date-fns';
@@ -8,6 +8,7 @@ import { AppHeader, Badge, EmptyState, ErrorState } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useTimeline } from '@/api/timeline';
+import { mediaUrl } from '@/domain/config';
 import type { TimelineDay, TimelineItem, TimelineItemType } from '@/domain/types';
 
 const TYPE_META: Record<TimelineItemType, { label: string; color: string }> = {
@@ -28,9 +29,22 @@ function ItemRow({ item, onPress }: { item: TimelineItem; onPress: () => void })
     <Pressable style={styles.itemRow} onPress={onPress}>
       <Text style={[styles.itemTime, { color: theme.textSecondary }]}>{item.time ?? '종일'}</Text>
       <Badge label={meta.label} color={meta.color} />
-      <Text style={[styles.itemTitle, { color: theme.text }]} numberOfLines={1}>
-        {item.title ?? '(비공개)'}
-      </Text>
+      {item.type === 'PHOTO' ? (
+        <>
+          {item.thumbnailUrl ? (
+            <Image source={{ uri: mediaUrl(item.thumbnailUrl) }} style={[styles.itemThumb, { backgroundColor: theme.grid }]} resizeMode="cover" />
+          ) : (
+            <View style={[styles.itemThumb, { backgroundColor: theme.grid }]} />
+          )}
+          <Text style={[styles.itemTitle, { color: theme.text }]} numberOfLines={1}>
+            사진
+          </Text>
+        </>
+      ) : (
+        <Text style={[styles.itemTitle, { color: theme.text }]} numberOfLines={1}>
+          {item.title ?? '(비공개)'}
+        </Text>
+      )}
       {item.amount != null && <Text style={[styles.itemAmount, { color: theme.primaryInk }]}>{formatAmount(item.amount)}</Text>}
     </Pressable>
   );
@@ -122,4 +136,5 @@ const styles = StyleSheet.create({
   itemTime: { width: 44, fontSize: 13 },
   itemTitle: { flex: 1, fontSize: 15 },
   itemAmount: { fontSize: 14, fontWeight: '600' },
+  itemThumb: { width: 40, height: 40, borderRadius: 8 },
 });
