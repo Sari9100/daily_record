@@ -16,7 +16,10 @@ import com.familyos.photo.dto.PhotoResponse;
 import com.familyos.photo.dto.PresignRequest;
 import com.familyos.photo.dto.PresignResponse;
 import com.familyos.photo.entity.Photo;
+import com.familyos.photo.meta.PhotoMeta;
+import com.familyos.photo.meta.PhotoMetaExtractor;
 import com.familyos.photo.repository.PhotoRepository;
+import com.familyos.person.repository.PersonRepository;
 import com.familyos.storage.StorageService;
 import com.familyos.storage.UrlSigner;
 import org.jspecify.annotations.Nullable;
@@ -24,6 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.MessageDigest;
+import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -45,6 +49,8 @@ public class PhotoService {
     private final UrlSigner urlSigner;
     private final VisibilityGuard visibilityGuard;
     private final SoftDeleteSupport softDeleteSupport;
+    private final PhotoMetaExtractor metaExtractor;
+    private final PersonRepository personRepository;
 
     public PhotoService(PhotoRepository photoRepository,
                         DiaryRepository diaryRepository,
@@ -52,7 +58,9 @@ public class PhotoService {
                         StorageService storageService,
                         UrlSigner urlSigner,
                         VisibilityGuard visibilityGuard,
-                        SoftDeleteSupport softDeleteSupport) {
+                        SoftDeleteSupport softDeleteSupport,
+                        PhotoMetaExtractor metaExtractor,
+                        PersonRepository personRepository) {
         this.photoRepository = photoRepository;
         this.diaryRepository = diaryRepository;
         this.diarySubjectRepository = diarySubjectRepository;
@@ -60,6 +68,8 @@ public class PhotoService {
         this.urlSigner = urlSigner;
         this.visibilityGuard = visibilityGuard;
         this.softDeleteSupport = softDeleteSupport;
+        this.metaExtractor = metaExtractor;
+        this.personRepository = personRepository;
     }
 
     @Transactional
@@ -67,18 +77,34 @@ public class PhotoService {
         AuthUser user = FamilyContext.require();
         Long familyId = user.familyId();
 
-        // 중복 제거: 같은 해시의 alive 사진이 있으면 기존 반환
-        var dup = photoRepository.findByFamilyIdAndPhotoHash(familyId, req.photoHash());
-        if (dup.isPresent()) {
-            Photo p = dup.get();
+        // (i) 진짜 재업로드: 같은 가족+해시+diaryId(null 포함)+같은 작성자인 alive 행이 있으면 그 행을 반환
+        var reupload = photoRepository.findByFamilyIdAndPhotoHashAndDiaryIdAndCreatedBy(
+                familyId, req.photoHash(), req.diaryId(), user.personId());
+        if (reupload.isPresent()) {
+            Photo p = reupload.get();
             return new PresignResponse(p.getId(), null, p.getStorageKey(), true);
         }
 
-        // diary 에 첨부 시: alive + 편집 권한(작성자) 확인
+        // diary 에 첨부 시: alive + 편집 권한(작성자) 확인. (ii) 새 행 생성보다 반드시 먼저 한다.
         if (req.diaryId() != null) {
             visibilityGuard.assertCanEdit(loadDiaryVisible(req.diaryId(), familyId), user);
         }
 
+        // (ii) (i)에 해당하지 않지만 같은 가족+해시인 alive 행이 있으면 — 다른 기록/다른 작성자의
+        // 재업로드다(F5). storageKey 를 공유하는 새 행을 만들어 이 기록/작성자에 연결한다. 바이너리
+        // 업로드는 생략되고, 이어지는 complete() 는 새 행(작성자=본인)으로 통과한다.
+        var sameHash = photoRepository.findFirstByFamilyIdAndPhotoHash(familyId, req.photoHash());
+        if (sameHash.isPresent()) {
+            Photo matched = sameHash.get();
+            Photo newPhoto = new Photo(familyId, req.diaryId(), matched.getStorageKey(),
+                    matched.getOriginalFilename(), matched.getPhotoHash(), null,
+                    matched.getFileSize(), matched.getMimeType());
+            newPhoto.fillMissingMeta(new PhotoMeta(matched.getTakenAt(), matched.getWidth(), matched.getHeight()));
+            photoRepository.save(newPhoto);
+            return new PresignResponse(newPhoto.getId(), null, newPhoto.getStorageKey(), true);
+        }
+
+        // (iii) 완전히 새로운 사진
         String storageKey = storageService.generateKey(familyId, req.originalFilename(), req.takenAt());
         Photo photo = photoRepository.save(new Photo(
                 familyId, req.diaryId(), storageKey, req.originalFilename(),
@@ -87,7 +113,7 @@ public class PhotoService {
         return new PresignResponse(photo.getId(), "/api/v1/photos/" + photo.getId() + "/binary", storageKey, false);
     }
 
-    /** 바이너리 업로드(서버 경유). photoHash 검증 후 SSD 저장. 작성자 본인만. */
+    /** 바이너리 업로드(서버 경유). photoHash 검증 후 SSD 저장 + EXIF 메타 추출(빈 필드만 채움). 작성자 본인만. */
     @Transactional
     public void uploadBinary(Long photoId, byte[] content) {
         AuthUser user = FamilyContext.require();
@@ -97,6 +123,11 @@ public class PhotoService {
             throw new BusinessException("업로드된 파일의 해시가 일치하지 않습니다.");
         }
         storageService.store(photo.getStorageKey(), content);
+
+        // EXIF 추출 실패는 업로드 실패로 이어지지 않는다(PhotoMetaExtractor 는 예외를 던지지 않음).
+        // 클라이언트가 이미 보낸 값(takenAt 등)은 fillMissingMeta 가 덮어쓰지 않는다(1.1 우선순위).
+        PhotoMeta meta = metaExtractor.extract(content, photo.getMimeType(), zoneOf(user));
+        photo.fillMissingMeta(meta);
     }
 
     @Transactional
@@ -138,6 +169,21 @@ public class PhotoService {
     }
 
     // ---- 내부 ----
+
+    /**
+     * EXIF 에 오프셋이 없을 때 쓸 대체 시간대 — 업로더(현재 사용자) {@code person.timezone}.
+     * Person 조회 자체가 실패하는 비정상 상황에서도 방어적으로 {@code Asia/Seoul} 로 떨어진다
+     * (메타 추출 실패가 업로드 실패로 이어지면 안 된다는 원칙은 이 설정값 조회에도 동일하게 적용).
+     */
+    private ZoneId zoneOf(AuthUser user) {
+        try {
+            return personRepository.findById(user.personId())
+                    .map(p -> ZoneId.of(p.getTimezone()))
+                    .orElse(ZoneId.of("Asia/Seoul"));
+        } catch (Exception e) {
+            return ZoneId.of("Asia/Seoul");
+        }
+    }
 
     /** 작성자 본인 소유 사진 로드(편집/업로드/삭제용). 위반은 404 로 숨김. */
     private Photo loadOwned(Long photoId, AuthUser user) {

@@ -1,6 +1,7 @@
 package com.familyos.photo.entity;
 
 import com.familyos.common.entity.FamilyScopedEntity;
+import com.familyos.photo.meta.PhotoMeta;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
@@ -103,10 +104,33 @@ public class Photo extends FamilyScopedEntity {
         return collectionId;
     }
 
-    /** complete 단계: 메타 확정. */
+    /**
+     * complete 단계: 메타 확정. 요청 값이 null 이 아닐 때만 덮어쓴다(F6) — null 로 기존(서버가 미리
+     * 채운) 값을 지우지 않는다.
+     */
     public void completeMeta(@Nullable Integer width, @Nullable Integer height) {
-        this.width = width;
-        this.height = height;
+        if (width != null) {
+            this.width = width;
+        }
+        if (height != null) {
+            this.height = height;
+        }
+    }
+
+    /**
+     * 서버(EXIF) 추출 메타로 <b>비어있는 필드만</b> 채운다. 클라이언트가 이미 값을 보냈으면(1.1 우선순위
+     * 규칙) 덮어쓰지 않는다 — {@code takenAt}·{@code width}·{@code height} 각각 독립적으로 판단.
+     */
+    public void fillMissingMeta(PhotoMeta meta) {
+        if (this.takenAt == null && meta.takenAt() != null) {
+            this.takenAt = meta.takenAt();
+        }
+        if (this.width == null && meta.width() != null) {
+            this.width = meta.width();
+        }
+        if (this.height == null && meta.height() != null) {
+            this.height = meta.height();
+        }
     }
 
     public void linkDiary(@Nullable Long diaryId) {

@@ -1,6 +1,8 @@
 package com.familyos.photo.repository;
 
 import com.familyos.photo.entity.Photo;
+import org.jspecify.annotations.Nullable;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Collection;
@@ -11,11 +13,26 @@ public interface PhotoRepository extends JpaRepository<Photo, Long> {
 
     Optional<Photo> findByIdAndFamilyId(Long id, Long familyId);
 
-    /** photo_hash 중복 제거용(alive). */
-    Optional<Photo> findByFamilyIdAndPhotoHash(Long familyId, String photoHash);
+    /**
+     * 중복 제거 (i) — 진짜 재업로드: 같은 가족+해시+diaryId(둘 다 null 포함 비교)+같은 작성자인
+     * alive 행. Spring Data JPA 는 파생 쿼리에서 null 파라미터를 {@code IS NULL} 로 변환하므로
+     * diaryId 가 null 인 standalone 업로드도 안전하게 비교된다.
+     */
+    Optional<Photo> findByFamilyIdAndPhotoHashAndDiaryIdAndCreatedBy(
+            Long familyId, String photoHash, @Nullable Long diaryId, Long createdBy);
+
+    /**
+     * 중복 제거 (ii)/(iii) 분기용 — 같은 가족+해시의 alive 행이 존재하는지("아무 한 행"이면 충분).
+     * (ii) 가 여러 행을 만들 수 있게 되면서 해시당 행이 2개 이상일 수 있어 {@code findFirstBy...} 로
+     * 둔다(단건 {@code findBy...} 는 복수 결과 시 예외).
+     */
+    Optional<Photo> findFirstByFamilyIdAndPhotoHash(Long familyId, String photoHash);
 
     /** diary 응답의 사진 일괄 로딩. */
     List<Photo> findByDiaryIdInAndFamilyId(Collection<Long> diaryIds, Long familyId);
 
     List<Photo> findByDiaryIdAndFamilyId(Long diaryId, Long familyId);
+
+    /** 백필 대상 — 한 번도 처리되지 않은(촬영시각·크기 모두 null) alive 사진. 최대 500건/회(Pageable). */
+    List<Photo> findByTakenAtIsNullAndWidthIsNull(Pageable pageable);
 }
