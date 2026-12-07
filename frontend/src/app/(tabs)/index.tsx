@@ -10,6 +10,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { useTimeline } from '@/api/timeline';
 import { mediaUrl } from '@/domain/config';
 import type { TimelineDay, TimelineItem, TimelineItemType } from '@/domain/types';
+import { formatTakenAt, formatTakenAtShort } from '@/lib/photoDate';
 
 const TYPE_META: Record<TimelineItemType, { label: string; color: string }> = {
   TRANSACTION: { label: '가계부', color: '#1a73e8' },
@@ -22,30 +23,51 @@ function formatAmount(amount: number): string {
   return `${Math.round(amount).toLocaleString('ko-KR')}원`;
 }
 
+function PhotoStrip({ item }: { item: TimelineItem }) {
+  const theme = useTheme();
+  if (!item.photoCount) return null;
+  const photos = item.photos?.slice(0, 4) ?? [];
+  const extra = item.photoCount > 4 ? item.photoCount - 4 : 0;
+  return (
+    <View style={styles.photoStrip}>
+      {photos.map((photo) => (
+        <View key={photo.id} style={styles.photoStripCell}>
+          <Image source={{ uri: mediaUrl(photo.url) }} style={[styles.photoStripThumb, { backgroundColor: theme.grid }]} resizeMode="cover" />
+          <Text style={[styles.photoStripCaption, { color: theme.textSecondary }]}>{formatTakenAtShort(photo.takenAt)}</Text>
+        </View>
+      ))}
+      {extra > 0 && <Text style={[styles.photoStripExtra, { color: theme.textSecondary }]}>+{extra}</Text>}
+    </View>
+  );
+}
+
 function ItemRow({ item, onPress }: { item: TimelineItem; onPress: () => void }) {
   const theme = useTheme();
   const meta = TYPE_META[item.type] ?? { label: item.type, color: theme.textMuted };
   return (
-    <Pressable style={styles.itemRow} onPress={onPress}>
-      <Text style={[styles.itemTime, { color: theme.textSecondary }]}>{item.time ?? '종일'}</Text>
-      <Badge label={meta.label} color={meta.color} />
-      {item.type === 'PHOTO' ? (
-        <>
-          {item.thumbnailUrl ? (
-            <Image source={{ uri: mediaUrl(item.thumbnailUrl) }} style={[styles.itemThumb, { backgroundColor: theme.grid }]} resizeMode="cover" />
-          ) : (
-            <View style={[styles.itemThumb, { backgroundColor: theme.grid }]} />
-          )}
+    <Pressable style={styles.itemRowWrap} onPress={onPress}>
+      <View style={styles.itemRow}>
+        <Text style={[styles.itemTime, { color: theme.textSecondary }]}>{item.time ?? '종일'}</Text>
+        <Badge label={meta.label} color={meta.color} />
+        {item.type === 'PHOTO' ? (
+          <>
+            {item.thumbnailUrl ? (
+              <Image source={{ uri: mediaUrl(item.thumbnailUrl) }} style={[styles.itemThumb, { backgroundColor: theme.grid }]} resizeMode="cover" />
+            ) : (
+              <View style={[styles.itemThumb, { backgroundColor: theme.grid }]} />
+            )}
+            <Text style={[styles.itemTitle, { color: theme.text }]} numberOfLines={1}>
+              {`사진 · ${formatTakenAt(item.takenAt ?? null)} 촬영`}
+            </Text>
+          </>
+        ) : (
           <Text style={[styles.itemTitle, { color: theme.text }]} numberOfLines={1}>
-            사진
+            {item.title ?? '(비공개)'}
           </Text>
-        </>
-      ) : (
-        <Text style={[styles.itemTitle, { color: theme.text }]} numberOfLines={1}>
-          {item.title ?? '(비공개)'}
-        </Text>
-      )}
-      {item.amount != null && <Text style={[styles.itemAmount, { color: theme.primaryInk }]}>{formatAmount(item.amount)}</Text>}
+        )}
+        {item.amount != null && <Text style={[styles.itemAmount, { color: theme.primaryInk }]}>{formatAmount(item.amount)}</Text>}
+      </View>
+      {item.type === 'DIARY' && <PhotoStrip item={item} />}
     </Pressable>
   );
 }
@@ -132,9 +154,15 @@ const styles = StyleSheet.create({
   errorText: { textAlign: 'center', fontSize: 14, lineHeight: 20 },
   dayBlock: { gap: Spacing.two },
   dayHeader: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
-  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
+  itemRowWrap: { paddingVertical: 6 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   itemTime: { width: 44, fontSize: 13 },
   itemTitle: { flex: 1, fontSize: 15 },
   itemAmount: { fontSize: 14, fontWeight: '600' },
   itemThumb: { width: 40, height: 40, borderRadius: 8 },
+  photoStrip: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 6, paddingLeft: 54 },
+  photoStripCell: { width: 40, alignItems: 'center', gap: 2 },
+  photoStripThumb: { width: 40, height: 40, borderRadius: 8 },
+  photoStripCaption: { fontSize: 10 },
+  photoStripExtra: { fontSize: 12, alignSelf: 'center' },
 });

@@ -83,6 +83,12 @@ export type TimelineItem = {
   /** TRANSACTION 금액(그 외 null). */
   amount: number | null;
   thumbnailUrl: string | null;
+  /** PHOTO 항목의 촬영 시각(ISO). 그 외 null. */
+  takenAt?: string | null;
+  /** DIARY 항목의 사진 수(0 포함). 그 외 null. */
+  photoCount?: number | null;
+  /** DIARY 항목의 사진 최대 4장(촬영일 오름차순, null은 뒤). 그 외 null. */
+  photos?: { id: number; url: string; takenAt: string | null }[] | null;
 };
 
 export type TimelineDay = {

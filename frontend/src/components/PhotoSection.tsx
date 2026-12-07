@@ -10,6 +10,7 @@ import { pickImageWeb } from '@/lib/pickImage';
 import { confirmAsync } from '@/lib/confirm';
 import { mediaUrl } from '@/domain/config';
 import type { DiaryPhoto } from '@/domain/diary';
+import { formatTakenAt } from '@/lib/photoDate';
 
 /** 일기 사진 첨부/표시 (편집 화면). 웹은 파일선택 업로드, 네이티브는 추후. */
 export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; initialPhotos: DiaryPhoto[] }) {
@@ -54,6 +55,7 @@ export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; init
             ) : (
               <View style={[styles.thumb, { backgroundColor: theme.surfaceMuted }]} />
             )}
+            <Text style={[styles.caption, { color: theme.textSecondary }]}>{formatTakenAt(p.takenAt)}</Text>
             <Pressable style={[styles.removeBadge, { backgroundColor: theme.danger }]} hitSlop={6} onPress={() => remove(p.id)}>
               <Ionicons name="close" size={14} color="#fff" />
             </Pressable>
@@ -77,8 +79,9 @@ const styles = StyleSheet.create({
   section: { gap: Spacing.two },
   label: { fontSize: 13, fontWeight: '600' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  thumbWrap: { position: 'relative' },
+  thumbWrap: { position: 'relative', width: 88 },
   thumb: { width: 88, height: 88, borderRadius: Radius.sm },
+  caption: { width: 88, fontSize: 11, textAlign: 'center', marginTop: 4 },
   removeBadge: {
     position: 'absolute',
     top: -6,

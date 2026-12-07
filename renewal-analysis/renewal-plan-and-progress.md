@@ -244,3 +244,42 @@ CollectionPicker,ScheduleForm,DiaryForm,DiaryDetail}.tsx`, `components/ui/{Chip,
 5. 다음 날 08:00 Hermes 알림에 사진 항목·URL이 없는지.
 
 이번 단계에서 화면상 눈에 보이는 변화는 **홈 타임라인에 사진 썸네일 행이 생기는 것뿐**이다(스펙 §4).
+
+---
+
+## 9. R-a.2 완료 (2026-12, 기록 사진을 기록 행에 표시 + 촬영일 표시)
+
+> 근거: `architecture/22_execution_spec_ra2_diary_photo_timeline.md`. 기준 커밋 `3da075b`(R-a 배포·
+> 푸시 완료). 사용자 결정(2026-12-07): "둘 다. 대신 사진 날짜 정보를 출력."
+
+### 9-1. 무엇을 고쳤나
+- 예전에 찍은 사진을 오늘 기록에 붙이면 홈에서 안 보이던 문제(`problems/18` §8) — 홈이 이번 달만
+  조회하는데 사진은 **촬영일**에 놓여서 오늘 날짜 어디에도 안 나왔다. 이제 **기록 행 자체**에 사진 띠
+  (최대 4장, 기록 날짜 기준)가 함께 보인다. 사진 행(PHOTO)은 그대로 촬영일에도 남는다 — 같은 사진이
+  두 번 보일 수 있는 건 수용한다. 썸네일마다 촬영일을 글자로 표시하고, 촬영일이 없으면 "촬영일 없음"
+  이라 쓴다.
+- `TimelineResponse.TimelineItem`에 `takenAt`(PHOTO 항목)·`photoCount`·`photos`(DIARY 항목, 최대 4장,
+  `takenAt` 오름차순·null은 뒤·동률은 id 오름차순) 세 필드를 추가했다. `TimelineService`가 DIARY 행의
+  사진을 `photoRepository.findByDiaryIdInAndFamilyId`로 **한 번에 일괄 로딩**한다(N+1 금지). 권한은
+  매퍼가 이미 거른 기록만 돌려주므로 추가 검사가 필요 없다. 사진이 없는 DIARY는 `photoCount=0` +
+  `photos=[]`(빈 리스트, null 아님)로 통일했다 — 이 구분은 DTO 주석에 문서화했다.
+- Hermes(텔레그램) 경로는 DIARY의 `photos`를 **null**로 지운다(`photoCount`는 유지 — "사진 3장" 같은
+  문구에 쓸 수 있게). 서명된 사진 URL이 LLM 대화에 들어가지 않는 R-a 원칙을 그대로 지킨다.
+- 프론트: 홈의 DIARY 행에 사진 띠(40×40·반경8·`grid` 바탕, 각 사진 아래 짧은 촬영일 캡션, 4장 넘으면
+  `+N`), PHOTO 행 라벨을 "사진 · {촬영일} 촬영"으로, 기록 상세(`PhotoSection.tsx`)의 각 사진 아래에
+  촬영일 캡션을 붙였다. 새 `lib/photoDate.ts`(`formatTakenAt`/`formatTakenAtShort`)가 날짜 포맷과
+  "촬영일 없음"을 담당한다. 색은 전부 토큰(`theme.*`)만 썼다.
+
+### 9-2. 검증
+- `./gradlew test`: 163개 중 3건 실패, 전부 기존 `GoogleSyncConflictTest`(무관). 새로 깨진 테스트 없음.
+- `npx tsc --noEmit`: 클린.
+- 금지 파일(매퍼·`TimelineRow.java`·`build.gradle`·`db/migration/**`·`package.json`) 전부 diff 0줄.
+- 리뷰: 일괄 로딩이 정확히 1회인지, 정렬(`nulls last`+id 타이브레이크)이 실제로 뒤섞인 입력에서
+  동작하는지, `photoCount`가 캡 전 전체 개수인지, 텔레그램 경로가 `null`(빈 리스트가 아니라)을 쓰는지,
+  프론트에 새 하드코딩 색이 없는지를 코드로 직접 추적해 확인 — 전부 통과, 발견된 실제 결함 없음.
+
+### 9-3. 사용자가 배포 후 확인할 것 (스펙 §5)
+1. 예전 사진을 첨부한 오늘 기록이 홈 오늘 날짜에서 썸네일+촬영일과 함께 보이는지.
+2. 기록 상세에서 사진 아래 촬영일 — 예전 날짜면 EXIF 추출 정상, "촬영일 없음"이면 원본에 EXIF가 없음.
+3. 이번 달에 찍은 사진은 촬영일 위치에도 "사진 · yyyy.MM.dd 촬영" 행으로 보이는지(중복 표시는 의도).
+4. 다음 날 08:00 Hermes 알림에 사진 URL이 없는지.
