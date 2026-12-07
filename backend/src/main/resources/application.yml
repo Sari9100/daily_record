@@ -82,3 +82,9 @@ app:
     parent-name: ${BOOTSTRAP_PARENT_NAME:부모}
     family-name: ${BOOTSTRAP_FAMILY_NAME:우리 가족}
     timezone: ${BOOTSTRAP_TIMEZONE:Asia/Seoul}
+
+# 기존 사진 taken_at/width/height 백필(1.4) — 멱등이라 매 기동마다 돌아도 안전. 대상 없으면 즉시 종료.
+familyos:
+  photo:
+    meta-backfill:
+      enabled: true

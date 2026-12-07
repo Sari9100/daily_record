@@ -23,6 +23,7 @@ import com.familyos.person.entity.Family;
 import com.familyos.person.entity.FamilyMembership;
 import com.familyos.person.entity.Person;
 import com.familyos.person.repository.FamilyMembershipRepository;
+import com.familyos.timeline.dto.TimelineResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -156,5 +158,57 @@ class TelegramServiceTest {
         verify(accountService).list();
         verify(categoryService).list(null);
         assertThat(FamilyContext.getOrNull()).isNull();
+    }
+
+    // ---- 타임라인 PHOTO 제외(F4, 1.5) ----
+
+    @Test
+    void timeline은_PHOTO_항목을_빼고_같은_날의_다른_항목은_남긴다() {
+        when(mapRepository.findByTelegramUserId(TG_USER))
+                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
+        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
+                .thenReturn(Optional.of(new FamilyMembership(
+                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+
+        LocalDate date = LocalDate.of(2026, 6, 19);
+        TimelineResponse.TimelineItem photoItem = new TimelineResponse.TimelineItem(
+                "PHOTO", 1L, "09:00", null, null, "/api/v1/photos/1/raw?exp=1&sig=a");
+        TimelineResponse.TimelineItem diaryItem = new TimelineResponse.TimelineItem(
+                "DIARY", 2L, "10:00", "오늘 기록", null, null);
+        TimelineResponse raw = new TimelineResponse(
+                List.of(new TimelineResponse.TimelineDay(date, List.of(photoItem, diaryItem))));
+        when(timelineService.timeline(date, null, null)).thenReturn(raw);
+
+        TimelineResponse result = service.timeline(TG_USER, date, null, null);
+
+        assertThat(result.days()).hasSize(1);
+        assertThat(result.days().get(0).date()).isEqualTo(date);
+        assertThat(result.days().get(0).items()).containsExactly(diaryItem);
+    }
+
+    @Test
+    void timeline에서_PHOTO만_있던_날은_날짜째_빠진다() {
+        when(mapRepository.findByTelegramUserId(TG_USER))
+                .thenReturn(Optional.of(new TelegramPersonMap(FAMILY_ID, PERSON_ID, TG_USER)));
+        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
+                .thenReturn(Optional.of(new FamilyMembership(
+                        new Family("우리집"), new Person("사리", null, null), FamilyRole.PARENT, Instant.now())));
+
+        LocalDate photoOnlyDay = LocalDate.of(2026, 6, 19);
+        LocalDate mixedDay = LocalDate.of(2026, 6, 20);
+        TimelineResponse.TimelineItem photoItem = new TimelineResponse.TimelineItem(
+                "PHOTO", 1L, "09:00", null, null, "/api/v1/photos/1/raw?exp=1&sig=a");
+        TimelineResponse.TimelineItem scheduleItem = new TimelineResponse.TimelineItem(
+                "SCHEDULE", 3L, "11:00", "병원", null, null);
+        TimelineResponse raw = new TimelineResponse(List.of(
+                new TimelineResponse.TimelineDay(photoOnlyDay, List.of(photoItem)),
+                new TimelineResponse.TimelineDay(mixedDay, List.of(photoItem, scheduleItem))));
+        when(timelineService.timeline(null, photoOnlyDay, mixedDay)).thenReturn(raw);
+
+        TimelineResponse result = service.timeline(TG_USER, null, photoOnlyDay, mixedDay);
+
+        assertThat(result.days()).hasSize(1);
+        assertThat(result.days().get(0).date()).isEqualTo(mixedDay);
+        assertThat(result.days().get(0).items()).containsExactly(scheduleItem);
     }
 }

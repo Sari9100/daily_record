@@ -32,6 +32,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * 텔레그램/Hermes 연동.
@@ -125,10 +126,29 @@ public class TelegramService {
                 transactionService.list(from, to, null, null, null, scope, q, null, null, 0, 20).content());
     }
 
-    /** Hermes 조회(통합 타임라인). "오늘 타임라인" 등. */
+    /**
+     * Hermes 조회(통합 타임라인). "오늘 타임라인" 등.
+     *
+     * <p>PHOTO 항목은 제외한다(F4) — 서명된 사진 URL(만료형 권한 URL)과 제목 없는 항목이 LLM
+     * 대화·세션 기록에 남지 않게 한다. PHOTO 만 있던 날짜는 그 날짜째 응답에서 빠진다. 앱 자체의
+     * {@code /timeline} 응답은 그대로다(이 경로만 후처리한다).
+     */
     public TimelineResponse timeline(Long telegramUserId, @Nullable LocalDate date,
                                      @Nullable LocalDate from, @Nullable LocalDate to) {
-        return actingAs(telegramUserId, () -> timelineService.timeline(date, from, to));
+        TimelineResponse raw = actingAs(telegramUserId, () -> timelineService.timeline(date, from, to));
+        return excludePhotos(raw);
+    }
+
+    private TimelineResponse excludePhotos(TimelineResponse raw) {
+        List<TimelineResponse.TimelineDay> days = raw.days().stream()
+                .map(day -> new TimelineResponse.TimelineDay(
+                        day.date(),
+                        day.items().stream()
+                                .filter(item -> !"PHOTO".equals(item.type()))
+                                .collect(Collectors.toList())))
+                .filter(day -> !day.items().isEmpty())
+                .collect(Collectors.toList());
+        return new TimelineResponse(days);
     }
 
     /** Hermes 조회(일정). "내일 일정?" 등. visibility 권한 범위 내. */
