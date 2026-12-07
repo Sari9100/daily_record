@@ -283,3 +283,65 @@ CollectionPicker,ScheduleForm,DiaryForm,DiaryDetail}.tsx`, `components/ui/{Chip,
 2. 기록 상세에서 사진 아래 촬영일 — 예전 날짜면 EXIF 추출 정상, "촬영일 없음"이면 원본에 EXIF가 없음.
 3. 이번 달에 찍은 사진은 촬영일 위치에도 "사진 · yyyy.MM.dd 촬영" 행으로 보이는지(중복 표시는 의도).
 4. 다음 날 08:00 Hermes 알림에 사진 URL이 없는지.
+
+---
+
+## 10. C-1~C-3 완료 (2026-12, 앱 ↔ Hermes 직접 연결 — 구성원별 프로필)
+
+> 근거: `architecture/23_execution_spec_c_assistant_direct.md`. 기준 커밋 `04f539d`(R-a.2 배포 완료).
+> 사용자 결정(2026-12-06): "구성원별 프로필 방식, 변경 후 문제없으면 텔레그램 제거." C-0(호스트)도
+> 같은 세션에서 사용자 승인 하에 함께 진행했다(비밀값은 화면·보고·커밋 어디에도 남기지 않음).
+
+### 10-1. 무엇을 고쳤나
+- **C-0(호스트, 저장소 밖)**: 부모 2명(person 1·2) 각각 `fos-p{personId}` Hermes 프로필을 `ledger`에서
+  클론하고, 텔레그램 키를 빼고 `API_SERVER_*`/`FAMILYOS_AGENT_TOKEN`을 채웠다. `family-os` 스킬은
+  `~/.hermes/shared-skills/family-os/`로 한 벌만 공유하도록 옮기고 각 프로필의 clone 복사본은 지웠다.
+  launchd에 `ai.hermes.gateway-fos-p1`/`-fos-p2`를 새로 등록·기동했고, 호스트·컨테이너 양쪽에서
+  `/health` 200을 확인했다(`host.docker.internal`이 127.0.0.1 바인딩 호스트 포트에도 닿는다 — 실측
+  확인, `0.0.0.0` 폴백 불필요).
+- **C-1(신원)**: `AgentIdentityResolver`(신규 `com.familyos.assistant`) — `X-Agent-Token` 상수시간
+  비교, 기동 시 중복 토큰·존재하지 않는 person-id는 경고 후 무시. `AgentTokenFilter` +
+  `TelegramActorResolver`(신규, `integration/telegram/security`)가 "토큰 있으면 그것만, 없으면
+  telegramUserId, 둘 다 없으면 400" 우선순위를 담당 — 서비스 토큰 검증(`HermesServiceTokenFilter`)은
+  그대로 먼저 적용되고 대체되지 않는다. `family-os-mcp`도 `X-Agent-Token`/`X-Telegram-User-Id` 양쪽을
+  지원(토큰 우선, 도구 스키마는 무변경). `docker-compose.yml`은 mcp ports 한 줄만
+  `127.0.0.1:8088:3000`으로 좁혔다(인증 없는 MCP가 LAN에 열려 있던 문제, §3 발견 C2).
+- **C-2(채팅 API)**: `V6__assistant.sql`(assistant_conversation/assistant_message, soft delete 없음 —
+  삭제 API 자체가 없어서). `AssistantService`가 USER 메시지 저장 → 사람별 동시 1건 잠금(409
+  `ASSISTANT_BUSY`/`ASSISTANT_NOT_CONFIGURED`) → `HermesChatClient`(신규, JDK `HttpClient`+
+  `ofLines()`, 새 의존성 없음)로 Hermes `/v1/chat/completions`(stream)를 호출·중계 → 세션id 저장·재전송
+  → 완료/오류/타임아웃(5분)/연결끊김 각각 DONE/ERROR/INTERRUPTED로 저장. SSE 응답에 `X-Accel-Buffering:
+  no`+15초 `: ping` 하트비트(nginx 설정은 안 바꿈). 모든 조회에 `person_id = 로그인 사람` 조건 — 부모
+  권한으로도 배우자 대화를 못 본다.
+- **C-3(프론트)**: `app/assistant.tsx`(탭 밖 Stack, "Hermes 비서") + `lib/sse.ts`(fetch+ReadableStream,
+  웹 전용) + `api/assistant.ts`. 아바타 메뉴에 `available`일 때만 "Hermes 비서" 행 추가. StandBy
+  `HermesChatWidget`은 새 훅 `useHermesChatWidget`이 `available` 여부로 새 경로(폴링 없음)/기존
+  텔레그램 폴링(C-4 전 호환)을 가른다 — 위젯 겉모양은 그대로.
+- 기존 `/me/telegram/send`·`/messages`(StandBy 텔레그램 발신 위젯)와 C1 임시 owner 제한은 그대로 둔다
+  (C-4에서 제거). `telegram_person_map`/연결 UI도 그대로.
+
+### 10-2. 검증
+- `./gradlew test`: 195개 중 3건 실패, 전부 기존 `GoogleSyncConflictTest`(무관). 새로 깨진 테스트 없음.
+  신규: `AgentIdentityResolverTest`·`AgentTokenFilterTest`·`TelegramActorResolverTest`·
+  `HermesServiceTokenFilterTest`·`HermesChatClientTest`(JDK `HttpServer`로 Hermes를 대신)·
+  `AssistantServiceTest`.
+- `npx tsc --noEmit`(frontend)·`npx tsc --noEmit`(mcp): 둘 다 클린.
+- 금지 파일(§6: `build.gradle`/`package.json`(+lock)/`telegram-sender/`/`hermesChat.ts` 삭제/그 밖의
+  compose/nginx/린트) 전부 diff 0줄 — compose는 mcp ports 한 줄만.
+- 실제 배포 컨테이너(api·mcp·web 재빌드·재기동)로 라이브 확인: 서비스 토큰 미설정/에이전트 토큰 위조·
+  미제공·올바름 각각 401/401/400/200, MCP 양쪽 신원 모드 200, 호스트 LAN 바인딩이
+  `127.0.0.1:8088`로 좁혀졌는지(`docker port`) 확인. 실제 로그인 계정(JWT)으로 `/me/assistant/chat`
+  까지의 완전한 생방송 왕복은 **못 했다** — 가진 부트스트랩 자격증명이 현재 DB 계정과 안 맞아
+  로그인이 안 됐고, 추측/재설정은 사용자 데이터를 건드리는 일이라 하지 않았다. 이 부분은 §8 사용자
+  확인에서 실제 로그인으로 직접 봐야 한다.
+
+### 10-3. 사용자가 배포 후 확인할 것 (스펙 §8)
+1. 텔레그램(ledger)으로 "오늘 지출 알려줘" → 그대로 동작(MCP 포트 변경 회귀 확인).
+2. 앱 채팅 → 아바타 메뉴 → Hermes 비서 → 질문 → 글자가 이어지며 답이 나오고 본인 계좌 기준인지.
+3. 배우자 계정으로 같은 질문 → 배우자 기준으로 답하고, 서로의 대화 목록이 안 보이는지.
+4. "그럼 지난달은?" → 앞 대화를 이어받는지. 새 대화 버튼 이후엔 안 이어지는지.
+5. "커피 4500원 신한카드로" → 가계부에 **말한 사람 이름으로** 기록되는지.
+6. StandBy 위젯이 새 경로로 즉시 갱신되는지(폴링 지연 없음).
+7. 다른 기기에서 `http://<맥미니 IP>:8088/mcp` 연결 거부되는지.
+
+이 7개가 통과하면 C-4(텔레그램 제거) 스펙을 쓴다.

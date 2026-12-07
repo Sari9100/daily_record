@@ -52,3 +52,18 @@ docker compose up -d family-os-api family-os-web
 - `.env` 는 커밋 금지(.gitignore 처리). 시크릿은 `openssl rand -hex 32`.
 - `HERMES_SERVICE_TOKEN` == `FAMILYOS_SERVICE_TOKEN` (api ↔ mcp 동일값).
 - 일정 쓰기(schedule_create/update/delete)는 백엔드 Phase 3 엔드포인트 추가 후 동작.
+
+## 구성원별 직접 연결(C트랙, docs/10 §11)
+- `family-os-mcp` 포트는 `127.0.0.1:8088:3000`(호스트 전용 — LAN/Tailscale 노출 차단). Hermes는
+  같은 호스트라 영향 없다.
+- 루트 `.env`에 사람마다 4개 키 추가(0부터 순번, `AssistantProperties` 가 읽음):
+  ```
+  FAMILYOS_ASSISTANT_AGENTS_0_PERSON_ID=<person.id>
+  FAMILYOS_ASSISTANT_AGENTS_0_BASE_URL=http://host.docker.internal:<Hermes API 서버 포트>
+  FAMILYOS_ASSISTANT_AGENTS_0_API_KEY=<Hermes 프로필 .env API_SERVER_KEY 와 동일값>
+  FAMILYOS_ASSISTANT_AGENTS_0_MCP_TOKEN=<Hermes 프로필 .env FAMILYOS_AGENT_TOKEN 과 동일값>
+  ```
+  두 번째 사람은 `_1_`, ... 비어 있어도 기동은 정상(채팅만 "사용 불가"). 값은 `~/.hermes/profiles/
+  fos-p{personId}/.env`(C-0)와 반드시 동일해야 하며, 둘 다 커밋 금지.
+- 중복된 `MCP_TOKEN`이나 존재하지 않는 `PERSON_ID`는 기동 로그에 경고만 남고 그 항목은 무시된다
+  (`[assistant] ... 무시합니다`) — 기동 후 로그를 한 번 확인할 것.

@@ -190,3 +190,69 @@ daily_record/
 - `.env` 커밋 금지(.gitignore). 시크릿 `openssl rand -hex 32`. JWT 2종/STORAGE_URL_SECRET/서비스토큰/DB비번 = 기계 생성.
 - `HERMES_SERVICE_TOKEN` == `FAMILYOS_SERVICE_TOKEN`(api↔mcp 동일). family-os-mcp 는 X-Telegram-User-Id 없으면 401.
 - 부트스트랩 비번은 첫 로그인용 — 초기값 사용 후 변경 권장.
+
+---
+
+## 11. 구성원별 직접 연결(C트랙, 2026-12) — architecture/23
+
+텔레그램(§4의 모드 B)을 거치지 않고 **앱 ↔ 사람별 Hermes 프로필을 직접** 연결한다(구성원별 프로필
+자체는 유지, 텔레그램만 뺀다). 텔레그램 경로(§3~9)는 C-4까지 그대로 둔다 — 두 경로는 병행된다.
+
+```
+앱(채팅 화면/StandBy) ─JWT→ family-os-api /me/assistant/* ─(agent.base-url, Bearer api-key)→
+Hermes 프로필 fos-p{personId}(호스트, api_server 켬, 텔레그램 없음)
+  └ MCP 호출 시 헤더 X-Agent-Token(.env 값) → family-os-mcp(127.0.0.1:8088, LAN 차단) → family-os-api
+    /integrations/telegram/** (경로명은 C-4 전까지 유지) — 토큰으로 신원 결정, telegramUserId 는 무시
+```
+
+### 11.1 신원 — X-Agent-Token
+- `family-os-api`: `familyos.assistant.agents[]`(.env `FAMILYOS_ASSISTANT_AGENTS_{N}_PERSON_ID/BASE_URL/API_KEY/MCP_TOKEN`).
+  `AgentIdentityResolver`가 상수시간 비교로 토큰→Person 환원, 중복 토큰/존재하지 않는 person-id 항목은
+  경고 로그 후 무시(기동은 막지 않음). `/integrations/telegram/**` 요청에 `X-Agent-Token`이 있으면
+  **그 토큰으로만** 신원을 정한다(본문/쿼리의 `telegramUserId`는 무시 — 위조 방지). 헤더가 없으면 기존
+  `telegramUserId` 경로(텔레그램 호환). 둘 다 없으면 400, 서비스 토큰(`X-Service-Token`)은 그대로 먼저
+  필수.
+- `family-os-mcp`: `POST /mcp`가 `X-Agent-Token` 또는 `X-Telegram-User-Id` 중 하나를 요구(둘 다 있으면
+  토큰). 토큰 모드는 API 호출에 `telegramUserId` 인자를 보내지 않고 헤더만 전달.
+- `docker-compose.yml`의 `family-os-mcp` 포트를 `127.0.0.1:8088:3000`으로 좁혔다(§3 발견 C2 — 인증 없는
+  MCP가 LAN/Tailscale 전체에 열려 있던 문제). Hermes는 같은 호스트라 영향 없음.
+
+### 11.2 채팅 API — `/api/v1/me/assistant/*`(JWT)
+`assistant_conversation`/`assistant_message`(V6, soft delete 없음 — 삭제 API 자체가 없음). 메시지는
+**본인만** 조회(부모 권한도 예외 없음 — 모든 조회에 `person_id = 로그인 사람`). `/chat`은 Spring
+`SseEmitter` + JDK `HttpClient`(`BodyHandlers.ofLines()`)로 Hermes `POST {base-url}/v1/chat/completions`
+(stream)를 중계한다. 세션 이어 말하기는 `X-Hermes-Session-Id`(응답 헤더 → 대화에 저장 → 다음 요청에
+재전송). nginx/Cloudflare 버퍼링·유휴 끊김 대응: 응답 헤더 `X-Accel-Buffering: no` + 15초 `: ping`
+하트비트(nginx 설정 자체는 안 바꿈). 5분 타임아웃·앱 연결 끊김 시 Hermes 쪽 요청을 취소하고 그때까지
+모은 텍스트를 ERROR/INTERRUPTED로 저장. 사람별 동시 1건(메모리 내 잠금, 409 `ASSISTANT_BUSY`).
+설정 없는 사람은 409 `ASSISTANT_NOT_CONFIGURED`.
+
+### 11.3 프론트 — 채팅 화면
+`app/assistant.tsx`(탭 밖 Stack, "Hermes 비서") — 아바타 메뉴에 `available`일 때만 노출. 스트리밍
+클라이언트 `lib/sse.ts`는 `fetch`+`ReadableStream`(axios는 스트리밍 미지원) — **웹 전용**(네이티브는
+N-7). StandBy `HermesChatWidget`은 `available`이면 새 경로(폴링 없음), 아니면 기존 텔레그램 폴링
+경로(C-4 전 호환) — `useHermesChatWidget` 훅이 분기를 책임지고 위젯 겉모양은 그대로다.
+
+### 11.4 C-0 — 호스트 준비(사람마다 반복)
+1. 비밀값 2개(`openssl rand -hex 32`): `API_KEY_{pid}`, `AGENT_TOKEN_{pid}`.
+2. `hermes profile create fos-p{pid} --clone-from ledger`(= `--clone` 원본 ledger).
+3. 새 프로필 `.env`: `TELEGRAM_BOT_TOKEN`/`TELEGRAM_ALLOWED_USERS`/`TELEGRAM_HOME_CHANNEL` 삭제,
+   `API_SERVER_ENABLED=true`/`API_SERVER_HOST=127.0.0.1`/`API_SERVER_PORT={port}`/`API_SERVER_KEY`/
+   `API_SERVER_MODEL_NAME=hermes-agent`/`FAMILYOS_AGENT_TOKEN` 추가.
+4. `config.yaml`의 `mcp_servers.family-os.headers`를 `X-Agent-Token: "${FAMILYOS_AGENT_TOKEN}"`로.
+5. `family-os` 스킬은 `~/.hermes/shared-skills/family-os/`로 한 벌 공유(각 프로필의 clone 복사본은
+   삭제, `skills.external_dirs`에 등록). SKILL.md의 텔레그램 전용 서술만 일반화.
+6. cron은 비움(08:00 알림 중복 방지 — 사람별 알림은 C-4에서 정함).
+7. `ai.hermes.gateway-fos-p{pid}.plist`(ledger plist 복제, 프로필명/로그경로만 교체) → `launchctl
+   bootstrap gui/<uid>`.
+8. 확인: 호스트 `curl http://127.0.0.1:{port}/health`(200), 컨테이너에서 `curl
+   http://host.docker.internal:{port}/health`(Docker Desktop은 127.0.0.1 바인딩 호스트 포트에도
+   도달 — 실측 확인됨, `API_SERVER_HOST=0.0.0.0` 폴백 불필요).
+9. 루트 `.env`에 `FAMILYOS_ASSISTANT_AGENTS_{N}_PERSON_ID/BASE_URL/API_KEY/MCP_TOKEN` 추가(같은 값을
+   Hermes 프로필 `.env`와 맞춤 — 값은 노출하지 않고 해시 비교 등으로 동등성만 확인).
+
+운영 비용: 사람당 게이트웨이 1개 추가(≈165MB). `ANTHROPIC_API_KEY`는 clone 으로 그대로 공유.
+
+### 11.5 C-4(예정) — 텔레그램 제거
+직접 연결을 사용자가 확인한 뒤 별도 스펙으로: 08:00 알림 이전 방식(앱 알림/사람별 cron/폐지), ledger
+프로필·봇 정리, `telegram_person_map`/연결 화면 제거, `/integrations/telegram/**` → `/integrations/agent/**`.
