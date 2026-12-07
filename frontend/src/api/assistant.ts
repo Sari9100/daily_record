@@ -50,22 +50,32 @@ export type SendAssistantMessageHandlers = {
   onError: (message: string) => void;
 };
 
-/** POST /me/assistant/chat (SSE). delta/done/error 이벤트를 각각의 핸들러로 중계한다. */
+/**
+ * POST /me/assistant/chat (SSE). delta/done/error 이벤트를 각각의 핸들러로 중계한다.
+ *
+ * done/error 를 이미 받은 뒤의 스트림 읽기 예외는 무시한다 — 백엔드 `emitter.complete()`가 일으키는
+ * ASYNC 재디스패치 때문에 응답이 커밋된 뒤 연결이 비정상 종료될 수 있고(problems/20 §8 B2), 그
+ * 결과로 `postSse`의 reader 가 뒤늦게 예외를 던져도 이미 끝난 턴을 중복으로 오류 처리하면 안 된다.
+ */
 export async function sendAssistantMessage(text: string, handlers: SendAssistantMessageHandlers): Promise<void> {
+  let settled = false;
   try {
     await postSse('/me/assistant/chat', { text }, {
       onEvent: (event, data) => {
         if (event === 'delta') {
           handlers.onDelta(parseField(data, 'text') ?? '');
         } else if (event === 'done') {
+          settled = true;
           const id = Number(parseField(data, 'messageId') ?? 0);
           handlers.onDone(Number.isFinite(id) ? id : 0);
         } else if (event === 'error') {
+          settled = true;
           handlers.onError(parseField(data, 'message') ?? '오류가 발생했어요.');
         }
       },
     });
   } catch (e) {
+    if (settled) return;
     handlers.onError(e instanceof Error ? e.message : '전송에 실패했습니다.');
   }
 }

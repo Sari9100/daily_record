@@ -72,6 +72,14 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // SSE(/me/assistant/chat) 의 emitter.complete()가 ASYNC 디스패치를 일으켜 같은
+                        // 요청이 보안 필터 체인을 다시 탄다. JwtAuthenticationFilter(OncePerRequestFilter)
+                        // 는 그 디스패치를 건너뛰므로 인증이 비어 있어 AuthorizationFilter 가 거부하고,
+                        // 응답은 이미 커밋된 상태라 Tomcat이 비정상 종료한다(problems/20 §8 B2). 실제
+                        // 접근 검사는 최초 REQUEST 디스패치에서 이미 끝났으므로 ASYNC/ERROR 재디스패치는
+                        // 그대로 통과시킨다.
+                        .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC, jakarta.servlet.DispatcherType.ERROR)
+                        .permitAll()
                         .requestMatchers(
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh"
