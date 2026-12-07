@@ -104,12 +104,32 @@ class PhotoServiceTest {
         ReflectionTestUtils.setField(existing, "id", 55L);
         when(photoRepository.findByFamilyIdAndPhotoHashAndDiaryIdAndCreatedBy(FAMILY_ID, "hash123", null, PERSON_ID))
                 .thenReturn(Optional.of(existing));
+        when(storageService.exists(existing.getStorageKey())).thenReturn(true);
 
         PresignResponse res = service.presign(new PresignRequest("a.jpg", "image/jpeg", 100L, "hash123", null, null));
 
         assertThat(res.duplicated()).isTrue();
         assertThat(res.uploadUrl()).isNull();
         assertThat(res.photoId()).isEqualTo(55L);
+        verify(photoRepository, never()).save(any());
+    }
+
+    // ---- O1: (i) 매칭된 행의 파일이 없으면 그대로 재업로드를 받는다 ----
+
+    @Test
+    void 중복i_매칭행의_파일이_없으면_같은_행에_업로드URL을_주고_duplicated_false로_돌려준다() {
+        Photo existing = new Photo(FAMILY_ID, null, "family_1/2026/06/x.jpg", "a.jpg",
+                "hash123", null, 100L, "image/jpeg");
+        ReflectionTestUtils.setField(existing, "id", 55L);
+        when(photoRepository.findByFamilyIdAndPhotoHashAndDiaryIdAndCreatedBy(FAMILY_ID, "hash123", null, PERSON_ID))
+                .thenReturn(Optional.of(existing));
+        when(storageService.exists(existing.getStorageKey())).thenReturn(false);
+
+        PresignResponse res = service.presign(new PresignRequest("a.jpg", "image/jpeg", 100L, "hash123", null, null));
+
+        assertThat(res.duplicated()).isFalse();
+        assertThat(res.photoId()).isEqualTo(55L);
+        assertThat(res.uploadUrl()).isEqualTo("/api/v1/photos/55/binary");
         verify(photoRepository, never()).save(any());
     }
 
@@ -129,6 +149,7 @@ class PhotoServiceTest {
         when(diaryRepository.findByIdAndFamilyId(8L, FAMILY_ID)).thenReturn(Optional.of(diaryStub()));
         when(diarySubjectRepository.findByDiaryIdAndFamilyId(8L, FAMILY_ID)).thenReturn(List.of());
         when(photoRepository.findFirstByFamilyIdAndPhotoHash(FAMILY_ID, "hash123")).thenReturn(Optional.of(matched));
+        when(storageService.exists(matched.getStorageKey())).thenReturn(true);
 
         PresignResponse res = service.presign(new PresignRequest("orig.jpg", "image/jpeg", 100L, "hash123", 8L, null));
 
@@ -147,6 +168,37 @@ class PhotoServiceTest {
         verify(storageService, never()).generateKey(any(), any(), any());
     }
 
+    // ---- O1: (ii) matched 행의 파일이 없으면 (ii)를 건너뛰고 (iii)으로 간다 ----
+
+    @Test
+    void 중복ii_matched의_파일이_없으면_새_storageKey로_iii처럼_새로_등록한다() {
+        Photo matched = new Photo(FAMILY_ID, 7L, "family_1/2026/06/x.jpg", "orig.jpg",
+                "hash123", Instant.parse("2026-03-03T00:00:00Z"), 100L, "image/jpeg");
+        ReflectionTestUtils.setField(matched, "id", 1L);
+
+        when(photoRepository.findByFamilyIdAndPhotoHashAndDiaryIdAndCreatedBy(FAMILY_ID, "hash123", 8L, PERSON_ID))
+                .thenReturn(Optional.empty());
+        when(diaryRepository.findByIdAndFamilyId(8L, FAMILY_ID)).thenReturn(Optional.of(diaryStub()));
+        when(diarySubjectRepository.findByDiaryIdAndFamilyId(8L, FAMILY_ID)).thenReturn(List.of());
+        when(photoRepository.findFirstByFamilyIdAndPhotoHash(FAMILY_ID, "hash123")).thenReturn(Optional.of(matched));
+        when(storageService.exists(matched.getStorageKey())).thenReturn(false);
+        when(storageService.generateKey(eq(FAMILY_ID), any(), any())).thenReturn("family_1/2026/06/new.jpg");
+        ArgumentCaptor<Photo> captor = ArgumentCaptor.forClass(Photo.class);
+        when(photoRepository.save(captor.capture())).thenAnswer(inv -> {
+            Photo saved = inv.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 123L);
+            return saved;
+        });
+
+        PresignResponse res = service.presign(new PresignRequest("orig.jpg", "image/jpeg", 100L, "hash123", 8L, null));
+
+        assertThat(res.duplicated()).isFalse();
+        assertThat(res.uploadUrl()).isNotNull();
+        assertThat(res.storageKey()).isEqualTo("family_1/2026/06/new.jpg");
+        assertThat(captor.getValue().getStorageKey()).isNotEqualTo(matched.getStorageKey());
+        verify(storageService).generateKey(eq(FAMILY_ID), any(), any());
+    }
+
     // ---- 중복 제거 (ii-b): 다른 작성자 → 새 행, complete 는 새 행(작성자=본인)으로 통과 ----
 
     @Test
@@ -159,6 +211,7 @@ class PhotoServiceTest {
         when(photoRepository.findByFamilyIdAndPhotoHashAndDiaryIdAndCreatedBy(FAMILY_ID, "hash999", null, PERSON_ID))
                 .thenReturn(Optional.empty());
         when(photoRepository.findFirstByFamilyIdAndPhotoHash(FAMILY_ID, "hash999")).thenReturn(Optional.of(matched));
+        when(storageService.exists(matched.getStorageKey())).thenReturn(true);
 
         ArgumentCaptor<Photo> captor = ArgumentCaptor.forClass(Photo.class);
         when(photoRepository.save(captor.capture())).thenAnswer(inv -> {

@@ -82,7 +82,13 @@ public class PhotoService {
                 familyId, req.photoHash(), req.diaryId(), user.personId());
         if (reupload.isPresent()) {
             Photo p = reupload.get();
-            return new PresignResponse(p.getId(), null, p.getStorageKey(), true);
+            if (storageService.exists(p.getStorageKey())) {
+                return new PresignResponse(p.getId(), null, p.getStorageKey(), true);
+            }
+            // 파일이 없는 행(이전 presign 이후 바이너리 업로드가 실패/중단됨, O1) — 이 행을 그대로
+            // 쓰되 업로드를 다시 받는다. 그대로 duplicated=true 를 돌려주면 프론트가 PUT 을 건너뛰고
+            // complete() 가 storageService.exists 검사에서 실패해 그 사진을 영영 못 올리게 된다.
+            return new PresignResponse(p.getId(), "/api/v1/photos/" + p.getId() + "/binary", p.getStorageKey(), false);
         }
 
         // diary 에 첨부 시: alive + 편집 권한(작성자) 확인. (ii) 새 행 생성보다 반드시 먼저 한다.
@@ -96,12 +102,16 @@ public class PhotoService {
         var sameHash = photoRepository.findFirstByFamilyIdAndPhotoHash(familyId, req.photoHash());
         if (sameHash.isPresent()) {
             Photo matched = sameHash.get();
-            Photo newPhoto = new Photo(familyId, req.diaryId(), matched.getStorageKey(),
-                    matched.getOriginalFilename(), matched.getPhotoHash(), null,
-                    matched.getFileSize(), matched.getMimeType());
-            newPhoto.fillMissingMeta(new PhotoMeta(matched.getTakenAt(), matched.getWidth(), matched.getHeight()));
-            photoRepository.save(newPhoto);
-            return new PresignResponse(newPhoto.getId(), null, newPhoto.getStorageKey(), true);
+            if (storageService.exists(matched.getStorageKey())) {
+                Photo newPhoto = new Photo(familyId, req.diaryId(), matched.getStorageKey(),
+                        matched.getOriginalFilename(), matched.getPhotoHash(), null,
+                        matched.getFileSize(), matched.getMimeType());
+                newPhoto.fillMissingMeta(new PhotoMeta(matched.getTakenAt(), matched.getWidth(), matched.getHeight()));
+                photoRepository.save(newPhoto);
+                return new PresignResponse(newPhoto.getId(), null, newPhoto.getStorageKey(), true);
+            }
+            // matched 의 파일이 없으면(O1) storageKey 를 재사용할 수 없으니 (ii)를 건너뛰고 (iii)으로
+            // 간다 — 새 storageKey 로 새로 등록한다.
         }
 
         // (iii) 완전히 새로운 사진

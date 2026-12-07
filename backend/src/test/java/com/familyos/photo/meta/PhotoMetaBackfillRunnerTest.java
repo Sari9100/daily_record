@@ -90,6 +90,30 @@ class PhotoMetaBackfillRunnerTest {
     }
 
     @Test
+    void save가_예외를_던져도_다른_행은_처리되고_run은_예외없이_끝난다() {
+        PhotoMetaBackfillRunner runner = new PhotoMetaBackfillRunner(
+                new PhotoMetaBackfillProperties(true), photoRepository, personRepository, storageService, metaExtractor);
+
+        Photo failing = photoFixture(1L, 9L);
+        Photo ok = photoFixture(2L, 9L);
+        when(photoRepository.findByTakenAtIsNullAndWidthIsNull(any(Pageable.class)))
+                .thenReturn(List.of(failing, ok));
+        byte[] content = "bytes".getBytes();
+        when(storageService.load(any())).thenReturn(content);
+        when(personRepository.findById(9L)).thenReturn(Optional.of(new Person("부모", null, "Asia/Seoul")));
+        when(metaExtractor.extract(eq(content), any(), any())).thenReturn(new PhotoMeta(null, 100, 50));
+        when(photoRepository.save(failing)).thenThrow(new RuntimeException("DB 오류(예: 커넥션 끊김)"));
+
+        // run() 전체가 예외 없이 끝나야 한다(B1) — 실패한 행 하나가 run() 자체나 ApplicationRunner 를
+        // 통한 앱 기동을 막으면 안 된다.
+        runner.run(null);
+
+        verify(photoRepository).save(failing);
+        verify(photoRepository).save(ok);
+        assertThat(ok.getWidth()).isEqualTo(100);
+    }
+
+    @Test
     void 두_번_실행해도_결과가_같다_두번째는_대상이_없다() {
         PhotoMetaBackfillRunner runner = new PhotoMetaBackfillRunner(
                 new PhotoMetaBackfillProperties(true), photoRepository, personRepository, storageService, metaExtractor);
