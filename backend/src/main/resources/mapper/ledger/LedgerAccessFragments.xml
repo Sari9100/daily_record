@@ -2,13 +2,21 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <!--
-  가계부 거래 열람 규칙의 단일 정의 (개선 검토 11 §3.2, architecture/15 §4, architecture/17).
+  가계부 거래 열람 규칙의 단일 정의 (개선 검토 11 §3.2, architecture/15 §4, architecture/17, architecture/25 §3.4).
   ★ 거래를 읽는 모든 MyBatis 쿼리는 이 조각을 include 한다. 규칙을 다른 곳에 복제하지 않는다.
   ★ family_id = #{familyId}, deleted_at IS NULL 을 조각 안에 포함한다(조각을 쓰면 격리가 같이 따라옴).
   ★ 계좌 조인은 a.deleted_at 조건 없이 — 삭제된 계좌의 소유자도 R2 유지(11 §5).
   별칭: t=transaction, sa=출금 계좌, ta=입금 계좌.
-  파라미터: familyId, personId, isParent, parentIds, openChildIds.
-  [S3] R4(can_view_all)·마스킹 행은 이 파일에 추가한다.
+  파라미터: familyId, personId, isParent, parentIds, openChildIds, [S3] viewAllAccountIds.
+
+  [S3, architecture/25] txVisible 은 이름·의미를 그대로 유지한다(= txScope and txVisibleCond) — 기존
+  사용처(통계·타임라인·묶음 요약)는 전혀 안 바뀐다. R4(공유 전체 열람)만 txVisibleCond 에 새 OR 가지로
+  추가했다: viewAllAccountIds(= can_view_all 켠 계좌)에 걸려 있고, visible_to_grantees=1 인 PRIVATE
+  거래. 11 §3.2 R4의 나머지 경우(PRIVATE 아닌 거래)는 이미 R5 로 보이므로 여기서 새로 열 필요가 없다
+  (부모 뷰어는 PARENTS/FAMILY 를 R5로, 자녀 뷰어는 "부모가 쓴 FAMILY"를 R5로 이미 봄 — 그 판단을 이
+  주석에 남긴다). txMaskedCond(새 조각)는 그 반대 — visible_to_grantees=0 인 PRIVATE 거래로, 목록·단건
+  (TransactionQueryMapper)에서만 "마스킹 행"으로 쓴다. 통계·타임라인·묶음 요약은 txVisible 만 쓰므로
+  마스킹 행이 자동으로 빠진다.
 -->
 <mapper namespace="com.familyos.ledger.mapper.LedgerAccessFragments">
 
@@ -17,10 +25,13 @@
         left join account ta on ta.id = t.target_account_id
     </sql>
 
-    <sql id="txVisible">
+    <sql id="txScope">
         t.family_id = #{familyId}
         and t.deleted_at is null
-        and (
+    </sql>
+
+    <sql id="txVisibleCond">
+        (
             <!-- R1 내가 쓴 거래 -->
             t.created_by = #{personId}
             <!-- R2 내 개인 계좌에서 나가거나 들어온 거래 -->
@@ -49,7 +60,53 @@
                     <foreach collection="parentIds" item="pp" open="(" separator="," close=")">#{pp}</foreach>
                  </if>
                ))
+            <!-- [S3] R4 전체 열람: can_view_all 공유 계좌 + 작성자(부모)가 켠 visible_to_grantees -->
+            <if test="viewAllAccountIds != null and !viewAllAccountIds.isEmpty() and parentIds != null and !parentIds.isEmpty()">
+            or ( (sa.id in
+                    <foreach collection="viewAllAccountIds" item="va" open="(" separator="," close=")">#{va}</foreach>
+                  or ta.id in
+                    <foreach collection="viewAllAccountIds" item="va" open="(" separator="," close=")">#{va}</foreach>)
+                 and t.visibility = 'PRIVATE' and t.visible_to_grantees = 1
+                 and t.created_by in
+                    <foreach collection="parentIds" item="pp2" open="(" separator="," close=")">#{pp2}</foreach>
+               )
+            </if>
         )
+    </sql>
+
+    <!--
+      기존 사용처(통계·타임라인·묶음 요약) 호환 — 이름·의미 그대로.
+      ★ MyBatis 함정: txScope/txVisibleCond 를 네임스페이스 없이 include 하면, 이 txVisible 을 또
+      include 하는 "다른" 매퍼(CollectionSummaryMapper 등)의 네임스페이스를 기준으로 재해석되어
+      "does not contain value for <그 매퍼>.txScope" 오류가 난다 — 완전한 refid 로 고정해야 한다.
+    -->
+    <sql id="txVisible">
+        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txScope"/>
+        and <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>
+    </sql>
+
+    <!--
+      [S3] 마스킹 행 — can_view_all 공유 계좌의 PRIVATE 거래 중 visible_to_grantees=0(기본)인 것.
+      목록·단건(TransactionQueryMapper)에서만 쓴다. viewAllAccountIds 가 비면 항상 거짓(1=0) —
+      공유를 안 받은 사람에게는 마스킹 행조차 보이지 않는다(architecture/25 §3.2 "효과 범위").
+      형제의 PRIVATE은 created_by in (parentIds) 조건 때문에 애초에 행 자체가 나오지 않는다
+      (grantee 의 계좌가 부모 소유일 때만 만들어지므로 — 작성자가 부모가 아니면 이 조각이 막는다).
+    -->
+    <sql id="txMaskedCond">
+        <choose>
+            <when test="viewAllAccountIds != null and !viewAllAccountIds.isEmpty() and parentIds != null and !parentIds.isEmpty()">
+                (
+                  (sa.id in
+                      <foreach collection="viewAllAccountIds" item="va" open="(" separator="," close=")">#{va}</foreach>
+                   or ta.id in
+                      <foreach collection="viewAllAccountIds" item="va" open="(" separator="," close=")">#{va}</foreach>)
+                  and t.visibility = 'PRIVATE' and t.visible_to_grantees = 0
+                  and t.created_by in
+                      <foreach collection="parentIds" item="pp3" open="(" separator="," close=")">#{pp3}</foreach>
+                )
+            </when>
+            <otherwise>1 = 0</otherwise>
+        </choose>
     </sql>
 
 </mapper>

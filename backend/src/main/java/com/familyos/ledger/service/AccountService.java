@@ -1,7 +1,6 @@
 package com.familyos.ledger.service;
 
 import com.familyos.common.audit.SoftDeleteSupport;
-import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
@@ -10,47 +9,67 @@ import com.familyos.ledger.access.ViewerContext;
 import com.familyos.ledger.dto.AccountRequest;
 import com.familyos.ledger.dto.AccountResponse;
 import com.familyos.ledger.entity.Account;
+import com.familyos.ledger.entity.AccountGrant;
 import com.familyos.ledger.entity.AccountOwnerType;
+import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.person.repository.FamilyMembershipRepository;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 계좌 관리.
  *
  * <p>visibility 는 PRIVATE/PARENTS/FAMILY 만(가계부는 SHARED_PERSONAL 미사용) — 위반 422.
  * 개인 계좌(PERSON)는 owner_person_id 필수+가족 구성원(alive) 검증, 공용 계좌(FAMILY)는 owner_person_id NULL.
- * 계좌 소유·사용·관리 권한 판정은 {@link LedgerAccessPolicy} 한 곳(architecture/15 §3).
- * 삭제는 soft-delete(과거 거래 FK 유지).
+ * 계좌 소유·사용·관리 권한 판정은 {@link LedgerAccessPolicy} 한 곳(architecture/15 §3, 25 §3.2).
+ * 삭제는 soft-delete(과거 거래 FK 유지). visibility 는 S3 이관 후 표시용 메타데이터(architecture/25 G7) —
+ * 새 계좌 생성 화면 입력에서는 빠지지만 API 필드는 호환을 위해 유지한다.
  */
 @Service
 @Transactional(readOnly = true)
 public class AccountService {
 
     private final AccountRepository accountRepository;
+    private final AccountGrantRepository grantRepository;
     private final FamilyMembershipRepository membershipRepository;
     private final LedgerAccessPolicy policy;
     private final SoftDeleteSupport softDeleteSupport;
 
     public AccountService(AccountRepository accountRepository,
+                          AccountGrantRepository grantRepository,
                           FamilyMembershipRepository membershipRepository,
                           LedgerAccessPolicy policy,
                           SoftDeleteSupport softDeleteSupport) {
         this.accountRepository = accountRepository;
+        this.grantRepository = grantRepository;
         this.membershipRepository = membershipRepository;
         this.policy = policy;
         this.softDeleteSupport = softDeleteSupport;
     }
 
+    /** 목록. 소유 계좌의 공유 목록(grants)은 쿼리 1회로 모아 N+1을 피한다(architecture/25 §3.3). */
     public List<AccountResponse> list() {
         ViewerContext v = policy.viewer();
-        return accountRepository.findVisible(v.familyId(), v.personId(), v.isParent(),
-                        orSentinel(v.childPersonIds()), orSentinel(v.parentPersonIds()))
-                .stream().map(a -> toResponse(a, v)).toList();
+        List<Account> accounts = accountRepository.findVisible(
+                v.familyId(), v.personId(), v.isParent(), orSentinel(v.childPersonIds()));
+
+        List<Long> ownedIds = accounts.stream()
+                .filter(a -> policy.isOwner(a, v))
+                .map(Account::getId)
+                .toList();
+        Map<Long, List<AccountResponse.GrantResponse>> grantsByAccountId = ownedIds.isEmpty() ? Map.of()
+                : grantRepository.findByFamilyIdAndAccountIdIn(v.familyId(), ownedIds).stream()
+                    .collect(Collectors.groupingBy(AccountGrant::getAccountId,
+                            Collectors.mapping(AccountService::toGrantResponse, Collectors.toList())));
+
+        return accounts.stream().map(a -> toResponse(a, v, grantsByAccountId)).toList();
     }
 
     @Transactional
@@ -62,7 +81,7 @@ public class AccountService {
 
         Account account = accountRepository.save(new Account(
                 v.familyId(), req.name(), req.assetType(), req.ownerType(), ownerPersonId, req.visibility()));
-        return toResponse(account, v);
+        return toResponseSingle(account, v);
     }
 
     @Transactional
@@ -76,7 +95,7 @@ public class AccountService {
         validateVisibility(req.visibility());
         policy.assertOwnerUnchanged(account, req.ownerType(), req.ownerPersonId());
         account.update(req.name(), req.assetType(), account.getOwnerType(), account.getOwnerPersonId(), req.visibility());
-        return toResponse(account, v);
+        return toResponseSingle(account, v);
     }
 
     @Transactional
@@ -91,7 +110,7 @@ public class AccountService {
 
     // ---- 내부 ----
 
-    private Account load(Long id, Long familyId) {
+    Account load(Long id, Long familyId) {
         return accountRepository.findByIdAndFamilyId(id, familyId)
                 .orElseThrow(() -> NotFoundException.of("계좌", id));
     }
@@ -117,8 +136,32 @@ public class AccountService {
         return ownerPersonId;
     }
 
-    private AccountResponse toResponse(Account a, ViewerContext v) {
-        return AccountResponse.of(a, policy.relation(a, v), policy.canManage(a, v), policy.usability(a, v));
+    /** 목록(list) 전용 — 미리 모은 grantsByAccountId 맵을 쓴다(N+1 방지). */
+    private AccountResponse toResponse(Account a, ViewerContext v,
+                                       Map<Long, List<AccountResponse.GrantResponse>> grantsByAccountId) {
+        List<AccountResponse.GrantResponse> grants = policy.isOwner(a, v)
+                ? grantsByAccountId.getOrDefault(a.getId(), List.of()) : null;
+        return AccountResponse.of(a, policy.relation(a, v), policy.canManage(a, v), policy.usability(a, v),
+                grants, toMyGrant(a, v));
+    }
+
+    /** 생성·수정·공유 변경 직후처럼 계좌 1건만 응답할 때 — grants 는 그 자리에서 조회(단건이라 N+1 우려 없음). */
+    AccountResponse toResponseSingle(Account a, ViewerContext v) {
+        List<AccountResponse.GrantResponse> grants = policy.isOwner(a, v)
+                ? grantRepository.findByFamilyIdAndAccountIdIn(v.familyId(), List.of(a.getId())).stream()
+                    .map(AccountService::toGrantResponse).toList()
+                : null;
+        return AccountResponse.of(a, policy.relation(a, v), policy.canManage(a, v), policy.usability(a, v),
+                grants, toMyGrant(a, v));
+    }
+
+    private AccountResponse.@Nullable MyGrant toMyGrant(Account a, ViewerContext v) {
+        ViewerContext.GrantView g = v.grantFor(a.getId());
+        return g == null ? null : new AccountResponse.MyGrant(g.canSpend(), g.canViewAll());
+    }
+
+    private static AccountResponse.GrantResponse toGrantResponse(AccountGrant g) {
+        return new AccountResponse.GrantResponse(g.getGranteePersonId(), g.isCanSpend(), g.isCanViewAll(), g.getMonthlyLimit());
     }
 
     /** 빈 IN 방지 센티널(-1L). */

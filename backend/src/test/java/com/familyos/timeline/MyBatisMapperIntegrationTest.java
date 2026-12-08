@@ -17,6 +17,7 @@ import com.familyos.ledger.entity.Transaction;
 import com.familyos.ledger.entity.TransactionSource;
 import com.familyos.ledger.entity.TransactionType;
 import com.familyos.ledger.mapper.TransactionStatisticsMapper;
+import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.ledger.repository.TransactionRepository;
 import com.familyos.person.entity.Family;
@@ -64,6 +65,8 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     @Autowired
     AccountRepository accountRepository;
     @Autowired
+    AccountGrantRepository accountGrantRepository;
+    @Autowired
     TransactionRepository transactionRepository;
     @Autowired
     CollectionRepository collectionRepository;
@@ -80,7 +83,7 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     @Test
     void 통계_매퍼_record_매핑이_동작한다() {
         // 빈 데이터: coalesce 로 0 행이 반환되어 record 로 매핑되어야 함
-        StatTotals totals = statisticsMapper.selectTotals(1L, 1L, true, List.of(), List.of(), null, null, null);
+        StatTotals totals = statisticsMapper.selectTotals(1L, 1L, true, List.of(), List.of(), List.of(), null, null, null);
         assertThat(totals).isNotNull();
         assertThat(totals.totalIncome()).isNotNull();
         assertThat(totals.totalExpense()).isNotNull();
@@ -89,14 +92,17 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     @Test
     void 타임라인_매퍼_record_매핑이_동작한다() {
         List<TimelineRow> rows = timelineMapper.timeline(
-                1L, 1L, true, List.of(), List.of(),
+                1L, 1L, true, List.of(), List.of(), List.of(),
                 LocalDate.parse("2026-06-01"), LocalDate.parse("2026-06-30"), "+09:00");
         assertThat(rows).isEmpty(); // 데이터 없음 → 빈 목록(예외 없이 실행되는 것이 핵심)
     }
 
-    /** architecture/16 §8-T5: AccountRepository.findVisible — L1 레거시 포함, 타 부모 PRIVATE 계좌 제외. */
+    /**
+     * architecture/25 §3.2(S3): L1(레거시 부모↔부모 PARENTS/FAMILY 자동 공유)은 제거됐다 — grant 가
+     * 없으면 다른 부모의 PARENTS 계좌도 보이지 않는다. grant가 있으면 보인다(§6-1).
+     */
     @Test
-    void findVisible은_L1_레거시를_포함하고_타부모_PRIVATE_계좌는_제외한다() {
+    void findVisible은_grant없는_타부모_계좌는_제외하고_grant있으면_포함한다() {
         Long familyId = familyRepository.saveAndFlush(new Family("가족")).getId();
         Long p = personRepository.saveAndFlush(new Person("부모1", null, null)).getId();
         Long p2 = personRepository.saveAndFlush(new Person("부모2", null, null)).getId();
@@ -112,17 +118,21 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
                 new Account(familyId, "P개인", AssetType.BANK, AccountOwnerType.PERSON, p, Visibility.PRIVATE)).getId();
         Long p2PrivateId = accountRepository.saveAndFlush(
                 new Account(familyId, "P2개인", AssetType.BANK, AccountOwnerType.PERSON, p2, Visibility.PRIVATE)).getId();
-        Long p2L1Id = accountRepository.saveAndFlush(
-                new Account(familyId, "P2공유", AssetType.BANK, AccountOwnerType.PERSON, p2, Visibility.PARENTS)).getId();
+        Long p2NoGrantId = accountRepository.saveAndFlush(
+                new Account(familyId, "P2(공유없음)", AssetType.BANK, AccountOwnerType.PERSON, p2, Visibility.PARENTS)).getId();
+        Long p2GrantedId = accountRepository.saveAndFlush(
+                new Account(familyId, "P2(공유함)", AssetType.BANK, AccountOwnerType.PERSON, p2, Visibility.PARENTS)).getId();
+        accountGrantRepository.saveAndFlush(new com.familyos.ledger.entity.AccountGrant(
+                familyId, p2GrantedId, p, true, false, null));
         Long cAccId = accountRepository.saveAndFlush(
                 new Account(familyId, "자녀용돈", AssetType.BANK, AccountOwnerType.PERSON, c, Visibility.PRIVATE)).getId();
 
         List<Long> visibleIds = accountRepository
-                .findVisible(familyId, p, true, List.of(c), List.of(p, p2))
+                .findVisible(familyId, p, true, List.of(c))
                 .stream().map(Account::getId).toList();
 
-        assertThat(visibleIds).contains(familyAccId, pAccId, p2L1Id, cAccId);
-        assertThat(visibleIds).doesNotContain(p2PrivateId);
+        assertThat(visibleIds).contains(familyAccId, pAccId, p2GrantedId, cAccId);
+        assertThat(visibleIds).doesNotContain(p2PrivateId, p2NoGrantId);
     }
 
     /** architecture/16 §8-T5: 묶음 요약 — 타 구성원 PRIVATE 거래 금액·개수 제외, FAMILY 는 포함(F1). */
@@ -137,18 +147,18 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
         FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
         transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.EXPENSE,
                 new BigDecimal("1000"), "KRW", null, null, null, null,
-                Visibility.PRIVATE, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL));
+                Visibility.PRIVATE, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL, false));
 
         FamilyContext.set(new AuthUser(p2, 2L, familyId, FamilyRole.PARENT));
         transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.EXPENSE,
                 new BigDecimal("2000"), "KRW", null, null, null, null,
-                Visibility.PRIVATE, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL));
+                Visibility.PRIVATE, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL, false));
         transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.INCOME,
                 new BigDecimal("5000"), "KRW", null, null, null, null,
-                Visibility.FAMILY, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL));
+                Visibility.FAMILY, SettlementStatus.NONE, Instant.now(), null, collectionId, TransactionSource.MANUAL, false));
 
         CollectionSummaryResponse summary = collectionSummaryMapper.selectSummary(
-                familyId, collectionId, p, true, List.of(), List.of());
+                familyId, collectionId, p, true, List.of(), List.of(), List.of());
 
         assertThat(summary.totalExpense()).isEqualByComparingTo("1000"); // P2 의 PRIVATE 2000 은 제외
         assertThat(summary.totalIncome()).isEqualByComparingTo("5000");  // FAMILY 는 포함
@@ -175,34 +185,35 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
         FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
         Long tx1 = transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.EXPENSE,
                 new BigDecimal("1000"), "KRW", a1, null, null, null,
-                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL)).getId();
+                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL, false)).getId();
         Long tx2 = transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.EXPENSE,
                 new BigDecimal("2000"), "KRW", a1, null, null, null,
-                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL)).getId();
+                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL, false)).getId();
         // TRANSFER 는 통계·묶음요약 금액에서는 제외되지만 목록·타임라인에는 포함된다
         Long tx3 = transactionRepository.saveAndFlush(new Transaction(familyId, TransactionType.TRANSFER,
                 new BigDecimal("500"), "KRW", a1, familyAcc, null, null,
-                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL)).getId();
+                Visibility.PRIVATE, SettlementStatus.NONE, occurredAt, null, collectionId, TransactionSource.MANUAL, false)).getId();
 
         Instant from = Instant.parse("2026-06-01T00:00:00Z");
         Instant to = Instant.parse("2026-06-30T23:59:59Z");
         LocalDate fromDate = LocalDate.parse("2026-06-01");
         LocalDate toDate = LocalDate.parse("2026-06-30");
 
-        StatTotals totals = statisticsMapper.selectTotals(familyId, p, true, List.of(p), List.of(),
+        StatTotals totals = statisticsMapper.selectTotals(familyId, p, true, List.of(p), List.of(), List.of(),
                 from, to, null);
 
-        List<Long> listIds = queryMapper.searchIds(familyId, p, true, List.of(p), List.of(),
-                from, to, null, null, null, null, null, null, null, 0, 100);
+        List<Long> listIds = queryMapper.searchRows(familyId, p, true, List.of(p), List.of(), List.of(),
+                from, to, null, null, null, null, null, null, null, 0, 100)
+                .stream().map(com.familyos.ledger.dto.TransactionRow::id).toList();
         BigDecimal expenseSumFromList = transactionRepository.findAllById(listIds).stream()
                 .filter(t -> t.getTransactionType() == TransactionType.EXPENSE)
                 .map(Transaction::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         CollectionSummaryResponse summary = collectionSummaryMapper.selectSummary(
-                familyId, collectionId, p, true, List.of(p), List.of());
+                familyId, collectionId, p, true, List.of(p), List.of(), List.of());
 
-        List<TimelineRow> timelineRows = timelineMapper.timeline(familyId, p, true, List.of(p), List.of(),
+        List<TimelineRow> timelineRows = timelineMapper.timeline(familyId, p, true, List.of(p), List.of(), List.of(),
                 fromDate, toDate, "+09:00");
         Set<Long> timelineTxIds = timelineRows.stream()
                 .filter(r -> "TRANSACTION".equals(r.type()))

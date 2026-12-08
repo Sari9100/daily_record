@@ -13,6 +13,7 @@ import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
+import com.familyos.ledger.dto.TransactionRow;
 import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.Category;
 import com.familyos.ledger.entity.SettlementStatus;
@@ -54,8 +55,10 @@ import java.util.stream.Collectors;
  * ③ VisibilityGuard(수정/삭제, 404) → ④ 서버 결정값(settlement) → ⑤ 저장/soft-delete.
  *
  * <p>거래 열람(목록·단건)은 S2(architecture/17)부터 {@code TransactionQueryMapper}(MyBatis)로
- * 이관했다 — 권한 규칙은 {@code LedgerAccessFragments.txVisible} 한 곳. 수정·삭제는 여전히
- * 작성자 본인만({@link VisibilityGuard#assertCanEdit}, 변경 없음).
+ * 이관했다 — 권한 규칙은 {@code LedgerAccessFragments} 한 곳. [S3, architecture/25] 마스킹 행은
+ * {@code TransactionRow.masked} 로만 식별하고 <b>JPA로 로딩하지 않는다</b>(G4) — 민감 값이 앱
+ * 메모리에 올라오지 않는다. 수정·삭제는 여전히 작성자 본인만({@link VisibilityGuard#assertCanEdit}) —
+ * 마스킹 거래는 작성자가 아니므로 자동으로 404.
  */
 @Service
 @Transactional(readOnly = true)
@@ -98,8 +101,9 @@ public class TransactionService {
     }
 
     /**
-     * 거래 목록. 열람 권한(R1·R2·R3·R5)은 {@code queryMapper.searchIds}(MyBatis)가 WHERE 로 적용한다.
-     * {@code view}(ALL/WRITTEN_BY_ME/MY_ACCOUNTS/MEMBER)는 그 권한 범위 내 추가 필터(목업 D1).
+     * 거래 목록. 열람 권한(R1·R2·R3·R5·[S3]R4)은 {@code queryMapper.searchRows}(MyBatis)가 WHERE 로
+     * 적용한다. {@code view}(ALL/WRITTEN_BY_ME/MY_ACCOUNTS/MEMBER)는 그 권한 범위 내 추가 필터(목업 D1).
+     * 마스킹 행은 JPA로 로딩하지 않고 {@code TransactionResponse.masked} 로 바로 만든다(G4).
      */
     public PageResponse<TransactionResponse> list(@Nullable Instant from, @Nullable Instant to,
                                                   @Nullable TransactionType type, @Nullable Long categoryId,
@@ -112,35 +116,53 @@ public class TransactionService {
         String viewKey = parseView(view, memberId, v);
         Collection<Long> parents = v.parentPersonIds();
         Collection<Long> open = v.openChildIds();
+        Collection<Long> viewAll = v.viewAllAccountIds();
         String typeKey = type == null ? null : type.name();
         String scopeKey = scopeVisibility == null ? null : scopeVisibility.name();
 
-        List<Long> ids = queryMapper.searchIds(v.familyId(), v.personId(), v.isParent(), parents, open,
+        List<TransactionRow> rows = queryMapper.searchRows(v.familyId(), v.personId(), v.isParent(), parents, open, viewAll,
                 from, to, typeKey, categoryId, collectionId, scopeKey, q, viewKey, memberId,
                 (long) page * size, size);
-        long total = queryMapper.countSearch(v.familyId(), v.personId(), v.isParent(), parents, open,
+        long total = queryMapper.countSearch(v.familyId(), v.personId(), v.isParent(), parents, open, viewAll,
                 from, to, typeKey, categoryId, collectionId, scopeKey, q, viewKey, memberId);
 
-        Map<Long, Transaction> byId = transactionRepository.findAllById(ids).stream()
+        List<Long> visibleIds = rows.stream().filter(r -> !r.masked()).map(TransactionRow::id).toList();
+        Map<Long, Transaction> byId = transactionRepository.findAllById(visibleIds).stream()
                 .filter(t -> v.familyId().equals(t.getFamilyId()))
                 .collect(Collectors.toMap(Transaction::getId, Function.identity()));
-        List<Transaction> ordered = ids.stream().map(byId::get).filter(Objects::nonNull).toList();
+        List<Transaction> visibleOrdered = visibleIds.stream().map(byId::get).filter(Objects::nonNull).toList();
 
-        Map<Long, Account> accounts = loadAccounts(v.familyId(), ordered);
-        Map<Long, Category> categories = loadCategories(v.familyId(), ordered);
-        Map<Long, List<String>> tagNames = loadTagNames(v.familyId(), ordered);
-        List<TransactionResponse> content = ordered.stream()
-                .map(t -> toResponse(t, v, accounts, categories, tagNames)).toList();
+        Map<Long, Account> accounts = loadAccounts(v.familyId(), visibleOrdered);
+        Map<Long, Category> categories = loadCategories(v.familyId(), visibleOrdered);
+        Map<Long, List<String>> tagNames = loadTagNames(v.familyId(), visibleOrdered);
+
+        List<TransactionResponse> content = new ArrayList<>();
+        for (TransactionRow row : rows) {
+            if (row.masked()) {
+                content.add(TransactionResponse.masked(row.id(), row.occurredAt()));
+                continue;
+            }
+            Transaction t = byId.get(row.id());
+            if (t != null) {
+                content.add(toResponse(t, v, accounts, categories, tagNames));
+            }
+        }
         return PageResponse.from(new PageImpl<>(content, PageRequest.of(page, size), total));
     }
 
-    /** 단건 조회. 권한 밖이면 존재를 숨긴다(404) — {@code queryMapper.findVisibleId} 가 같은 조각으로 판정. */
+    /**
+     * 단건 조회. 권한 밖이면 존재를 숨긴다(404) — {@code queryMapper.findVisibleRow} 가 같은 조각으로
+     * 판정. 마스킹이면 {@code TransactionResponse.masked} 를 돌려준다(JPA 미로딩, G4).
+     */
     public TransactionResponse get(Long id) {
         ViewerContext v = policy.viewer();
-        Long visibleId = queryMapper.findVisibleId(v.familyId(), v.personId(), v.isParent(),
-                v.parentPersonIds(), v.openChildIds(), id);
-        if (visibleId == null) {
+        TransactionRow row = queryMapper.findVisibleRow(v.familyId(), v.personId(), v.isParent(),
+                v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(), id);
+        if (row == null) {
             throw NotFoundException.of("거래", id);
+        }
+        if (row.masked()) {
+            return TransactionResponse.masked(row.id(), row.occurredAt());
         }
         Transaction tx = transactionRepository.findByIdAndFamilyId(id, v.familyId())
                 .orElseThrow(() -> NotFoundException.of("거래", id));
@@ -189,6 +211,11 @@ public class TransactionService {
         if (tgt != null) policy.assertUsable(tgt, req.transactionType(), false, v);
         policy.assertVisibilityAllowed(req.visibility(), src, tgt, v);
 
+        boolean visibleToGrantees = req.visibleToGranteesOrDefault();
+        if (visibleToGrantees) {
+            policy.assertCanSetVisibleToGrantees(req.transactionType(), src, v);
+        }
+
         // ④ 서버 결정값
         SettlementStatus settlement = decideSettlement(req.visibility());
         String currency = (req.currency() == null || req.currency().isBlank()) ? "KRW" : req.currency();
@@ -197,7 +224,8 @@ public class TransactionService {
         Transaction tx = transactionRepository.save(new Transaction(
                 familyId, req.transactionType(), req.amount(), currency,
                 req.sourceAccountId(), req.targetAccountId(), req.categoryId(), req.subjectPersonId(),
-                req.visibility(), settlement, req.occurredAt(), req.memo(), req.collectionId(), source));
+                req.visibility(), settlement, req.occurredAt(), req.memo(), req.collectionId(), source,
+                visibleToGrantees));
         tagIds.forEach(tagId -> transactionTagRepository.save(new TransactionTag(familyId, tx.getId(), tagId)));
 
         return toResponse(tx, v,
@@ -235,12 +263,17 @@ public class TransactionService {
         }
         policy.assertVisibilityAllowed(req.visibility(), src, tgt, v);
 
+        boolean visibleToGrantees = req.visibleToGranteesOrDefault();
+        if (visibleToGrantees) {
+            policy.assertCanSetVisibleToGrantees(req.transactionType(), src, v);
+        }
+
         SettlementStatus settlement = decideSettlement(req.visibility());
         String currency = (req.currency() == null || req.currency().isBlank()) ? "KRW" : req.currency();
 
         tx.update(req.transactionType(), req.amount(), currency,
                 req.sourceAccountId(), req.targetAccountId(), req.categoryId(), req.subjectPersonId(),
-                req.visibility(), settlement, req.occurredAt(), req.memo(), req.collectionId());
+                req.visibility(), settlement, req.occurredAt(), req.memo(), req.collectionId(), visibleToGrantees);
         syncTags(familyId, id, tagIds);
 
         return toResponse(tx, v,
@@ -417,7 +450,8 @@ public class TransactionService {
                 t.getOccurredAt(), t.getMemo(), t.getCollectionId(),
                 tagNames.getOrDefault(t.getId(), List.of()),
                 t.getCreatedBy(),
-                v.personId().equals(t.getCreatedBy()));
+                v.personId().equals(t.getCreatedBy()),
+                false, t.isVisibleToGrantees());
     }
 
     private @Nullable Account account(@Nullable Long id, Map<Long, Account> accounts) {

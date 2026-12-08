@@ -67,6 +67,10 @@ public class Transaction extends FamilyScopedEntity implements Visible {
     @Column(name = "source", nullable = false)
     private TransactionSource source;
 
+    /** 작성자(부모)가 PRIVATE 거래를 can_view_all 공유받은 사람에게도 전체 공개할지(architecture/25 §3.5). */
+    @Column(name = "visible_to_grantees", nullable = false)
+    private boolean visibleToGrantees;
+
     protected Transaction() {
     }
 
@@ -75,7 +79,7 @@ public class Transaction extends FamilyScopedEntity implements Visible {
                        @Nullable Long categoryId, @Nullable Long subjectPersonId,
                        Visibility visibility, SettlementStatus settlementStatus,
                        Instant occurredAt, @Nullable String memo, @Nullable Long collectionId,
-                       TransactionSource source) {
+                       TransactionSource source, boolean visibleToGrantees) {
         setFamilyId(familyId);
         this.transactionType = transactionType;
         this.amount = amount;
@@ -90,6 +94,7 @@ public class Transaction extends FamilyScopedEntity implements Visible {
         this.memo = memo;
         this.collectionId = collectionId;
         this.source = source;
+        this.visibleToGrantees = visibleToGrantees;
     }
 
     public TransactionType getTransactionType() {
@@ -150,12 +155,17 @@ public class Transaction extends FamilyScopedEntity implements Visible {
         return source;
     }
 
+    public boolean isVisibleToGrantees() {
+        return visibleToGrantees;
+    }
+
     /** 전체 수정. settlement_status 는 서버가 재결정하여 전달. */
     public void update(TransactionType transactionType, BigDecimal amount, String currency,
                        @Nullable Long sourceAccountId, @Nullable Long targetAccountId,
                        @Nullable Long categoryId, @Nullable Long subjectPersonId,
                        Visibility visibility, SettlementStatus settlementStatus,
-                       Instant occurredAt, @Nullable String memo, @Nullable Long collectionId) {
+                       Instant occurredAt, @Nullable String memo, @Nullable Long collectionId,
+                       boolean visibleToGrantees) {
         this.transactionType = transactionType;
         this.amount = amount;
         this.currency = currency;
@@ -168,6 +178,7 @@ public class Transaction extends FamilyScopedEntity implements Visible {
         this.occurredAt = occurredAt;
         this.memo = memo;
         this.collectionId = collectionId;
+        this.visibleToGrantees = visibleToGrantees;
     }
 
     /** 묶음(collection) 연결만 변경 — 다중선택 일괄연결(가계부→묶음) 전용, 다른 필드는 건드리지 않는다. */

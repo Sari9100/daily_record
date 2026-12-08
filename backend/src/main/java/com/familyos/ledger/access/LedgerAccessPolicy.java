@@ -7,8 +7,10 @@ import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.BusinessException;
 import com.familyos.ledger.access.AccountUsability.Usable;
 import com.familyos.ledger.entity.Account;
+import com.familyos.ledger.entity.AccountGrant;
 import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.entity.TransactionType;
+import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.person.entity.FamilyMembership;
 import com.familyos.person.entity.PersonSetting;
 import com.familyos.person.repository.FamilyMembershipRepository;
@@ -16,34 +18,40 @@ import com.familyos.person.repository.PersonSettingRepository;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 가계부 계좌 권한 정책 (architecture/15 §3).
+ * 가계부 계좌 권한 정책 (architecture/25 §3.2, 상위 architecture/15 §3).
  *
  * <ul>
- *   <li>열람: 공용 / 소유자 / 생성자 / 부모→자녀 소유 / [L1 레거시] 부모→다른 부모의 PARENTS·FAMILY 개인 계좌</li>
+ *   <li>열람: 공용 / 소유자 / 생성자 / 부모→자녀 소유 / [S3] grantee(공유받음)</li>
  *   <li>관리(수정·삭제): 소유자 / 생성자 / 공용 계좌는 부모 누구나</li>
- *   <li>사용: 공용 / 소유자 / [L1] + 이체 입금은 부모→자녀 소유 계좌 허용</li>
+ *   <li>사용: 공용 / 소유자 / [S3] can_spend grantee(지출만) / 부모→자녀 소유 이체입금 /
+ *       [G2] 부모→다른 부모 소유 이체입금(canSee 와 무관하게 assertUsable 에서만 허용)</li>
  * </ul>
- * L1 은 S3 에서 grant 로 이관 후 제거한다(isLegacyShared 를 지우면 됨).
+ * L1(레거시: 부모↔부모 PARENTS/FAMILY 개인계좌 자동 공유)은 S3 에서 grant 로 이관 후 제거했다.
  */
 @Component
 public class LedgerAccessPolicy {
 
     private final FamilyMembershipRepository membershipRepository;
     private final PersonSettingRepository settingRepository;
+    private final AccountGrantRepository grantRepository;
 
     public LedgerAccessPolicy(FamilyMembershipRepository membershipRepository,
-                              PersonSettingRepository settingRepository) {
+                              PersonSettingRepository settingRepository,
+                              AccountGrantRepository grantRepository) {
         this.membershipRepository = membershipRepository;
         this.settingRepository = settingRepository;
+        this.grantRepository = grantRepository;
     }
 
-    /** 현재 요청 사용자(FamilyContext)의 ViewerContext. 가족 구성원 1회 조회 + 자녀 공개설정(R3) 조회. */
+    /** 현재 요청 사용자(FamilyContext)의 ViewerContext. 가족 구성원 1회 조회 + 자녀 공개설정(R3) + 내 grant(S3) 조회. */
     public ViewerContext viewer() {
         AuthUser user = FamilyContext.require();
         Set<Long> parents = new HashSet<>();
@@ -62,8 +70,14 @@ public class LedgerAccessPolicy {
                     .map(PersonSetting::getPersonId)
                     .collect(Collectors.toSet());
         Set<Long> open = children.stream().filter(c -> !closed.contains(c)).collect(Collectors.toSet());
+
+        Map<Long, ViewerContext.GrantView> grants = new HashMap<>();
+        for (AccountGrant g : grantRepository.findByFamilyIdAndGranteePersonId(user.familyId(), user.personId())) {
+            grants.put(g.getAccountId(), new ViewerContext.GrantView(g.isCanSpend(), g.isCanViewAll()));
+        }
+
         return new ViewerContext(user.personId(), user.familyId(), user.isParent(),
-                Set.copyOf(parents), Set.copyOf(children), Set.copyOf(open));
+                Set.copyOf(parents), Set.copyOf(children), Set.copyOf(open), Map.copyOf(grants));
     }
 
     // ---- 열람·관리 ----
@@ -73,37 +87,60 @@ public class LedgerAccessPolicy {
                 || isOwner(a, v)
                 || isCreator(a, v)
                 || isParentViewingChildAccount(a, v)
-                || isLegacyShared(a, v);
+                || isGrantee(a, v);
     }
 
     public boolean canManage(Account a, ViewerContext v) {
         return isOwner(a, v) || isCreator(a, v) || (v.isParent() && isFamilyAccount(a));
     }
 
-    /** 응답 표시용 관계. 우선순위 OWNER > FAMILY > CREATOR > CHILD_VIEW > LEGACY_SHARED. */
+    /** 응답 표시용 관계. 우선순위 OWNER > FAMILY > CREATOR > CHILD_VIEW > GRANTEE. */
     public String relation(Account a, ViewerContext v) {
         if (isOwner(a, v)) return "OWNER";
         if (isFamilyAccount(a)) return "FAMILY";
         if (isCreator(a, v)) return "CREATOR";
         if (isParentViewingChildAccount(a, v)) return "CHILD_VIEW";
-        if (isLegacyShared(a, v)) return "LEGACY_SHARED";
+        if (isGrantee(a, v)) return "GRANTEE";
         return "NONE";
+    }
+
+    /** 소유자인가(공용 계좌는 소유자 개념이 없으므로 false — isFamilyAccount 로 별도 판정). grant API 권한 검사에도 쓴다. */
+    public boolean isOwner(Account a, ViewerContext v) {
+        return a.getOwnerType() == AccountOwnerType.PERSON && v.personId().equals(a.getOwnerPersonId());
     }
 
     // ---- 사용 ----
 
     public AccountUsability usability(Account a, ViewerContext v) {
-        boolean base = isFamilyAccount(a) || isOwner(a, v) || isLegacyShared(a, v);
-        boolean transferTarget = base || isParentViewingChildAccount(a, v);
+        boolean owner = isFamilyAccount(a) || isOwner(a, v);
+        ViewerContext.GrantView grant = v.grantFor(a.getId());
+        boolean isGranteeAccount = grant != null;
+        boolean canSpendGrant = isGranteeAccount && grant.canSpend();
+
+        boolean expense = owner || canSpendGrant;
+        boolean income = owner;
+        boolean transferSource = owner;
+        boolean transferTarget = owner || isParentViewingChildAccount(a, v);
+
         return new AccountUsability(
-                base ? Usable.yes() : Usable.no("이 계좌는 지출에 쓸 수 없어요."),
-                base ? Usable.yes() : Usable.no("이 계좌에는 수입을 기록할 수 없어요."),
-                base ? Usable.yes() : Usable.no("이 계좌에서는 이체할 수 없어요."),
+                expense ? Usable.yes() : Usable.no("이 계좌는 지출에 쓸 수 없어요."),
+                income ? Usable.yes()
+                        : Usable.no(isGranteeAccount ? "공유받은 계좌에는 입금할 수 없어요." : "이 계좌에는 수입을 기록할 수 없어요."),
+                transferSource ? Usable.yes()
+                        : Usable.no(isGranteeAccount ? "공유받은 계좌에서는 이체할 수 없어요." : "이 계좌에서는 이체할 수 없어요."),
                 transferTarget ? Usable.yes() : Usable.no("이 계좌로는 이체할 수 없어요."));
     }
 
-    /** 거래의 한쪽 계좌 사용 가능 검증. 볼 수 없는 계좌도 같은 사유(존재 여부를 드러내지 않음). */
+    /**
+     * 거래의 한쪽 계좌 사용 가능 검증. 볼 수 없는 계좌도 같은 사유(존재 여부를 드러내지 않음).
+     *
+     * <p>[G2] 부모→다른 부모 소유 계좌로의 이체 입금은 {@code canSee} 밖(계좌 목록에는 안 나옴)이라도
+     * 허용한다 — 배우자에게 보내는 이체를 막지 않기 위한 예외(architecture/25 §0 G2).
+     */
     public void assertUsable(Account a, TransactionType type, boolean sourceSide, ViewerContext v) {
+        if (type == TransactionType.TRANSFER && !sourceSide && isParentToOtherParentOwnedAccount(a, v)) {
+            return; // G2
+        }
         AccountUsability u = usability(a, v);
         Usable target = switch (type) {
             case EXPENSE -> u.expense();
@@ -158,14 +195,24 @@ public class LedgerAccessPolicy {
         }
     }
 
+    /**
+     * {@code visibleToGrantees} 지정 가능 여부(architecture/25 §3.5): 작성자가 부모, 유형이
+     * EXPENSE/TRANSFER, 출금 계좌가 PERSON이고 소유자가 나(작성자)일 때만.
+     */
+    public void assertCanSetVisibleToGrantees(TransactionType type, @Nullable Account source, ViewerContext v) {
+        boolean allowed = v.isParent()
+                && (type == TransactionType.EXPENSE || type == TransactionType.TRANSFER)
+                && source != null && isOwner(source, v);
+        if (!allowed) {
+            throw BusinessException.withReason(LedgerRejectReason.VISIBILITY_NOT_ALLOWED,
+                    "공유받은 사람에게 보이기는 본인 소유 계좌에서 쓴 지출·이체에만 쓸 수 있어요.");
+        }
+    }
+
     // ---- 내부 판정 ----
 
     private static boolean isFamilyAccount(Account a) {
         return a.getOwnerType() == AccountOwnerType.FAMILY;
-    }
-
-    private static boolean isOwner(Account a, ViewerContext v) {
-        return a.getOwnerType() == AccountOwnerType.PERSON && v.personId().equals(a.getOwnerPersonId());
     }
 
     private static boolean isCreator(Account a, ViewerContext v) {
@@ -176,12 +223,16 @@ public class LedgerAccessPolicy {
         return v.isParent() && a.getOwnerType() == AccountOwnerType.PERSON && v.isChildPerson(a.getOwnerPersonId());
     }
 
-    /** [L1 레거시, S3 에서 제거] 부모가 다른 부모 소유의 PARENTS/FAMILY 개인 계좌를 보고·쓴다. */
-    private static boolean isLegacyShared(Account a, ViewerContext v) {
+    private static boolean isGrantee(Account a, ViewerContext v) {
+        return v.isGrantee(a.getId());
+    }
+
+    /** [G2] me가 부모이고 계좌 소유자가 "나 아닌 다른 부모"인 PERSON 계좌. canSee 판정에는 쓰지 않는다. */
+    private static boolean isParentToOtherParentOwnedAccount(Account a, ViewerContext v) {
         return v.isParent()
                 && a.getOwnerType() == AccountOwnerType.PERSON
-                && !v.personId().equals(a.getOwnerPersonId())
-                && v.isParentPerson(a.getOwnerPersonId())
-                && (a.getVisibility() == Visibility.PARENTS || a.getVisibility() == Visibility.FAMILY);
+                && a.getOwnerPersonId() != null
+                && !a.getOwnerPersonId().equals(v.personId())
+                && v.isParentPerson(a.getOwnerPersonId());
     }
 }

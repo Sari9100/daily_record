@@ -16,6 +16,8 @@ import java.util.List;
  *
  * <p>서버 결정 값(family_id, settlement_status)은 받지 않는다. visibility 는 PRIVATE/PARENTS/FAMILY 만(서비스 검증).
  * collectionId 는 alive 검증 후 연결. tagIds 는 alive 검증 후 TransactionTag 로 동기화된다(TransactionService 참고).
+ * {@code visibleToGrantees}(architecture/25 §3.5)는 기본 false — 허용 조건은 {@code LedgerAccessPolicy}
+ * {@code assertCanSetVisibleToGrantees} 참고.
  */
 public record TransactionRequest(
         @NotNull TransactionType transactionType,
@@ -30,10 +32,30 @@ public record TransactionRequest(
         @Nullable String memo,
         @Nullable Long collectionId,
         @Nullable TransactionSource source,
-        @Nullable List<Long> tagIds
+        @Nullable List<Long> tagIds,
+        @Nullable Boolean visibleToGrantees
 ) {
+
+    /**
+     * 13-arg 호환 생성자 — {@code integration/telegram/**}(이번 스펙 수정 금지, C-4와 충돌 방지)의
+     * {@code TelegramService.withTelegramSource} 가 여전히 이 arity 로 호출한다. visibleToGrantees 는
+     * false(기본값)로 둔다.
+     */
+    public TransactionRequest(TransactionType transactionType, BigDecimal amount, @Nullable String currency,
+                              @Nullable Long sourceAccountId, @Nullable Long targetAccountId,
+                              @Nullable Long categoryId, @Nullable Long subjectPersonId,
+                              Visibility visibility, Instant occurredAt, @Nullable String memo,
+                              @Nullable Long collectionId, @Nullable TransactionSource source,
+                              @Nullable List<Long> tagIds) {
+        this(transactionType, amount, currency, sourceAccountId, targetAccountId, categoryId, subjectPersonId,
+                visibility, occurredAt, memo, collectionId, source, tagIds, null);
+    }
 
     public List<Long> tagIdsOrEmpty() {
         return tagIds == null ? List.of() : tagIds;
+    }
+
+    public boolean visibleToGranteesOrDefault() {
+        return visibleToGrantees != null && visibleToGrantees;
     }
 }

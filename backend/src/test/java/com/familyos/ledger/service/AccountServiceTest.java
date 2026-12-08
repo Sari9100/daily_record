@@ -14,6 +14,7 @@ import com.familyos.ledger.dto.AccountResponse;
 import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.entity.AssetType;
+import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.person.entity.Family;
 import com.familyos.person.entity.FamilyMembership;
@@ -35,7 +36,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -50,6 +54,7 @@ class AccountServiceTest {
     private static final Long C = 30L;  // 자녀
 
     @Mock AccountRepository accountRepository;
+    @Mock AccountGrantRepository grantRepository;
     @Mock FamilyMembershipRepository membershipRepository;
     @Mock PersonSettingRepository settingRepository;
     @Mock SoftDeleteSupport softDeleteSupport;
@@ -59,10 +64,11 @@ class AccountServiceTest {
 
     @BeforeEach
     void setUp() {
-        policy = new LedgerAccessPolicy(membershipRepository, settingRepository);
-        service = new AccountService(accountRepository, membershipRepository, policy, softDeleteSupport);
+        policy = new LedgerAccessPolicy(membershipRepository, settingRepository, grantRepository);
+        service = new AccountService(accountRepository, grantRepository, membershipRepository, policy, softDeleteSupport);
         lenient().when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID))
                 .thenReturn(List.of(membership(P, FamilyRole.PARENT), membership(C, FamilyRole.CHILD)));
+        lenient().when(grantRepository.findByFamilyIdAndGranteePersonId(any(), any())).thenReturn(List.of());
     }
 
     @AfterEach
@@ -144,7 +150,7 @@ class AccountServiceTest {
     @Test
     void 관리권한_없는_update은_404() {
         loginAs(P, FamilyRole.PARENT);
-        // P2 소유 / PARENTS(L1) — canSee(P)=true 지만 canManage(P)=false
+        // P2 소유 / PARENTS, grant 없음 — canSee(P)=false(L1 제거, architecture/25) → 404
         Account existing = account(1L, AccountOwnerType.PERSON, P2, Visibility.PARENTS, P2);
         when(accountRepository.findByIdAndFamilyId(1L, FAMILY_ID)).thenReturn(Optional.of(existing));
 
@@ -160,5 +166,49 @@ class AccountServiceTest {
         when(accountRepository.findByIdAndFamilyId(1L, FAMILY_ID)).thenReturn(Optional.of(existing));
 
         assertThatThrownBy(() -> service.delete(1L)).isInstanceOf(NotFoundException.class);
+    }
+
+    // ---- [S3, architecture/25 §3.3·§6-6] list() — grants/myGrant, N+1 없음 ----
+
+    @Test
+    void list은_소유계좌의_grants를_쿼리_1회로_모은다() {
+        loginAs(P, FamilyRole.PARENT);
+        Account owned1 = account(1L, AccountOwnerType.PERSON, P, Visibility.PRIVATE, P);
+        Account owned2 = account(2L, AccountOwnerType.PERSON, P, Visibility.PRIVATE, P);
+        Account notOwned = account(3L, AccountOwnerType.FAMILY, null, Visibility.FAMILY, P);
+        when(accountRepository.findVisible(eq(FAMILY_ID), eq(P), eq(true), any()))
+                .thenReturn(List.of(owned1, owned2, notOwned));
+        when(grantRepository.findByFamilyIdAndAccountIdIn(eq(FAMILY_ID), any()))
+                .thenReturn(List.of(new com.familyos.ledger.entity.AccountGrant(FAMILY_ID, 1L, C, true, false, null)));
+
+        List<AccountResponse> result = service.list();
+
+        verify(grantRepository, times(1)).findByFamilyIdAndAccountIdIn(any(), any());
+        AccountResponse r1 = result.stream().filter(r -> r.id().equals(1L)).findFirst().orElseThrow();
+        assertThat(r1.grants()).hasSize(1);
+        assertThat(r1.grants().get(0).personId()).isEqualTo(C);
+        AccountResponse r2 = result.stream().filter(r -> r.id().equals(2L)).findFirst().orElseThrow();
+        assertThat(r2.grants()).isEmpty(); // 소유는 맞지만 공유 없음
+        AccountResponse r3 = result.stream().filter(r -> r.id().equals(3L)).findFirst().orElseThrow();
+        assertThat(r3.grants()).isNull(); // 소유자가 아님(공용 계좌)
+    }
+
+    @Test
+    void list은_grantee에게_myGrant를_채운다() {
+        loginAs(C, FamilyRole.CHILD);
+        Account shared = account(5L, AccountOwnerType.PERSON, P, Visibility.PRIVATE, P);
+        when(accountRepository.findVisible(eq(FAMILY_ID), eq(C), eq(false), any()))
+                .thenReturn(List.of(shared));
+        when(grantRepository.findByFamilyIdAndGranteePersonId(FAMILY_ID, C))
+                .thenReturn(List.of(new com.familyos.ledger.entity.AccountGrant(FAMILY_ID, 5L, C, true, false, null)));
+
+        List<AccountResponse> result = service.list();
+
+        AccountResponse r = result.get(0);
+        assertThat(r.relation()).isEqualTo("GRANTEE");
+        assertThat(r.myGrant()).isNotNull();
+        assertThat(r.myGrant().canSpend()).isTrue();
+        assertThat(r.myGrant().canViewAll()).isFalse();
+        assertThat(r.grants()).isNull(); // grantee는 소유자가 아니므로 grants 미노출
     }
 }

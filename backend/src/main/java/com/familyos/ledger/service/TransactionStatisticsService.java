@@ -46,13 +46,13 @@ public class TransactionStatisticsService {
         String zoneOffset = resolveZoneOffset(v.personId());
 
         StatTotals totals = statisticsMapper.selectTotals(
-                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
                 from, to, scopeVisibility);
         List<CategoryStat> byCategory = statisticsMapper.selectByCategory(
-                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
                 from, to, scopeVisibility);
         List<MonthStat> byMonth = statisticsMapper.selectByMonth(
-                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
                 from, to, scopeVisibility, zoneOffset);
 
         return new StatisticsResponse(totals.totalIncome(), totals.totalExpense(), byCategory, byMonth);

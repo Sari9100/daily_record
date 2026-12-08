@@ -3,16 +3,24 @@
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <!--
   거래 목록·단건 열람.
-  ★ 열람 규칙은 LedgerAccessFragments.txVisible (family_id·deleted_at 포함).
+  ★ 열람 규칙은 LedgerAccessFragments(txScope/txVisibleCond/txMaskedCond, family_id·deleted_at 포함).
   view: null/ALL | WRITTEN_BY_ME | MY_ACCOUNTS | MEMBER(memberId, 부모 전용 — 서비스에서 검증)
   table `transaction` 은 예약어이므로 backtick.
+
+  [S3, architecture/25 §3.4] 마스킹 행(can_view_all 공유 계좌의 PRIVATE, visible_to_grantees=0)도
+  목록에 같이 나온다 — JPA로 로딩하지 않고 (id, occurredAt, masked) 만 돌려준다(G4). 날짜 범위(from/to)
+  는 마스킹 행에도 적용하지만, 그 밖의 필터(type/categoryId/collectionId/scope/q/view)가 하나라도
+  있으면 마스킹 행은 통째로 빠진다 — q(메모 검색)로 마스킹 행의 내용을 추론하지 못하게 하는 보안 조건.
 -->
 <mapper namespace="com.familyos.ledger.mapper.TransactionQueryMapper">
 
-    <sql id="searchWhere">
-        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
+    <sql id="dateRange">
         <if test="from != null">and t.occurred_at &gt;= #{from}</if>
         <if test="to != null">and t.occurred_at &lt;= #{to}</if>
+    </sql>
+
+    <!-- 마스킹 아닌(보이는) 행에만 걸리는 추가 필터. -->
+    <sql id="visibleExtraFilters">
         <if test="type != null">and t.transaction_type = #{type}</if>
         <if test="categoryId != null">and t.category_id = #{categoryId}</if>
         <if test="collectionId != null">and t.collection_id = #{collectionId}</if>
@@ -28,11 +36,35 @@
         </choose>
     </sql>
 
-    <select id="searchIds" resultType="long">
-        select t.id
+    <!-- visibleExtraFilters 중 하나라도 걸려 있으면 마스킹 행은 전부 제외(내용 추론 차단). -->
+    <sql id="noOtherFilters">
+        <bind name="hasOtherFilters"
+              value="type != null or categoryId != null or collectionId != null or scope != null or (q != null and q != '') or (view != null and view != '')"/>
+        <if test="!hasOtherFilters">1 = 1</if>
+        <if test="hasOtherFilters">1 = 0</if>
+    </sql>
+
+    <sql id="maskAwareWhere">
+        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txScope"/>
+        <include refid="dateRange"/>
+        and (
+            ( <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>
+              <include refid="visibleExtraFilters"/>
+            )
+            or
+            ( <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txMaskedCond"/>
+              and <include refid="noOtherFilters"/>
+            )
+        )
+    </sql>
+
+    <select id="searchRows" resultType="com.familyos.ledger.dto.TransactionRow">
+        select t.id as id, t.occurred_at as occurredAt,
+               case when (<include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>)
+                    then 0 else 1 end as masked
         from `transaction` t
         <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
-        where <include refid="searchWhere"/>
+        where <include refid="maskAwareWhere"/>
         order by t.occurred_at desc, t.id desc
         limit #{limit} offset #{offset}
     </select>
@@ -41,14 +73,18 @@
         select count(*)
         from `transaction` t
         <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
-        where <include refid="searchWhere"/>
+        where <include refid="maskAwareWhere"/>
     </select>
 
-    <select id="findVisibleId" resultType="long">
-        select t.id
+    <select id="findVisibleRow" resultType="com.familyos.ledger.dto.TransactionRow">
+        select t.id as id, t.occurred_at as occurredAt,
+               case when (<include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>)
+                    then 0 else 1 end as masked
         from `transaction` t
         <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
-        where <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
+        where <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txScope"/>
           and t.id = #{id}
+          and ( (<include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>)
+                or (<include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txMaskedCond"/>) )
     </select>
 </mapper>

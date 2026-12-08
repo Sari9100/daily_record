@@ -12,6 +12,7 @@ import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
+import com.familyos.ledger.dto.TransactionRow;
 import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.entity.AssetType;
@@ -38,6 +39,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -84,7 +86,7 @@ class TransactionServiceTest {
 
     /** 기본 뷰어: 부모, 자녀 없음. 개별 테스트가 필요시 policy.viewer() 를 다시 stub 한다. */
     private static final ViewerContext DEFAULT_VIEWER =
-            new ViewerContext(ME, FAMILY_ID, true, Set.of(ME), Set.of(), Set.of());
+            new ViewerContext(ME, FAMILY_ID, true, Set.of(ME), Set.of(), Set.of(), Map.of());
 
     @BeforeEach
     void setUp() {
@@ -119,7 +121,7 @@ class TransactionServiceTest {
     private Transaction txWithId(Long id, TransactionType type, Long source, Long target, Long createdBy) {
         Transaction t = new Transaction(FAMILY_ID, type, new BigDecimal("1000"), "KRW",
                 source, target, null, null, Visibility.PRIVATE, SettlementStatus.NONE,
-                Instant.parse("2026-06-19T08:30:00Z"), null, null, TransactionSource.MANUAL);
+                Instant.parse("2026-06-19T08:30:00Z"), null, null, TransactionSource.MANUAL, false);
         ReflectionTestUtils.setField(t, "id", id);
         ReflectionTestUtils.setField(t, "createdBy", createdBy);
         return t;
@@ -228,7 +230,7 @@ class TransactionServiceTest {
     void update_계좌_미변경시_assertUsable_미호출_변경시_호출() {
         Transaction existing = new Transaction(FAMILY_ID, TransactionType.EXPENSE, new BigDecimal("1000"), "KRW",
                 5L, null, null, null, Visibility.PRIVATE, SettlementStatus.NONE,
-                Instant.parse("2026-06-19T08:30:00Z"), null, null, TransactionSource.MANUAL);
+                Instant.parse("2026-06-19T08:30:00Z"), null, null, TransactionSource.MANUAL, false);
         when(transactionRepository.findByIdAndFamilyId(1L, FAMILY_ID)).thenReturn(Optional.of(existing));
         Account acc5 = account(AccountOwnerType.PERSON, 1L);
         when(accountRepository.findByIdAndFamilyId(5L, FAMILY_ID)).thenReturn(Optional.of(acc5));
@@ -253,7 +255,7 @@ class TransactionServiceTest {
         // 기존: TRANSFER(부모 소유 source=5L → 자녀 소유 target=6L, 용돈 지급 시나리오)
         Transaction existing = new Transaction(FAMILY_ID, TransactionType.TRANSFER, new BigDecimal("1000"), "KRW",
                 5L, 6L, null, null, Visibility.PRIVATE, SettlementStatus.NONE,
-                Instant.parse("2026-06-19T08:30:00Z"), null, null, TransactionSource.MANUAL);
+                Instant.parse("2026-06-19T08:30:00Z"), null, null, TransactionSource.MANUAL, false);
         when(transactionRepository.findByIdAndFamilyId(1L, FAMILY_ID)).thenReturn(Optional.of(existing));
         Account tgt = account(AccountOwnerType.PERSON, CHILD); // 자녀 소유 계좌, id 는 그대로 6L
         when(accountRepository.findByIdAndFamilyId(6L, FAMILY_ID)).thenReturn(Optional.of(tgt));
@@ -272,11 +274,14 @@ class TransactionServiceTest {
 
     @Test
     void list_queryMapper_결과_순서와_총건수를_그대로_반영한다() {
-        when(queryMapper.searchIds(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), anyLong(), anyInt()))
-                .thenReturn(List.of(20L, 10L)); // 역순 반환
+        Instant occurredAt = Instant.parse("2026-06-19T08:30:00Z");
+        when(queryMapper.searchRows(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), anyLong(), anyInt()))
+                .thenReturn(List.of(
+                        new TransactionRow(20L, occurredAt, false),
+                        new TransactionRow(10L, occurredAt, false))); // 역순 반환
         when(queryMapper.countSearch(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any()))
+                any(), any(), any(), any(), any()))
                 .thenReturn(2L);
         Transaction t20 = txWithId(20L, TransactionType.EXPENSE, 5L, null, ME);
         Transaction t10 = txWithId(10L, TransactionType.EXPENSE, 5L, null, ME);
@@ -293,7 +298,7 @@ class TransactionServiceTest {
     @Test
     void list_MEMBER_view는_부모만_허용된다() {
         ViewerContext childViewer = new ViewerContext(CHILD, FAMILY_ID, false,
-                Set.of(ME, OTHER_PARENT), Set.of(CHILD), Set.of(CHILD));
+                Set.of(ME, OTHER_PARENT), Set.of(CHILD), Set.of(CHILD), Map.of());
         when(policy.viewer()).thenReturn(childViewer);
 
         assertThatThrownBy(() -> service.list(null, null, null, null, null, null, null,
@@ -304,7 +309,7 @@ class TransactionServiceTest {
     @Test
     void list_MEMBER_view의_memberId가_가족구성원이_아니면_422() {
         ViewerContext parentViewer = new ViewerContext(ME, FAMILY_ID, true,
-                Set.of(ME, OTHER_PARENT), Set.of(CHILD), Set.of(CHILD));
+                Set.of(ME, OTHER_PARENT), Set.of(CHILD), Set.of(CHILD), Map.of());
         when(policy.viewer()).thenReturn(parentViewer);
 
         assertThatThrownBy(() -> service.list(null, null, null, null, null, null, null,
@@ -314,11 +319,11 @@ class TransactionServiceTest {
 
     @Test
     void list_ALL_view는_null로_정규화된다() {
-        when(queryMapper.searchIds(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), isNull(), any(), anyLong(), anyInt()))
+        when(queryMapper.searchRows(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), isNull(), any(), anyLong(), anyInt()))
                 .thenReturn(List.of());
         when(queryMapper.countSearch(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), isNull(), any()))
+                any(), any(), any(), isNull(), any()))
                 .thenReturn(0L);
         when(transactionRepository.findAllById(List.of())).thenReturn(List.of());
 
@@ -332,14 +337,15 @@ class TransactionServiceTest {
 
     @Test
     void get_권한밖이면_404로_숨긴다() {
-        when(queryMapper.findVisibleId(any(), any(), anyBoolean(), any(), any(), eq(1L))).thenReturn(null);
+        when(queryMapper.findVisibleRow(any(), any(), anyBoolean(), any(), any(), any(), eq(1L))).thenReturn(null);
 
         assertThatThrownBy(() -> service.get(1L)).isInstanceOf(NotFoundException.class);
     }
 
     @Test
     void get_권한범위면_canEdit과_createdBy를_포함해_반환한다() {
-        when(queryMapper.findVisibleId(any(), any(), anyBoolean(), any(), any(), eq(1L))).thenReturn(1L);
+        when(queryMapper.findVisibleRow(any(), any(), anyBoolean(), any(), any(), any(), eq(1L)))
+                .thenReturn(new TransactionRow(1L, Instant.parse("2026-06-19T08:30:00Z"), false));
         Transaction tx = txWithId(1L, TransactionType.EXPENSE, 5L, null, OTHER_PARENT); // 내가 아닌 배우자가 작성
         when(transactionRepository.findByIdAndFamilyId(1L, FAMILY_ID)).thenReturn(Optional.of(tx));
 
@@ -377,5 +383,63 @@ class TransactionServiceTest {
 
         assertThat(res.sourceAccount()).isNotNull();
         assertThat(res.sourceAccount().name()).isEqualTo("계좌");
+    }
+
+    // ---- [S3, architecture/25 §3.5·§6-4] visibleToGrantees ----
+
+    private TransactionRequest reqWithVisibleToGrantees(Boolean visibleToGrantees) {
+        return new TransactionRequest(TransactionType.EXPENSE, new BigDecimal("50000"), "KRW",
+                5L, null, null, null, Visibility.PRIVATE, Instant.parse("2026-06-19T08:30:00Z"),
+                "메모", null, null, null, visibleToGrantees);
+    }
+
+    @Test
+    void visibleToGrantees_true면_policy_검증을_호출한다() {
+        Account src = account(AccountOwnerType.PERSON, ME);
+        when(accountRepository.findByIdAndFamilyId(5L, FAMILY_ID)).thenReturn(Optional.of(src));
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.create(reqWithVisibleToGrantees(true));
+
+        verify(policy).assertCanSetVisibleToGrantees(eq(TransactionType.EXPENSE), eq(src), any());
+    }
+
+    @Test
+    void visibleToGrantees_false_또는_없으면_policy_검증을_호출하지_않는다() {
+        Account src = account(AccountOwnerType.PERSON, ME);
+        when(accountRepository.findByIdAndFamilyId(5L, FAMILY_ID)).thenReturn(Optional.of(src));
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.create(reqWithVisibleToGrantees(false));
+        service.create(reqWithVisibleToGrantees(null));
+
+        verify(policy, never()).assertCanSetVisibleToGrantees(any(), any(), any());
+    }
+
+    @Test
+    void visibleToGrantees_검증_실패시_예외가_그대로_전파된다() {
+        Account src = account(AccountOwnerType.PERSON, ME);
+        when(accountRepository.findByIdAndFamilyId(5L, FAMILY_ID)).thenReturn(Optional.of(src));
+        doThrow(BusinessException.withReason(
+                com.familyos.ledger.access.LedgerRejectReason.VISIBILITY_NOT_ALLOWED, "안 돼요."))
+                .when(policy).assertCanSetVisibleToGrantees(any(), any(), any());
+
+        assertThatThrownBy(() -> service.create(reqWithVisibleToGrantees(true)))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getReason())
+                .isEqualTo(com.familyos.ledger.access.LedgerRejectReason.VISIBILITY_NOT_ALLOWED);
+        verify(transactionRepository, never()).save(any());
+    }
+
+    @Test
+    void 저장된_거래의_visibleToGrantees_값이_응답에_반영된다() {
+        Account src = account(AccountOwnerType.PERSON, ME);
+        when(accountRepository.findByIdAndFamilyId(5L, FAMILY_ID)).thenReturn(Optional.of(src));
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TransactionResponse res = service.create(reqWithVisibleToGrantees(true));
+
+        assertThat(res.visibleToGrantees()).isTrue();
+        assertThat(res.masked()).isFalse();
     }
 }

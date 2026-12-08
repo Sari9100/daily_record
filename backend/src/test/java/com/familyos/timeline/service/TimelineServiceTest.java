@@ -57,7 +57,8 @@ class TimelineServiceTest {
     void setUp() {
         service = new TimelineService(timelineMapper, personRepository, urlSigner, policy, photoRepository);
         FamilyContext.set(new AuthUser(1L, 10L, 1L, FamilyRole.PARENT));
-        lenient().when(policy.viewer()).thenReturn(new ViewerContext(1L, 1L, true, Set.of(1L), Set.of(), Set.of()));
+        lenient().when(policy.viewer()).thenReturn(
+                new ViewerContext(1L, 1L, true, Set.of(1L), Set.of(), Set.of(), java.util.Map.of()));
     }
 
     private static Photo photoFixture(Long id, Long diaryId, @Nullable Instant takenAt) {
@@ -83,7 +84,7 @@ class TimelineServiceTest {
                 new TimelineRow("SCHEDULE", 3L, day, null, "종일행사", null),
                 new TimelineRow("TRANSACTION", 10L, day, Instant.parse("2026-06-19T02:30:00Z"), "마트", new BigDecimal("35000")),
                 new TimelineRow("PHOTO", 55L, day, Instant.parse("2026-06-19T04:00:00Z"), null, null));
-        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any())).thenReturn(rows);
+        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any())).thenReturn(rows);
 
         TimelineResponse res = service.timeline(day, null, null);
 
@@ -131,7 +132,7 @@ class TimelineServiceTest {
                 photoFixture(2L, 100L, Instant.parse("2026-03-01T00:00:00Z")));
         when(photoRepository.findByDiaryIdInAndFamilyId(any(), any())).thenReturn(photos100);
 
-        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any()))
+        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(rows);
 
         TimelineResponse res = service.timeline(day, null, null);

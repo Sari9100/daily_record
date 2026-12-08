@@ -18,6 +18,9 @@ import java.util.List;
  * @param zoneOffset 뷰어 timezone offset("+09:00") — Instant 컬럼을 로컬 날짜로 그룹화
  * @param parentIds R5(FAMILY) 형제 간 비공개 판정용 부모 id 집합(거래 분기).
  * @param openChildIds R3(부모 자동 열람) 공개한 자녀 id 집합(거래 분기).
+ * @param viewAllAccountIds [S3] R4 전체 열람 공유 계좌 id 집합(architecture/25) — txVisible 이 내부에서
+ *                           참조하므로 넘겨야 한다. 타임라인은 마스킹 행을 포함하지 않는다(txVisible 만
+ *                           쓰므로 자동으로 제외됨).
  */
 @Mapper
 public interface TimelineMapper {
@@ -27,6 +30,7 @@ public interface TimelineMapper {
                                @Param("isParent") boolean isParent,
                                @Param("parentIds") Collection<Long> parentIds,
                                @Param("openChildIds") Collection<Long> openChildIds,
+                               @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
                                @Param("fromDate") LocalDate fromDate,
                                @Param("toDate") LocalDate toDate,
                                @Param("zoneOffset") String zoneOffset);

@@ -72,7 +72,7 @@ public class TimelineService {
         String zoneOffset = offsetOf(zone);
 
         List<TimelineRow> rows = timelineMapper.timeline(
-                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(),
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
                 fromDate, toDate, zoneOffset);
 
         // DIARY 행에 붙은 사진을 일괄 로딩(N+1 금지) — 매퍼가 이미 visibility+family 로 걸러준 기록만

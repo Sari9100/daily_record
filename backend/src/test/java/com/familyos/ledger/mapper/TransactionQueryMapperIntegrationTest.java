@@ -110,7 +110,7 @@ class TransactionQueryMapperIntegrationTest extends AbstractIntegrationTest {
         FamilyContext.set(new AuthUser(creator, 1L, familyId, FamilyRole.PARENT));
         return transactionRepository.saveAndFlush(new Transaction(familyId, type,
                 new BigDecimal("1000"), "KRW", source, target, null, null,
-                visibility, SettlementStatus.NONE, Instant.now(), null, null, TransactionSource.MANUAL)).getId();
+                visibility, SettlementStatus.NONE, Instant.now(), null, null, TransactionSource.MANUAL, false)).getId();
     }
 
     /** 주어진 거래가 각 뷰어(P1/P2/C1/C2)에게 보이는지 — 매트릭스 한 행과 비교. */
@@ -127,7 +127,7 @@ class TransactionQueryMapperIntegrationTest extends AbstractIntegrationTest {
 
     private boolean visible(Long txId, Long viewerId, boolean isParent,
                             Set<Long> parentIds, Set<Long> openChildIds) {
-        return queryMapper.findVisibleId(familyId, viewerId, isParent, parentIds, openChildIds, txId) != null;
+        return queryMapper.findVisibleRow(familyId, viewerId, isParent, parentIds, openChildIds, Set.of(), txId) != null;
     }
 
     @Test

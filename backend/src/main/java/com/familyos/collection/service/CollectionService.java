@@ -73,7 +73,7 @@ public class CollectionService {
         load(id, v.familyId()); // 존재·가족 격리 검증(없으면 404)
         // 보는 사람 기준 집계 — 권한 밖 거래·일정·기록·사진은 합계/개수에서 제외(problems/12 F1)
         return summaryMapper.selectSummary(v.familyId(), id, v.personId(), v.isParent(),
-                v.parentPersonIds(), v.openChildIds());
+                v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds());
     }
 
     @Transactional

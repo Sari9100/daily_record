@@ -15,25 +15,36 @@ import java.util.List;
  * <p>결제 계좌(source/target)는 <b>그 계좌를 볼 수 있는 사람에게만 노출</b>
  * (S2, {@code LedgerAccessPolicy.canSee} 기준) — 볼 수 없으면 null. tags 는 연결된 태그
  * 이름 목록(TransactionTag 조인, TransactionService 참고).
+ *
+ * <p><b>마스킹(architecture/25 §2.4·G4·G8)</b>: {@code masked=true}이면 {@code id}와
+ * {@code occurredAt} 외 모든 필드가 null이다(SQL CASE로 애초에 금액·메모를 비워 내려줌 — 앱 메모리에
+ * 민감값이 올라오지 않는다). {@link #masked(Long, Instant)} 로만 만든다.
  */
 public record TransactionResponse(
         Long id,
-        TransactionType transactionType,
-        BigDecimal amount,
-        String currency,
+        @Nullable TransactionType transactionType,
+        @Nullable BigDecimal amount,
+        @Nullable String currency,
         @Nullable CategoryRef category,
         @Nullable AccountRef sourceAccount,
         @Nullable AccountRef targetAccount,
         @Nullable Long subjectPersonId,
-        Visibility visibility,
-        SettlementStatus settlementStatus,
+        @Nullable Visibility visibility,
+        @Nullable SettlementStatus settlementStatus,
         Instant occurredAt,
         @Nullable String memo,
         @Nullable Long collectionId,
-        List<String> tags,
+        @Nullable List<String> tags,
         @Nullable Long createdBy,
-        boolean canEdit
+        boolean canEdit,
+        boolean masked,
+        boolean visibleToGrantees
 ) {
+    /** 마스킹 행(architecture/25 §3.4 txMaskedCond) — 날짜만 보이고 나머지는 전부 null. */
+    public static TransactionResponse masked(Long id, Instant occurredAt) {
+        return new TransactionResponse(id, null, null, null, null, null, null, null, null, null,
+                occurredAt, null, null, null, null, false, true, false);
+    }
 
     public record AccountRef(Long id, String name) {
     }

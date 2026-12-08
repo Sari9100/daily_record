@@ -6,6 +6,8 @@ public final class LedgerRejectReason {
     public static final String ACCOUNT_OWNER_NOT_ALLOWED = "ACCOUNT_OWNER_NOT_ALLOWED";
     public static final String ACCOUNT_OWNER_IMMUTABLE = "ACCOUNT_OWNER_IMMUTABLE";
     public static final String VISIBILITY_NOT_ALLOWED = "VISIBILITY_NOT_ALLOWED";
+    public static final String GRANT_OWNER_NOT_PARENT = "GRANT_OWNER_NOT_PARENT";
+    public static final String GRANT_INVALID_TARGET = "GRANT_INVALID_TARGET";
 
     private LedgerRejectReason() {
     }

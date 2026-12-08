@@ -22,8 +22,9 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
 
     /**
      * 본인이 볼 수 있는 계좌 목록 — LedgerAccessPolicy.canSee 와 같은 조건(DB WHERE, 메모리 필터 금지).
-     * 공용 / 소유자 / 생성자 / 부모→자녀 소유 / [L1] 부모→다른 부모의 PARENTS·FAMILY 개인 계좌.
-     * childIds·parentIds 가 비면 호출부가 센티널(-1L)을 넣는다(빈 IN 방지).
+     * 공용 / 소유자 / 생성자 / 부모→자녀 소유 / [S3] grantee(공유받음, architecture/25).
+     * L1(레거시 부모↔부모 PARENTS/FAMILY 자동 공유)은 S3 에서 제거했다 — grant 로만 공유.
+     * childIds 가 비면 호출부가 센티널(-1L)을 넣는다(빈 IN 방지).
      */
     @Query("""
             select a from Account a
@@ -32,14 +33,12 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
                    or a.ownerPersonId = :personId
                    or a.createdBy = :personId
                    or (:isParent = true and a.ownerPersonId in :childIds)
-                   or (:isParent = true and a.ownerPersonId in :parentIds
-                       and a.visibility in (com.familyos.common.domain.Visibility.PARENTS,
-                                            com.familyos.common.domain.Visibility.FAMILY)))
+                   or exists (select 1 from AccountGrant g
+                              where g.accountId = a.id and g.granteePersonId = :personId))
             order by a.id asc
             """)
     List<Account> findVisible(@Param("familyId") Long familyId,
                               @Param("personId") Long personId,
                               @Param("isParent") boolean isParent,
-                              @Param("childIds") Collection<Long> childIds,
-                              @Param("parentIds") Collection<Long> parentIds);
+                              @Param("childIds") Collection<Long> childIds);
 }
