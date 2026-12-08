@@ -120,7 +120,7 @@ public class LedgerAccessPolicy {
         boolean expense = owner || canSpendGrant;
         boolean income = owner;
         boolean transferSource = owner;
-        boolean transferTarget = owner || isParentViewingChildAccount(a, v);
+        boolean transferTarget = owner || isParentViewingChildAccount(a, v) || isParentToOtherParentOwnedAccount(a, v);
 
         return new AccountUsability(
                 expense ? Usable.yes() : Usable.no("이 계좌는 지출에 쓸 수 없어요."),

@@ -216,9 +216,11 @@ class LedgerAccessPolicyTest {
         assertThat(policy.canSee(a, p)).isFalse();
         assertThat(policy.canManage(a, p)).isFalse();
         assertThat(policy.usability(a, p).expense().ok()).isFalse();
-        assertThat(policy.usability(a, p).transferTarget().ok()).isFalse();
+        // [G2] 다른 부모 소유 계좌로의 이체 입금은 grant·canSee와 무관하게 허용(architecture/25 §3.2 L96).
+        assertThat(policy.usability(a, p).transferTarget().ok()).isTrue();
         assertThat(policy.canSee(a, c)).isFalse();
         assertThat(policy.usability(a, c).expense().ok()).isFalse();
+        assertThat(policy.usability(a, c).transferTarget().ok()).isFalse(); // 자녀는 G2 대상 아님
     }
 
     /** [S3, architecture/25 §6] L1(레거시 부모↔부모 PARENTS/FAMILY 자동 공유) 제거 확인 — grant 없으면 못 본다. */
@@ -279,9 +281,11 @@ class LedgerAccessPolicyTest {
         assertThat(policy.canSee(a, p)).isTrue();
         assertThat(policy.canManage(a, p)).isTrue();
         assertThat(policy.usability(a, p).expense().ok()).isFalse();
-        assertThat(policy.usability(a, p).transferTarget().ok()).isFalse();
+        // [G2] 다른 부모 소유 계좌로의 이체 입금은 허용(architecture/25 §3.2 L96).
+        assertThat(policy.usability(a, p).transferTarget().ok()).isTrue();
         assertThat(policy.canSee(a, c)).isFalse();
         assertThat(policy.usability(a, c).expense().ok()).isFalse();
+        assertThat(policy.usability(a, c).transferTarget().ok()).isFalse(); // 자녀는 G2 대상 아님
     }
 
     // ---- [S3, architecture/25 §6-1] grantee(공유받음) ----
@@ -322,6 +326,19 @@ class LedgerAccessPolicyTest {
         assertThat(u.income().reason()).isEqualTo("공유받은 계좌에는 입금할 수 없어요.");
         assertThat(u.transferSource().ok()).isFalse();
         assertThat(u.transferSource().reason()).isEqualTo("공유받은 계좌에서는 이체할 수 없어요.");
+    }
+
+    /** [S3 B1, problems/21] grant(canSpend=false)뿐이어도 transferTarget은 G2로 별도 허용된다. */
+    @Test
+    void grantee_canSpend꺼져도_transferTarget은_G2로_가능() {
+        Account a = account(5L, AccountOwnerType.PERSON, P2, Visibility.PRIVATE, P2);
+        ViewerContext p = parentView(Map.of(5L, new ViewerContext.GrantView(false, true)));
+
+        AccountUsability u = policy.usability(a, p);
+        assertThat(u.expense().ok()).isFalse();
+        assertThat(u.income().ok()).isFalse();
+        assertThat(u.transferSource().ok()).isFalse();
+        assertThat(u.transferTarget().ok()).isTrue();
     }
 
     @Test
