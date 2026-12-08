@@ -123,8 +123,9 @@ Authorization: Bearer {accessToken}
 ### 2-1. Account
 
 #### GET /api/v1/accounts
-- 본인이 볼 수 있는 계좌 목록(개인 소유 + 공용 + 부모→자녀 소유 + [한시] 배우자의 공유성 개인 계좌)
-- 응답 item(2026-12 가계부 재설계 S1 — `relation`/`canManage`/`usable` 추가, 계좌 권한 판정은 `LedgerAccessPolicy` 한 곳):
+- 본인이 볼 수 있는 계좌 목록(개인 소유 + 공용 + 부모→자녀 소유 + 공유(grant) 받은 계좌)
+- 응답 item(2026-12 가계부 재설계 S1 — `relation`/`canManage`/`usable` 추가, 계좌 권한 판정은 `LedgerAccessPolicy` 한 곳;
+  2026-12 S3 — `grants`/`myGrant` 추가, 과거 암묵적 `LEGACY_SHARED`는 폐지하고 명시적 `AccountGrant`로 대체):
 ```json
 { "id": 5, "name": "신한카드", "assetType": "BANK",
   "ownerType": "PERSON", "ownerPersonId": 10, "visibility": "PRIVATE",
@@ -135,14 +136,20 @@ Authorization: Bearer {accessToken}
     "income": { "ok": true, "reason": null },
     "transferSource": { "ok": true, "reason": null },
     "transferTarget": { "ok": true, "reason": null }
-  }
+  },
+  "grants": [ { "personId": 11, "canSpend": true, "canViewAll": false, "monthlyLimit": null } ],
+  "myGrant": null
 }
 ```
   - `relation`: 뷰어 기준 관계 — `OWNER`(본인 소유) | `FAMILY`(공용) | `CREATOR`(본인이 만든 자녀 계좌 등 과거 데이터) |
-    `CHILD_VIEW`(부모가 보는 자녀 소유 계좌) | `LEGACY_SHARED`(한시: 배우자의 공유성 개인 계좌 — 06-auth-design §4-5)
+    `CHILD_VIEW`(부모가 보는 자녀 소유 계좌) | `GRANTEE`(다른 사람 소유 계좌를 `AccountGrant`로 공유받음 — 2026-12 S3,
+    과거 `LEGACY_SHARED` 대체)
   - `canManage`: 이 계좌를 수정·삭제할 수 있는지(소유자/생성자/공용 계좌는 부모 누구나)
   - `usable.{expense,income,transferSource,transferTarget}`: 거래 입력 폼에서 이 계좌를 각 역할로 쓸 수 있는지(`ok`)와
     불가 시 화면에 보여줄 한국어 사유(`reason`, 가능하면 `null`)
+  - `grants`(2026-12 S3 추가, 소유자 본인 조회 시에만 채움, 그 외 `null`): 이 계좌에 내가 내준 공유 목록 —
+    `{personId, canSpend, canViewAll, monthlyLimit}[]`
+  - `myGrant`(2026-12 S3 추가, `relation==GRANTEE`일 때만 채움, 그 외 `null`): 내가 받은 권한 — `{canSpend, canViewAll}`
 
 #### POST /api/v1/accounts
 ```json
@@ -160,6 +167,20 @@ Authorization: Bearer {accessToken}
 - (2026-12 S1 추가) `ownerType`/`ownerPersonId`는 **수정 불가** — 요청값이 기존 값과 다르면 422 `ACCOUNT_OWNER_IMMUTABLE`
   (소유자를 바꿔야 하면 새 계좌를 만들어 이체)
 - (S1 추가) 수정·삭제 관리 권한이 없으면(소유자도 생성자도 아니고, 공용 계좌인데 부모도 아님) **404**(존재 자체를 숨김)
+
+#### PUT /api/v1/accounts/{accountId}/grants/{personId}  ·  DELETE (2026-12 S3 추가)
+계좌 공유(grant) 생성·수정·해제. **계좌 소유자(부모)만** 호출할 수 있다.
+```json
+{ "canSpend": true, "canViewAll": false, "monthlyLimit": null }
+```
+- 응답: 갱신된 `AccountResponse`(해당 계좌의 `grants` 포함)
+- 소유자가 아니면(FAMILY 계좌, 자녀 소유 계좌, 남의 계좌 등) **404**(존재 자체를 숨김)
+- 422 `GRANT_OWNER_NOT_PARENT`: 계좌가 FAMILY 소유 유형이거나, PERSON 계좌인데 그 소유자가 부모가 아님
+  (자녀는 자기 계좌를 남에게 공유할 수 없다)
+- 422 `GRANT_INVALID_TARGET`: 대상(`personId`)이 본인이거나 같은 가족 구성원이 아님
+- `canSpend`/`canViewAll` 둘 다 `false`로 PUT하면 기존 grant를 soft-delete(해제)한다 — `DELETE`와 동일 효과
+- G2(비대칭 허용, 06-auth-design §4-5): grant가 전혀 없어도 **부모는 다른 부모 소유 계좌로 입금(INCOME target /
+  TRANSFER target)은 가능** — grant는 "지출·열람"만 통제하고 입금은 통제하지 않는다
 
 ### 2-2. Category
 
@@ -180,7 +201,12 @@ Authorization: Bearer {accessToken}
 - `view`/`memberId`(2026-12 가계부 재설계 S2 추가): `ALL`(기본) | `WRITTEN_BY_ME`(내가 작성) | `MY_ACCOUNTS`(내 개인계좌가 출금·입금된 거래) | `MEMBER`(특정 구성원이 작성한 거래, `memberId` 필수).
   `MEMBER`는 **부모만** 쓸 수 있고 `memberId`는 같은 가족 구성원이어야 함 — 위반 시 422(일반 `BUSINESS_RULE`, 본인 포함 모든 뷰는 §4-5 열람 권한 범위 안에서만 결과를 반환).
 - 목록 조회는 MyBatis(`TransactionQueryMapper`, 조각 `LedgerAccessFragments.txVisible`)로 처리(2026-12 S2 — 이전 JPQL `TransactionRepository.search`는 제거됨).
-- 응답: 페이지네이션. item의 계좌는 **그 계좌를 볼 수 있는 사람에게만**(`LedgerAccessPolicy.canSee`) 노출, 그 외는 `null`
+- 응답: 페이지네이션. item의 계좌는 **그 계좌를 볼 수 있는 사람에게만**(`LedgerAccessPolicy.canSee`) 노출, 그 외는 `null`.
+  (2026-12 S3 추가) 계좌에 `canViewAll` grant를 받은 사람이 **다른 사람이 쓴 PRIVATE 거래**를 볼 때, 작성자가
+  `visibleToGrantees=true`로 명시하지 않았으면 **마스킹 행**(`masked: true`, `id`/`occurredAt`만 채워지고 나머지는
+  전부 `null`)으로 내려간다. 마스킹 행은 날짜 범위 외의 추가 필터(`type`/`categoryId`/`collectionId`/`scope`/`q`/`view`)가
+  하나라도 걸리면 결과에서 **완전히 제외**된다(필터 매칭 자체가 정보 노출이 되는 것을 막기 위함) — 통계·타임라인·묶음요약에는
+  마스킹 행이 전혀 나오지 않는다.
 ```json
 { "id": 10, "transactionType": "EXPENSE", "amount": 50000, "currency": "KRW",
   "category": { "id": 3, "name": "식비", "icon": "fast-food-outline" },
@@ -189,13 +215,24 @@ Authorization: Bearer {accessToken}
   "subjectPersonId": 1, "visibility": "PARENTS",
   "settlementStatus": "PENDING", "occurredAt": "2026-06-19T08:30:00Z",
   "memo": "마트", "collectionId": null, "tags": ["#장보기"],
-  "createdBy": 1, "canEdit": true }
+  "createdBy": 1, "canEdit": true,
+  "masked": false, "visibleToGrantees": false }
 ```
-- `createdBy`(작성자 person id)·`canEdit`(2026-12 S2 추가): `canEdit`은 **작성자 본인에게만 true**(계좌 소유자의 타인 거래 수정 권한은 S6에서 다룸). `category.icon`은 `CategoryResponse`와 동일(nullable, 없으면 클라가 유형별 기본 아이콘 사용).
+마스킹 행의 예(날짜 외 전부 `null`/기본값):
+```json
+{ "id": 11, "transactionType": null, "amount": null, "currency": null,
+  "category": null, "sourceAccount": null, "targetAccount": null,
+  "subjectPersonId": null, "visibility": null, "settlementStatus": null,
+  "occurredAt": "2026-06-20T01:00:00Z", "memo": null, "collectionId": null, "tags": null,
+  "createdBy": null, "canEdit": false,
+  "masked": true, "visibleToGrantees": false }
+```
+- `createdBy`(작성자 person id)·`canEdit`(2026-12 S2 추가): `canEdit`은 **작성자 본인에게만 true**(마스킹 행은 항상
+  `canEdit:false`). `category.icon`은 `CategoryResponse`와 동일(nullable, 없으면 클라가 유형별 기본 아이콘 사용).
 
 #### GET /api/v1/transactions/{id}  (2026-12 가계부 재설계 S2 추가)
-- 단건 조회. 응답은 목록 item과 동일한 `TransactionResponse`.
-- 열람 권한 밖이면 **404**(존재 자체를 숨김) — 목록과 같은 `LedgerAccessFragments.txVisible` 조각으로 판정(`findVisibleId`).
+- 단건 조회. 응답은 목록 item과 동일한 `TransactionResponse`(마스킹 포함).
+- 열람 권한 밖이면 **404**(존재 자체를 숨김) — 목록과 같은 `LedgerAccessFragments.txVisible` 조각으로 판정(`findVisibleRow`).
 
 #### POST /api/v1/transactions
 ```json
@@ -204,7 +241,7 @@ Authorization: Bearer {accessToken}
   "categoryId": 3, "subjectPersonId": 1,
   "visibility": "PARENTS", "occurredAt": "2026-06-19T08:30:00Z",
   "memo": "마트", "collectionId": null, "tagIds": [7],
-  "source": "MANUAL" }
+  "source": "MANUAL", "visibleToGrantees": false }
 ```
 검증(422):
 - EXPENSE: sourceAccountId 필수, targetAccountId 금지
@@ -215,6 +252,10 @@ Authorization: Bearer {accessToken}
   출금·입금)으로 사용할 수 없는 계좌 — 열람조차 안 되는 계좌를 지정해도 **같은 사유로 응답**(존재 노출 방지).
   계좌 권한 규칙은 06-auth-design §4-5, 사유 코드는 §0 참조
 - (S1 추가) `VISIBILITY_NOT_ALLOWED`: visibility=FAMILY인데 작성자가 자녀이고 관련 계좌가 가족 공용 계좌가 아님
+- (2026-12 S3 추가) `visibleToGrantees`(선택, 기본 `false`): 이 PRIVATE 거래를 계좌의 `canViewAll` grant 보유자에게도
+  전체 공개할지. **작성자가 부모이고, 유형이 EXPENSE/TRANSFER이고, 출금 계좌가 본인 소유일 때만** `true`로 보낼 수
+  있다 — 조건을 벗어나면 422 `VISIBILITY_NOT_ALLOWED`("공유받은 사람에게 보이기는 본인 소유 계좌에서 쓴 지출·이체에만
+  쓸 수 있어요")
 
 #### POST /api/v1/transactions/link-collection (2026-07 리뉴얼 추가)
 가계부 다중선택 → 묶음 일괄연결. 다른 필드는 건드리지 않음(서버가 로드한 엔티티에 collectionId만 변경).

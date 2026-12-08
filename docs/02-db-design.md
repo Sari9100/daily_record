@@ -154,6 +154,28 @@
 > 유지됨(FK 보존). 통계·타임라인에서 삭제된 계좌의 과거 거래는 정상 집계하되, 계좌명은 "(삭제됨)" 표기.
 > 삭제된 계좌는 신규 거래 입력 선택지에서만 제외. 거래 이력 보존이 원칙.
 
+#### AccountGrant (계좌 공유, V7, 2026-12 가계부 재설계 S3 추가)
+| 컬럼 | 타입 | 설명 |
+|------|------|------|
+| id | BIGINT PK | |
+| family_id | BIGINT FK | |
+| account_id | BIGINT FK→Account | 공유되는 계좌 |
+| grantee_person_id | BIGINT FK→Person | 권한을 받는 사람 |
+| can_spend | BOOLEAN DEFAULT TRUE | 이 계좌로 지출(EXPENSE)·이체 출금(TRANSFER source)을 쓸 수 있는지 |
+| can_view_all | BOOLEAN DEFAULT FALSE | 이 계좌에 걸린 **다른 사람의 PRIVATE 거래**를 볼 수 있는지(그래도 작성자가 `visible_to_grantees`를 켜지 않으면 마스킹 행만 보임) |
+| monthly_limit | BIGINT NULL | 월 한도(원 단위, NULL=무제한) — 현재 미사용, S7 대비 |
+| (+ BaseEntity 6컬럼 + `alive_uk` STORED 생성컬럼) | | |
+
+> **유니크**: `(account_id, grantee_person_id, alive_uk)` — soft-delete 후 같은 대상에게 재공유 가능.
+> **생성/수정/해제는 계좌 소유자(부모)만**, `PUT`/`DELETE /api/v1/accounts/{id}/grants/{personId}`(05-api-spec §2-1).
+> `can_spend`/`can_view_all` 둘 다 false면 서버가 grant를 soft-delete한다(빈 all-false row를 남기지 않음).
+> **레거시 L1 폐지**: 과거에는 부모가 다른 부모 소유의 `visibility IN (PARENTS,FAMILY)` 개인 계좌를 암묵적으로
+> 열람·사용할 수 있었다(코드명 L1). S3에서 이 암묵 규칙을 제거하고, 기존에 해당하던 계좌만 V9 데이터 마이그레이션으로
+> 1회 변환해 `AccountGrant` 행을 만들어 주었다(`can_spend=1, can_view_all=0` — 열람 범위를 넓히지 않고 기존 동작만 보존).
+> 이후로는 공유가 전부 이 테이블을 통해 명시적으로 이뤄진다.
+> **G2(비대칭 허용)**: grant 없이도 부모는 다른 부모 소유 계좌로 **입금**(INCOME target / TRANSFER target)은 할 수
+> 있다 — grant가 통제하는 건 "지출/열람"뿐이고 "입금"은 통제 대상이 아니다(06-auth-design §4-5).
+
 #### Category
 | 컬럼 | 타입 | 설명 |
 |------|------|------|
@@ -187,6 +209,7 @@
 | memo | VARCHAR(500) NULL | |
 | collection_id | BIGINT FK→Collection NULL | 이벤트 묶음 (방식 A) |
 | source | ENUM('MANUAL','TEXT','TELEGRAM') | 입력 경로 |
+| **visible_to_grantees** | BOOLEAN DEFAULT FALSE (V8, 2026-12 S3 추가) | 이 PRIVATE 거래를 계좌의 `AccountGrant.can_view_all` 보유자에게도 전체 공개할지. 기본 false(마스킹). 작성자가 부모·유형이 EXPENSE/TRANSFER·출금 계좌가 본인 소유일 때만 true로 설정 가능(`LedgerAccessPolicy.assertCanSetVisibleToGrantees`) |
 | (+ FamilyScopedEntity: author=created_by) | | |
 
 **source/target 계좌 규칙** (거래 유형별 명확화)
@@ -198,8 +221,12 @@
 | TRANSFER | 신한은행 | CMA |
 
 #### Account / Transaction visibility 독립 규칙
-- **거래 내용·금액·카테고리**: transaction.visibility 따름 (PARENTS면 배우자도 봄)
-- **결제 계좌(source/target)**: 계좌 소유자(개인)만 조회. 공유 거래라도 배우자에겐 계좌 숨김
+> **superseded (2026-12 S1~S3)**: 아래 "결제 계좌는 소유자만 조회"는 초기 설계이고 지금은 `LedgerAccessPolicy`
+> 한 곳(소유자/공용/부모→자녀/`AccountGrant`)으로 대체됐다 — 05-api-spec §2-1, 06-auth-design §4-5 참조.
+- **거래 내용·금액·카테고리**: transaction.visibility 따름 (PARENTS면 배우자도 봄). S3부터는 `AccountGrant.can_view_all`
+  보유자가 보는 타인의 PRIVATE 거래는 `visible_to_grantees`가 꺼져 있으면 마스킹 행(날짜만)으로 내려간다.
+- **결제 계좌(source/target)**: ~~계좌 소유자(개인)만 조회~~ → `LedgerAccessPolicy.canSee` 기준(소유자/공용/부모가 보는
+  자녀 계좌/`AccountGrant`로 공유받은 계좌)
 - 운영 방식: 각자 개인 카드로 선지출 → 공용계좌서 정산. "무엇에 썼나"는 공유, "어느 카드"는 개인
 - 거래 visibility가 계좌 visibility를 넘을 수 있음 (의도된 동작)
 

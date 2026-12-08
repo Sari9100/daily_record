@@ -159,6 +159,18 @@ daily_record/
 ---
 
 ## 9. 후속/미완
+- ✅ Hermes 스킬 — 계좌 공유(grant) 반영(2026-12 가계부 재설계 S3, architecture/25 §3.6, **적용·게이트웨이 재기동 완료**):
+  `~/.hermes/shared-skills/family-os/SKILL.md`, `~/.hermes/profiles/ledger/skills/productivity/family-os/SKILL.md`
+  두 사본에 동일하게 적용(백업: `SKILL.md.bak-20261208`).
+  - "Account & Category Discovery" 절에 8번 추가: 배우자/다른 구성원 소유 계좌로 **수입**을 기록하거나 그 계좌에서
+    **이체 출금**을 시도하면 `ACCOUNT_NOT_USABLE`이 된다("지출 허용" grant는 지출만 허용) — 이 오류를 보면 계좌를
+    바꾸지 말고 "본인 계좌로 기록할지" 사용자에게 묻는다.
+  - 같은 절에 "Account relation" 설명 추가: `ledger_lookup` 계좌 목록의 `relation: "GRANTEE"`는 공유받은 계좌(과거
+    `LEGACY_SHARED`가 폐지되고 이 값으로 대체됨) — 한국어로 "공유받은 계좌"라고 부르고 "배우자 계좌"라고 부르지 않는다.
+  - `ledger_search` API 계약에 마스킹 행 안내 추가: 결과에 `masked: true` 행이 섞이면 금액·날짜 외 아무 정보도 없으므로
+    합산·추측하지 말고 "비공개 거래 N건"으로만 말한다.
+  - 적용 뒤 fos-p1, fos-p2, ledger 게이트웨이 3개를 `launchctl kickstart -k`로 재기동, 각각 `MCP: registered 7 tool(s)`
+    로그로 재등록 확인.
 - ⏳ Hermes 스킬 — 계좌·카테고리 매핑 절차 교체(2026-12 가계부 재설계 S1, **diff 작성 완료·적용 전**):
   `~/.hermes/profiles/ledger/skills/productivity/family-os/SKILL.md`
   "Account & Category Discovery" 절. accountId 1, 2, 3… 추측 탐색(기존 "trying accountId 1, 2, 3...")을

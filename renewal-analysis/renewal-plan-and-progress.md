@@ -345,3 +345,54 @@ CollectionPicker,ScheduleForm,DiaryForm,DiaryDetail}.tsx`, `components/ui/{Chip,
 7. 다른 기기에서 `http://<맥미니 IP>:8088/mcp` 연결 거부되는지.
 
 이 7개가 통과하면 C-4(텔레그램 제거) 스펙을 쓴다.
+
+## 11. S3 완료 (2026-12, 계좌 공유(grant) + 레거시 L1 제거)
+
+> 근거: `architecture/25_execution_spec_ledger_stage3_grant.md`. 상위 문서 `architecture/15` §3·§6,
+> 개선 검토 `11` §3·§7·§10(§0이 다른 점을 우선). 기준 커밋 `70f7b04`(B2 배포 완료).
+> 사용자 사전 승인: 운영 DB SELECT(§1 Q3·Q3-b) 실행, 스킬 파일 적용.
+
+### 11-1. 무엇을 고쳤나
+- **백엔드**: `account_grant` 테이블(V7, BaseEntity+`alive_uk`) — 소유자가 다른 가족 구성원에게 `canSpend`/
+  `canViewAll`/`monthlyLimit`을 명시적으로 내준다. `transaction.visible_to_grantees`(V8, 기본 false) — PRIVATE
+  거래를 `canViewAll` 보유자에게도 전체 공개할지 작성자가 직접 정한다. `V9`는 과거 L1(부모가 다른 부모 소유의
+  `PARENTS`/`FAMILY` 개인 계좌를 암묵적으로 보던 규칙)이 적용되던 계좌만 1회성 `INSERT…SELECT`로 grant 행으로
+  변환(`canSpend=1, canViewAll=0` — 열람 범위 확장 없음).
+  `LedgerAccessPolicy`가 grant 인지(`ViewerContext.grantsByAccount`)하도록 재작성 — L1 암묵 규칙(`isLegacyShared`)은
+  제거. G2(비대칭): grant 없어도 부모는 다른 부모 계좌로 **입금**은 가능, 지출·열람만 grant로 통제.
+  `AccountGrantService`/`AccountGrantController`로 `PUT`/`DELETE /accounts/{id}/grants/{personId}` 추가.
+  마스킹(타인 PRIVATE 거래, `visibleToGrantees=false`)은 `TransactionRow`(id·occurredAt만)로만 조회하고 **JPA로
+  엔티티를 로딩하지 않는다** — 날짜 외 필터(type/categoryId/collectionId/scope/q/view)가 걸리면 마스킹 행은 결과에서
+  완전히 제외된다(통계·타임라인·묶음요약은 항상 제외).
+- **프론트**: `domain/ledger.ts`(`relation: GRANTEE`, `masked`/`visibleToGrantees`, `grants`/`myGrant`),
+  `app/accounts.tsx`(공개 범위 칩 제거, "공유" 구역에서 구성원별 [지출 허용]/[내역 전체 보기] 토글),
+  `app/(tabs)/ledger.tsx`(마스킹 행 — 자물쇠 아이콘+"비공개"+`•••`, 누를 수도 선택할 수도 없음),
+  `app/transaction/[id].tsx`(마스킹이면 수정·삭제 불가 안내만).
+- **Hermes 스킬**(저장소 밖, §3.6): 두 SKILL.md 사본에 "공유받은 계좌"(`GRANTEE`) 용어, 마스킹 검색결과 안내,
+  배우자 계좌 수입/이체출금 시 `ACCOUNT_NOT_USABLE` 안내 추가 — 10-deploy-hermes-integration.md §9 참조.
+
+### 11-2. 검증
+- `./gradlew test`: 225개 중 3건 실패, 전부 기존 `GoogleSyncConflictTest`(무관, S3 이전부터 존재). 새로 깨진
+  테스트 없음. 신규: `AccountGrantServiceTest`, `GrantAccessIntegrationTest`(실 MySQL, R4/마스킹/필터제외/
+  통계제외 7건), `V9MigrationTest`(실 MySQL, Flyway Java API로 V8→fixture 삽입→V9 적용 순서 제어, L1 대상 2건·
+  비대상 4건이 섞인 데이터에서 grant 행 2건만 정확히 생성됨을 확인 — §6-5).
+- `npx tsc --noEmit`(frontend): 클린.
+- 금지 파일(§5: `integration/telegram/**`, `mcp/`, `assistant/`, compose/deploy/nginx, 의존성) 전부 diff
+  0줄. `LEGACY_SHARED`/`isLegacyShared` 잔재 grep 0건.
+- 독립 리뷰 에이전트 1회(§9.2 체크리스트: 금지 파일/마스킹 SQL·필터 누설/`viewAllAccountIds` 전체 호출부/
+  grant API 404·422/V7~V9 컨벤션/프론트 토큰색만) — FAIL 없음, CONCERN 2건(둘 다 경미 — `AccountGrantService.
+  delete()`가 `assertGrantableAccount`를 다시 타지 않는 점은 `put()`이 애초에 막아서 무해, `integrationTest`
+  전반의 `TelegramActorResolver` 관련 실패는 S3 이전부터 있던 무관한 선행 결함으로 확인·우회 처리됨).
+- 운영 DB 사전 점검(§1, 사용자 승인 후 SELECT만 실행): **Q3 = 0건**(L1 대상 계좌 없음), **Q3-b = 0건**(해당
+  패턴의 90일 사용 없음) — V9가 운영 데이터에서 grant를 전혀 만들지 않음을 배포 전에 확인.
+
+### 11-3. 사용자가 배포 후 확인할 것 (스펙 §8)
+1. 계좌 화면에서 배우자 계좌가 "공유받음(지출 가능)"으로, 내 계좌에는 "공유 중: 배우자"로 보이는지(이전에
+   공개 범위가 '부모님'·'가족'이었던 계좌).
+2. 배우자 계좌로 지출 입력 → 되고, 수입 입력 → 흐리게 비활성 + 이유 표시.
+3. 내 계좌에서 배우자 계좌로 이체(G2) → 됨.
+4. 공유 구역에서 배우자의 [내역 전체 보기]를 켜면, 배우자 계정 가계부 목록에 내 '나만 보기' 거래가 🔒
+   비공개 행으로(금액 미노출), 통계·홈에는 안 나오는지. 다시 끄면 사라지는지.
+5. [지출 허용]을 끄면 배우자 계정에서 그 계좌로 지출이 막히는지(흐림+이유). 다시 켜면 되는지.
+6. 앱 비서에게 "아내/남편 카드로 커피 3000원" → 기록되는지. 검색 결과에 비공개 행이 있으면 "비공개 N건"
+   으로만 말하는지.
