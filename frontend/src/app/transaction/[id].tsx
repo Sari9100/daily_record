@@ -13,19 +13,22 @@ import { useFamilyMembers } from '@/api/schedule';
 import { useSettings } from '@/api/settings';
 import { useAuthStore } from '@/store/auth';
 import { visibleTo } from '@/lib/visibleTo';
-import { TRANSACTION_TYPE_LABEL, type Transaction } from '@/domain/ledger';
+import { TRANSACTION_TYPE_LABEL, type AccountRef, type Transaction, type TransactionType } from '@/domain/ledger';
 
-/** 유형별 노출 계좌. 그 계좌를 볼 수 없으면 null(=mask, frontend/CLAUDE.md §2). */
-function accountText(t: Transaction): string {
+/**
+ * 유형별 노출 계좌. 그 계좌를 볼 수 없으면 null(=mask, frontend/CLAUDE.md §2).
+ * 마스킹 거래(architecture/25 §2.4)는 이 함수들을 타지 않는다 — 호출부가 먼저 분기한다.
+ */
+function accountText(type: TransactionType, sourceAccount: AccountRef | null, targetAccount: AccountRef | null): string {
   const mask = '비공개';
-  if (t.transactionType === 'EXPENSE') return t.sourceAccount?.name ?? mask;
-  if (t.transactionType === 'INCOME') return t.targetAccount?.name ?? mask;
-  return `${t.sourceAccount?.name ?? mask} → ${t.targetAccount?.name ?? mask}`;
+  if (type === 'EXPENSE') return sourceAccount?.name ?? mask;
+  if (type === 'INCOME') return targetAccount?.name ?? mask;
+  return `${sourceAccount?.name ?? mask} → ${targetAccount?.name ?? mask}`;
 }
 
-function amountText(t: Transaction): string {
-  const sign = t.transactionType === 'EXPENSE' ? '-' : t.transactionType === 'INCOME' ? '+' : '';
-  return `${sign}${Math.round(t.amount).toLocaleString('ko-KR')}원`;
+function amountText(type: TransactionType, amount: number): string {
+  const sign = type === 'EXPENSE' ? '-' : type === 'INCOME' ? '+' : '';
+  return `${sign}${Math.round(amount).toLocaleString('ko-KR')}원`;
 }
 
 export default function EditTransactionScreen() {
@@ -69,6 +72,15 @@ export default function EditTransactionScreen() {
     );
   }
 
+  // [S3, architecture/25 §2.4] 마스킹 거래 — 날짜만 있고 나머지는 null. 수정·삭제 불가.
+  if (t.masked) {
+    return (
+      <EntryContainer title="거래 상세" onClose={() => router.back()}>
+        <EmptyState text="비공개 거래예요. 금액과 내용은 작성자만 볼 수 있어요." />
+      </EntryContainer>
+    );
+  }
+
   if (t.canEdit === false) {
     const authorName = familyQ.data?.find((m) => m.personId === t.createdBy)?.name ?? '알 수 없음';
 
@@ -76,11 +88,14 @@ export default function EditTransactionScreen() {
     const txAccounts = (accountsQ.data ?? []).filter(
       (a) => a.id === t.sourceAccount?.id || a.id === t.targetAccount?.id,
     );
+    // 마스킹(위에서 처리)이 아닌 한 이 지점의 transactionType/amount/visibility 는 항상 서버가 채워 준다.
+    const type = t.transactionType ?? 'EXPENSE';
+    const visibility = t.visibility ?? 'PRIVATE';
     const visibleToResult = me
       ? visibleTo({
           me: { personId: me.personId, name: me.name, role: me.role },
           members: (familyQ.data ?? []).map((m) => ({ personId: m.personId, name: m.name, role: m.role })),
-          visibility: t.visibility,
+          visibility,
           accounts: txAccounts.map((a) => ({ ownerPersonId: a.ownerPersonId, relation: a.relation })),
           myShareLedgerWithParents: settingsQ.data?.shareLedgerWithParents ?? false,
         })
@@ -89,16 +104,16 @@ export default function EditTransactionScreen() {
     return (
       <EntryContainer title="거래 상세" onClose={() => router.back()}>
         <ScrollView contentContainerStyle={styles.summary}>
-          <SummaryRow label="금액" value={amountText(t)} />
-          <SummaryRow label="유형" value={TRANSACTION_TYPE_LABEL[t.transactionType]} />
+          <SummaryRow label="금액" value={amountText(type, t.amount ?? 0)} />
+          <SummaryRow label="유형" value={TRANSACTION_TYPE_LABEL[type]} />
           <SummaryRow label="카테고리" value={t.category?.name ?? '(미분류)'} />
-          <SummaryRow label="계좌" value={accountText(t)} />
+          <SummaryRow label="계좌" value={accountText(type, t.sourceAccount, t.targetAccount)} />
           <SummaryRow label="날짜" value={format(parseISO(t.occurredAt), 'yyyy-MM-dd HH:mm')} />
           <SummaryRow label="메모" value={t.memo ?? '-'} />
 
           <View style={styles.summaryRow}>
             <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>공개 범위</Text>
-            <PermissionBadge visibility={t.visibility} />
+            <PermissionBadge visibility={visibility} />
           </View>
 
           <SummaryRow label="작성자" value={authorName} />
@@ -117,16 +132,17 @@ export default function EditTransactionScreen() {
 
   const initial: TransactionInitial = {
     id: t.id,
-    type: t.transactionType,
-    amount: String(t.amount),
+    // canEdit===true 는 작성자 본인만(마스킹 거래는 항상 canEdit=false) — 아래 필드는 항상 채워져 있다.
+    type: t.transactionType ?? 'EXPENSE',
+    amount: String(t.amount ?? 0),
     sourceId: t.sourceAccount?.id ?? null,
     targetId: t.targetAccount?.id ?? null,
     categoryId: t.category?.id ?? null,
-    visibility: t.visibility,
+    visibility: t.visibility ?? 'PRIVATE',
     memo: t.memo ?? '',
     occurredAt: t.occurredAt,
     collectionId: t.collectionId,
-    tags: t.tags,
+    tags: t.tags ?? undefined,
   };
 
   return (

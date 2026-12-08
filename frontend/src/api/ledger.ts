@@ -200,6 +200,23 @@ export function useDeleteAccount() {
   });
 }
 
+// ---- 계좌 공유(grant, architecture/25 §3.3) ----
+
+export type AccountGrantInput = { canSpend: boolean; canViewAll: boolean; monthlyLimit?: number | null };
+
+/** 공유 생성·수정(둘 다 false면 서버가 해제로 처리). 응답은 갱신된 Account. */
+export function useSetAccountGrant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ accountId, personId, body }: { accountId: number; personId: number; body: AccountGrantInput }) => {
+      const res = await api.put<ApiResponse<Account>>(`/accounts/${accountId}/grants/${personId}`, body);
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '공유 설정에 실패했습니다.');
+      return res.data.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['accounts'] }),
+  });
+}
+
 // ---- 카테고리 CRUD ----
 
 export function useCreateCategory() {

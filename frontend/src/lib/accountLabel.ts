@@ -22,10 +22,10 @@ export function accountLabel(account: Account, members: FamilyMember[]): Account
   if (account.relation === 'FAMILY') {
     return { title: account.name, subtitle: '가족 공용' };
   }
-  if (account.relation === 'LEGACY_SHARED') {
+  if (account.relation === 'GRANTEE') {
     const owner = findOwner(account, members);
     const ownerName = owner?.name ?? UNKNOWN_OWNER;
-    return { title: `${ownerName} · ${account.name}`, subtitle: '함께 쓰는 계좌' };
+    return { title: `${ownerName} · ${account.name}`, subtitle: '공유받은 계좌' };
   }
   if (account.relation === 'CHILD_VIEW' || (account.relation === 'CREATOR' && account.ownerType === 'PERSON')) {
     const owner = findOwner(account, members);

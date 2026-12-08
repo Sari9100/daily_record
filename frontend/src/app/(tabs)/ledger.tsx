@@ -45,8 +45,9 @@ function amountColor(type: Transaction['transactionType'], theme: ReturnType<typ
 }
 
 function amountText(t: Transaction): string {
+  // 마스킹 행(t.masked)은 이 함수를 타지 않는다(Row가 먼저 분기) — amount null 가드는 타입만 맞춘다.
   const sign = t.transactionType === 'EXPENSE' ? '-' : t.transactionType === 'INCOME' ? '+' : '';
-  return `${sign}${Math.round(t.amount).toLocaleString('ko-KR')}원`;
+  return `${sign}${Math.round(t.amount ?? 0).toLocaleString('ko-KR')}원`;
 }
 
 /** 유형별 노출 계좌. 마스킹(null)은 "비공개"(빈칸 금지, frontend/CLAUDE.md §2). */
@@ -80,6 +81,24 @@ function Row({
   members: FamilyMember[] | undefined;
 }) {
   const theme = useTheme();
+
+  // [S3, architecture/25 §4.4] 마스킹 행 — 날짜만 있고 금액·내용은 없다. 누를 수도 선택할 수도 없다.
+  if (t.masked) {
+    const dateLabel = format(parseISO(t.occurredAt), 'M/d HH:mm');
+    return (
+      <View style={styles.row} accessibilityLabel={`비공개 거래, ${dateLabel}`}>
+        <Ionicons name="lock-closed-outline" size={18} color={theme.textMuted} />
+        <View style={styles.rowLeft}>
+          <Text style={[styles.rowTitle, { color: theme.textSecondary }]}>비공개</Text>
+        </View>
+        <View style={styles.rowRight}>
+          <Text style={[styles.amount, { color: theme.textMuted }]}>•••</Text>
+          <Text style={[styles.time, { color: theme.textMuted }]}>{dateLabel}</Text>
+        </View>
+      </View>
+    );
+  }
+
   const title = t.category?.name ?? t.memo ?? '(미분류)';
   return (
     <Pressable style={styles.row} onPress={onPress}>

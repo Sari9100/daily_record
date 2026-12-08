@@ -136,7 +136,7 @@ export default function CollectionSummaryScreen() {
                   </View>
                   <Text style={[styles.txAmount, { color: amountColor(t.transactionType, theme) }]}>
                     {t.transactionType === 'EXPENSE' ? '-' : t.transactionType === 'INCOME' ? '+' : ''}
-                    {won(t.amount)}
+                    {won(t.amount ?? 0)}
                   </Text>
                 </Pressable>
               )}
