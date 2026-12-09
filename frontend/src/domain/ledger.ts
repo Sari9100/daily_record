@@ -30,6 +30,29 @@ export type Transaction = {
   masked: boolean;
   /** 작성자(부모)가 PRIVATE 거래를 can_view_all 공유받은 사람에게도 전체 공개했는지. */
   visibleToGrantees: boolean;
+  /** [S7] create/update 응답에만 있다(목록·단건 조회는 []). architecture/28 §1.2. */
+  warnings?: LimitWarning[];
+};
+
+/** [S7] 공유 계좌 월 한도 경고(architecture/28 Z5) — 저장은 막지 않는다. */
+export type LimitWarning = {
+  code: 'LIMIT_EXCEEDED' | 'LIMIT_NEAR';
+  limit: number;
+  used: number;
+  remaining: number;
+  /** "YYYY-MM"(계좌 소유자 timezone 기준). */
+  month: string;
+  accountId: number;
+};
+
+/** [S7] `GET /accounts/{id}/limits` 응답 1줄. */
+export type GrantUsage = {
+  personId: number;
+  name: string | null;
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+  month: string;
 };
 
 export type AccountUsable = { ok: boolean; reason: string | null };
@@ -43,7 +66,7 @@ export type AccountGrant = {
 };
 
 /** grantee에게만 채워진다 — 내가 받은 공유 내용. */
-export type MyGrant = { canSpend: boolean; canViewAll: boolean };
+export type MyGrant = { canSpend: boolean; canViewAll: boolean; monthlyLimit: number | null };
 
 export type Account = {
   id: number;

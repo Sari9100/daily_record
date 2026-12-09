@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text
 import { AxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
+import { format, parseISO } from 'date-fns';
 
 import { Banner, Button, SegmentedControl, type SegmentOption } from '@/components/ui';
 import { AccountPicker } from './AccountPicker';
@@ -10,22 +11,39 @@ import { AmountInput } from './AmountInput';
 import { CategoryGrid } from './CategoryGrid';
 import { DatePill } from './DatePill';
 import { VisibilitySelector } from './VisibilitySelector';
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing } from '@/constants/theme';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { useTheme } from '@/hooks/use-theme';
 import { useRecentLedger } from '@/hooks/use-recent-ledger';
-import { useAccounts, useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from '@/api/ledger';
+import { useAccountLimits, useAccounts, useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from '@/api/ledger';
 import { useFamilyMembers } from '@/api/schedule';
 import { useSettings } from '@/api/settings';
 import { useTags } from '@/api/tag';
 import { useAuthStore } from '@/store/auth';
 import { useToastStore } from '@/store/toast';
 import { confirmAsync } from '@/lib/confirm';
+import { formatWon } from '@/lib/amount';
 import { today } from '@/lib/occurredAt';
 import { setLastQuickAdd } from '@/lib/prefs';
 import { visibleTo } from '@/lib/visibleTo';
 import type { Transaction, TransactionCreate, TransactionType } from '@/domain/ledger';
 import type { Visibility } from '@/domain/types';
+
+/** [S7 §2.2] 한도 막대 색 — 80% 미만 primary, 80~100% warn, 초과 danger. */
+function limitMeterColor(pct: number, theme: ReturnType<typeof useTheme>): string {
+  if (pct > 100) return theme.danger;
+  if (pct >= 80) return theme.warn;
+  return theme.primary;
+}
+
+/** [S7 §2.2-3] 저장 뒤 토스트에 붙는 한도 경고 문구. 서버 응답(warnings)이 기준이다. */
+function warningSuffix(tx: Transaction): string {
+  const w = tx.warnings?.[0];
+  if (!w) return '';
+  if (w.code === 'LIMIT_EXCEEDED') return ` · 이번 달 한도를 ${formatWon(-w.remaining)}원 넘었어요`;
+  const pct = w.limit > 0 ? Math.round((w.used / w.limit) * 100) : 0;
+  return ` · 이번 달 한도의 ${pct}%를 썼어요`;
+}
 
 const TYPE_OPTIONS: SegmentOption<TransactionType>[] = [
   { value: 'EXPENSE', label: '지출' },
@@ -149,6 +167,29 @@ export function TransactionEntry({
     [accountsQ.data, sourceId, targetId],
   );
   const allFamilyAccounts = selectedAccounts.length > 0 && selectedAccounts.every((a) => a.relation === 'FAMILY');
+  const members = familyQ.data ?? [];
+
+  // [S7 §2.2] 한도 상자 — 지출이고 고른 출금 계좌가 공유받은 계좌일 때만.
+  const sourceAccount = accountsQ.data?.find((a) => a.id === sourceId);
+  const showLimitBox = type === 'EXPENSE' && sourceAccount?.relation === 'GRANTEE';
+  const ownerName = members.find((m) => m.personId === sourceAccount?.ownerPersonId)?.name ?? '소유자';
+  const limit = showLimitBox ? sourceAccount?.myGrant?.monthlyLimit ?? null : null;
+  const limitMonth = format(parseISO(occurredAt), 'yyyy-MM');
+  const limitsAccountId = showLimitBox && limit != null && sourceId != null ? sourceId : null;
+  const limitsQ = useAccountLimits(limitsAccountId, limitMonth);
+  const myUsage = limitsQ.data?.find((g) => g.personId === me?.personId);
+  // 수정 모드이고 원래 거래가 같은 계좌·EXPENSE·같은 달이면, 그 금액은 used 에 이미 들어있으므로 빼고 새 금액을 더한다.
+  const originalSameContext =
+    mode === 'edit' &&
+    initial?.type === 'EXPENSE' &&
+    initial?.sourceId === sourceId &&
+    initial?.occurredAt != null &&
+    format(parseISO(initial.occurredAt), 'yyyy-MM') === limitMonth;
+  const originalAmount = originalSameContext ? Number(initial?.amount ?? 0) : 0;
+  const enteredAmount = amount ? Number(amount) : 0;
+  const expected = (myUsage?.used ?? 0) - originalAmount + enteredAmount;
+  const limitPct = limit != null && limit > 0 ? Math.round((expected / limit) * 100) : 0;
+  const overLimit = limit != null && expected > limit;
 
   // 선택된 계좌가 전부 가족 공용일 때만 공개 범위 기본값이 '가족 모두'로 바뀐다(§3.6 — 일부만 공용이면
   // VisibilitySelector가 그 선택지를 자녀에게 보여주지 않으므로, 일부만으로 자동 전환하면 선택 불가능한
@@ -169,7 +210,6 @@ export function TransactionEntry({
     setVisibility(v);
   };
 
-  const members = familyQ.data ?? [];
   const myShareLedgerWithParents = settingsQ.data?.shareLedgerWithParents ?? false;
 
   const visibleToResult = useMemo(() => {
@@ -209,10 +249,17 @@ export function TransactionEntry({
     tagIds: selectedTagIds,
   });
 
+  /** [S7 §2.2-2] 예상이 한도를 넘으면 저장 전에 한 번 더 확인한다. Z3: 알림 문장 없음. 취소하면 false. */
+  const confirmOverLimitIfNeeded = async (): Promise<boolean> => {
+    if (limit == null || !overLimit) return true;
+    const over = expected - limit;
+    return confirmAsync(`이번 달 한도를 넘어요\n한도를 ${formatWon(over)}원 넘어요. 그래도 저장할까요?`, '저장');
+  };
+
   const notifyUndoableCreate = (tx: Transaction) => {
     setLastQuickAdd('EXPENSE'); // 유형이 수입·이체여도 '지출' 타일로 기억한다(18번 §3.8, 문자 그대로).
     showToast({
-      message: '저장했어요',
+      message: `저장했어요${warningSuffix(tx)}`,
       actionLabel: '실행 취소',
       onAction: async () => {
         try {
@@ -249,6 +296,7 @@ export function TransactionEntry({
       setFormError(err);
       return;
     }
+    if (!(await confirmOverLimitIfNeeded())) return;
     setFormError(null);
     const body = buildBody();
     try {
@@ -258,7 +306,7 @@ export function TransactionEntry({
         onSaved(tx);
       } else {
         const tx = await updateMut.mutateAsync(body);
-        showToast({ message: '수정했어요' });
+        showToast({ message: `수정했어요${warningSuffix(tx)}` });
         onSaved(tx);
       }
     } catch (e) {
@@ -272,6 +320,7 @@ export function TransactionEntry({
       setFormError(err);
       return;
     }
+    if (!(await confirmOverLimitIfNeeded())) return;
     setFormError(null);
     const body = buildBody();
     try {
@@ -331,6 +380,33 @@ export function TransactionEntry({
           mePersonId={me.personId}
         />
 
+        {showLimitBox && (
+          <View style={[styles.limitBox, { backgroundColor: theme.surfaceMuted }]}>
+            <Text style={[styles.limitLine, { color: theme.textSecondary }]}>
+              {ownerName} 계좌에서 나가요. {ownerName}의 가계부와 통계에 표시돼요.
+            </Text>
+            {limit != null && (
+              <>
+                <View style={styles.limitRow}>
+                  <Text style={[styles.limitLabel, { color: theme.textSecondary }]}>이번 달 한도 (이번 입력 포함)</Text>
+                  <Text style={[styles.limitValue, { color: overLimit ? theme.danger : theme.text }]}>
+                    {overLimit ? '⚠ ' : ''}
+                    {formatWon(expected)} / {formatWon(limit)}원 ({limitPct}%)
+                  </Text>
+                </View>
+                <View style={[styles.limitTrack, { backgroundColor: theme.grid }]}>
+                  <View
+                    style={[
+                      styles.limitFill,
+                      { width: `${Math.min(Math.max(limitPct, 0), 100)}%`, backgroundColor: limitMeterColor(limitPct, theme) },
+                    ]}
+                  />
+                </View>
+              </>
+            )}
+          </View>
+        )}
+
         {type !== 'TRANSFER' && (
           <CategoryGrid type={type === 'INCOME' ? 'INCOME' : 'EXPENSE'} value={categoryId} onChange={setCategoryId} />
         )}
@@ -381,4 +457,11 @@ const styles = StyleSheet.create({
   visibleToText: { fontSize: 12 },
   actions: { flexDirection: 'row', gap: Spacing.two },
   flexBtn: { flex: 1 },
+  limitBox: { borderRadius: Radius.lg, padding: Spacing.three, gap: Spacing.two },
+  limitLine: { fontSize: 13 },
+  limitRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: Spacing.two },
+  limitLabel: { fontSize: 12 },
+  limitValue: { fontSize: 12, fontWeight: '700' },
+  limitTrack: { height: 6, borderRadius: 3, overflow: 'hidden' },
+  limitFill: { height: 6, borderRadius: 3 },
 });

@@ -551,3 +551,66 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
    고르면 제목이 "지출 · {이름} 계좌에서 나간 금액"으로 바뀌는지.
 4. (선택) 공유 계좌가 있으면 "누가 썼나" 카드가 두 사람 색으로 보이는지.
 5. 막대를 누르면 내역으로 이동해 "내 계좌" 칩 + 카테고리 칩이 걸리고, 목록 지출 합이 막대 금액과 같은지.
+
+## 14. S7 완료 (2026-12, 공유 계좌 월 한도 경고)
+
+> 근거: `architecture/28_execution_spec_ledger_stage7_limits.md`. 기준 커밋 `3a4eee2`(S4 배포 시점).
+> 범위 밖(S5로 미룸): 소유자에게 가는 80%·초과 알림(알림 테이블 없음). Hermes 스킬 문구(C-4 뒤 S4-H).
+
+### 14-1. 무엇을 고쳤나
+- **한도 계산**(`ledger/service/LedgerLimitService.java`, 신규): `evaluate(tx, writerPersonId)` —
+  EXPENSE·출금계좌 있음·작성자에게 그 계좌 grant 있음·grant의 monthlyLimit not null 일 때만 계산한다.
+  소유자·공용 계좌·부모 직접 입력은 grant 가 없어 자동으로 빠진다. 월 경계는 **계좌 소유자의
+  person.timezone**(Z1)의 달력 월 [월초, 다음달 월초). `TransactionRepository.sumGranteeExpense`(신규
+  JPQL 1개, `@SoftDelete`가 삭제 행을 자동 거름)로 그 계좌·그 작성자·EXPENSE·그 달 합계를 구하고,
+  Z5(초과 EXCEEDED, 80%↑ NEAR, 둘 다면 EXCEEDED만)로 판정한다. `usage(accountId, month)`는 limits API용 —
+  grant마다 한 줄, 한도 없는 grant도 포함한다(limit/remaining=null).
+- **저장 응답**: `TransactionService.create`/`update`는 저장 뒤 **flush**하고(이번 저장분을 합계에 포함,
+  수정 시 기존 금액이 자동으로 빠짐 — 행이 이미 새 금액이므로) `limitService.evaluate`를 호출해
+  `TransactionResponse.warnings`(신규 필드, 목록·단건 조회는 항상 `[]`)에 담는다. **저장은 절대 막지
+  않는다**(예외를 던지지 않음). `TelegramService.create`는 `transactionService.create`를 그대로 거치므로
+  MCP에도 `warnings`가 자동으로 실린다(`integration/telegram` 무변경).
+- **limits API**(`GET /accounts/{id}/limits?month=YYYY-MM`, `AccountGrantController`에 추가) — 클래스
+  레벨 공통 경로를 없애고 메서드마다 전체 경로를 쓰도록 바꿨다(`.../grants/{personId}`와 `.../limits`가
+  형제 경로라 공통 접두사로 묶을 수 없었음). 권한 3분기(`AccountGrantService.limits`): 관리 권한(소유자·
+  생성자·공용 계좌 부모)이면 전체 grant, 그 계좌의 grantee면 본인 줄만, 그 밖엔 404. month 형식이 틀리면
+  422.
+- **`MyGrant.monthlyLimit`**: `AccountResponse.MyGrant`에 추가. `AccountService.list()`에 내가
+  grantee 인 계좌들의 grant를 쿼리 1회로 모으는 맵을 추가해 N+1을 피하면서 값을 채운다(`toResponseSingle`은
+  단건이라 그 자리에서 조회).
+- **프론트 타입·훅**: `domain/ledger.ts`에 `LimitWarning`·`GrantUsage` 추가, `Transaction.warnings?`·
+  `MyGrant.monthlyLimit` 추가. `api/ledger.ts`에 `useAccountLimits(accountId, month)`(신규, `enabled:
+  accountId != null`) + 거래 생성·수정·삭제와 grant 변경 성공 시 `['accountLimits']` 무효화.
+- **`AccountsView.tsx`**: **버그 예방(필수)** — `toggleGrant`가 이제 `monthlyLimit`을 항상 같이 보낸다
+  (안 보내면 PUT이 null로 덮어써서 토글마다 한도가 지워지는 버그였다). 지출 허용이 켜진 줄 아래에 "월
+  한도" 칩 5개(10만·20만·30만·50만·한도 없음, 현재 값이 없으면 "{N}원" 칩 추가)와 "이번 달 N원 사용
+  (P%)" + 막대(80%↑ 노랑 ⚠, 초과 빨강)를 추가했다. 지출 허용이 꺼진 줄에는 한도 UI를 안 보이되, 서버
+  값(monthlyLimit)은 그대로 보낸다(지우지 않음).
+- **`TransactionEntry.tsx`**: 지출이고 고른 출금 계좌가 공유받은 계좌(`relation==='GRANTEE'`)면
+  `AccountPicker` 바로 아래에 한도 상자를 그린다 — "{소유자} 계좌에서 나가요…" 줄 + (한도 있으면) "이번
+  달 한도 (이번 입력 포함) {예상}/{한도}원 (P%)" + 막대. 예상 = `limits.used − (수정 모드·같은 계좌·EXPENSE·
+  같은 달이면 원래 금액) + 입력 금액`, 날짜를 바꾸면 month 가 바뀌어 `useAccountLimits`가 다시 조회한다.
+  `submit`/`saveAndAddMore` 둘 다, 검증 통과 뒤 예상 > 한도면 `confirmAsync`로 한 번 더 확인한다(Z3: "저장하면
+  엄마에게 알림이 가요" 문장은 뺌 — 아직 사실이 아님). 저장 뒤 토스트는 서버 `warnings[0]`을 그대로 따른다
+  (EXCEEDED/NEAR 문구를 "저장했어요"/"수정했어요" 뒤에 붙임) — 클라 예상과 서버 결과가 달라도 서버 값이 기준.
+
+### 14-2. 검증
+- `./gradlew test`: 232개 중 3건 실패, 전부 기존 `GoogleSyncConflictTest`(무관). 새로 깨진 테스트 없음 —
+  시그니처 변경으로 깨진 기존 테스트(`AccountGrantServiceTest`·`TransactionServiceTest`·
+  `GrantAccessIntegrationTest`·`MyBatisMapperIntegrationTest`)는 mock/인자 추가로 수정.
+  신규 `LedgerLimitIntegrationTest`(실 MySQL, §1.5 9건 전부 통과 — EXCEEDED/NEAR 판정, 80%·초과 동시 발생 시
+  EXCEEDED만, 수정 시 이중 계산 없음, 소유자·공용계좌·한도null 은 경고 없음, 지난달 날짜 판정, 삭제 거래
+  제외, limits API 권한 3분기+month 422, grant 해제 뒤 과거 거래 수정은 경고 없음).
+- `npx tsc --noEmit`(frontend): 클린.
+- 허용 파일(§3) 밖 변경 없음 — `LedgerAccessFragments.xml`·`integration/**`·`mcp/**`·`~/.hermes/**`·
+  `components/ui/*`·`components/calendar/*`·새 마이그레이션·`docker-compose.yml`·`package.json` 전부
+  diff 0줄.
+
+### 14-3. 사용자가 배포 후 확인할 것 (스펙 §5, 선택)
+공유 중인 계좌가 없으면 한 번 만들어보고 되돌린다.
+1. A: 계좌 → 내 계좌 → 공유 → B "지출 허용" 켜기 → 월 한도 "10만". 같은 화면에 "이번 달 0원 사용 (0%)".
+2. B: ＋ → 지출 → 그 계좌 선택 → 상자에 "A 계좌에서 나가요…"와 한도 막대가 보이는지.
+3. B가 85,000 입력 → 막대가 노랑으로, 저장하면 "저장했어요 · 이번 달 한도의 85%를 썼어요".
+4. B가 30,000 더 입력 → 저장 전 "한도를 15,000원 넘어요" 확인 → 저장하면 "…15,000원 넘었어요".
+5. A: 공유 줄에 "⚠ 이번 달 115,000원 사용 (115%)"이 보이는지.
+6. 정리: B가 테스트 거래 2개 삭제, A가 공유를 끈다.

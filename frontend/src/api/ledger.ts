@@ -7,6 +7,7 @@ import type {
   Category,
   CategoryCreate,
   CategoryType,
+  GrantUsage,
   Statistics,
   StatsBasis,
   Transaction,
@@ -114,6 +115,7 @@ export function useCreateTransaction() {
       qc.invalidateQueries({ queryKey: ['transactions'] });
       qc.invalidateQueries({ queryKey: ['transaction'] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
+      qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
     },
   });
 }
@@ -134,6 +136,7 @@ export function useUpdateTransaction(id: number) {
       qc.invalidateQueries({ queryKey: ['transactions'] });
       qc.invalidateQueries({ queryKey: ['transaction', id] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
+      qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
     },
   });
 }
@@ -146,6 +149,7 @@ export function useDeleteTransaction() {
       qc.invalidateQueries({ queryKey: ['transactions'] });
       qc.invalidateQueries({ queryKey: ['transaction', id] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
+      qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
     },
   });
 }
@@ -214,7 +218,26 @@ export function useSetAccountGrant() {
       if (!res.data.data) throw new Error(res.data.error?.message ?? '공유 설정에 실패했습니다.');
       return res.data.data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['accounts'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['accounts'] });
+      qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
+    },
+  });
+}
+
+// ---- [S7] 월 한도(architecture/28) ----
+
+async function fetchAccountLimits(accountId: number, month: string): Promise<GrantUsage[]> {
+  const res = await api.get<ApiResponse<GrantUsage[]>>(`/accounts/${accountId}/limits`, { params: { month } });
+  return res.data.data ?? [];
+}
+
+/** `GET /accounts/{id}/limits?month=YYYY-MM`. accountId 가 없으면 쿼리를 보내지 않는다. */
+export function useAccountLimits(accountId: number | null, month: string) {
+  return useQuery({
+    queryKey: ['accountLimits', accountId, month],
+    queryFn: () => fetchAccountLimits(accountId as number, month),
+    enabled: accountId != null,
   });
 }
 

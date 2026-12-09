@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { format } from 'date-fns';
 
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
-import { Banner, BottomSheetModal, Button, EmptyState, ListRow, TextField, Toggle } from '@/components/ui';
+import { Banner, BottomSheetModal, Button, Chip, EmptyState, ListRow, TextField, Toggle } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
+  useAccountLimits,
   useAccounts,
   useCreateAccount,
   useDeleteAccount,
@@ -18,6 +20,7 @@ import { useFamilyMembers } from '@/api/schedule';
 import { ASSET_TYPE_LABEL, type Account, type AccountOwnerType, type AssetType } from '@/domain/ledger';
 import { useAuthStore } from '@/store/auth';
 import { confirmAsync } from '@/lib/confirm';
+import { formatWon } from '@/lib/amount';
 
 const ASSET_OPTIONS: ChipOption<AssetType>[] = [
   { value: 'BANK', label: '은행' },
@@ -28,6 +31,22 @@ const OWNER_OPTIONS: ChipOption<AccountOwnerType>[] = [
   { value: 'PERSON', label: '개인' },
   { value: 'FAMILY', label: '가족공용' },
 ];
+
+/** [S7, architecture/28 Z4] 월 한도 칩 — 값이 이 중에 없으면 "{N}원" 칩을 하나 더 보여 준다. */
+const LIMIT_PRESETS: { value: number | null; label: string }[] = [
+  { value: 100_000, label: '10만' },
+  { value: 200_000, label: '20만' },
+  { value: 300_000, label: '30만' },
+  { value: 500_000, label: '50만' },
+  { value: null, label: '한도 없음' },
+];
+
+/** [S7 §2.2·§2.3] 한도 막대 색 — 80% 미만 primary, 80~100% warn, 초과 danger. */
+function meterColor(pct: number, theme: ReturnType<typeof useTheme>): string {
+  if (pct > 100) return theme.danger;
+  if (pct >= 80) return theme.warn;
+  return theme.primary;
+}
 
 /**
  * 계좌 세그먼트 본문(UX-3 §2.5). `app/accounts.tsx`에서 그대로 옮겼다 — 로직·모양은 바꾸지 않는다(UX-4 몫).
@@ -43,6 +62,7 @@ export function AccountsView() {
   const updateMut = useUpdateAccount();
   const deleteMut = useDeleteAccount();
   const grantMut = useSetAccountGrant();
+  const thisMonth = format(new Date(), 'yyyy-MM');
 
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -76,6 +96,8 @@ export function AccountsView() {
   };
 
   const editing = editingId != null ? accountsQ.data?.find((a) => a.id === editingId) ?? null : null;
+  const usageQ = useAccountLimits(editing?.id ?? null, thisMonth);
+  const usageByPersonId = new Map((usageQ.data ?? []).map((g) => [g.personId, g]));
 
   const save = async () => {
     if (!name.trim()) {
@@ -106,10 +128,11 @@ export function AccountsView() {
     }
   };
 
+  /** current.monthlyLimit 를 항상 같이 보낸다 — 안 보내면 PUT이 null로 덮어써서 토글마다 한도가 지워진다(버그 예방, §2.3-1). */
   const toggleGrant = async (
     accountId: number,
     personId: number,
-    current: { canSpend: boolean; canViewAll: boolean },
+    current: { canSpend: boolean; canViewAll: boolean; monthlyLimit: number | null },
     field: 'canSpend' | 'canViewAll',
     nextValue: boolean,
   ) => {
@@ -127,6 +150,20 @@ export function AccountsView() {
         personId,
         body: { ...current, [field]: nextValue },
       });
+    } catch (e) {
+      setGrantError(e instanceof Error ? e.message : '공유 설정에 실패했습니다.');
+    }
+  };
+
+  const setMonthlyLimit = async (
+    accountId: number,
+    personId: number,
+    current: { canSpend: boolean; canViewAll: boolean },
+    monthlyLimit: number | null,
+  ) => {
+    setGrantError(null);
+    try {
+      await grantMut.mutateAsync({ accountId, personId, body: { ...current, monthlyLimit } });
     } catch (e) {
       setGrantError(e instanceof Error ? e.message : '공유 설정에 실패했습니다.');
     }
@@ -202,6 +239,12 @@ export function AccountsView() {
                 const grant = grantByPersonId.get(m.personId);
                 const canSpend = grant?.canSpend ?? false;
                 const canViewAll = grant?.canViewAll ?? false;
+                const monthlyLimit = grant?.monthlyLimit ?? null;
+                const grantState = { canSpend, canViewAll, monthlyLimit };
+                const usage = usageByPersonId.get(m.personId);
+                const pct = usage?.limit != null && usage.limit > 0 ? Math.round((usage.used / usage.limit) * 100) : null;
+                const extraChip =
+                  monthlyLimit != null && !LIMIT_PRESETS.some((p) => p.value === monthlyLimit) ? monthlyLimit : null;
                 return (
                   <View key={m.personId} style={styles.grantRow}>
                     <Text style={[styles.grantName, { color: theme.text }]}>{m.name}</Text>
@@ -209,7 +252,7 @@ export function AccountsView() {
                       <Text style={[styles.grantToggleLabel, { color: theme.textSecondary }]}>지출 허용</Text>
                       <Toggle
                         value={canSpend}
-                        onValueChange={(v) => toggleGrant(editing.id, m.personId, { canSpend, canViewAll }, 'canSpend', v)}
+                        onValueChange={(v) => toggleGrant(editing.id, m.personId, grantState, 'canSpend', v)}
                         accessibilityLabel={`${m.name} 지출 허용`}
                       />
                     </View>
@@ -217,13 +260,57 @@ export function AccountsView() {
                       <Text style={[styles.grantToggleLabel, { color: theme.textSecondary }]}>내역 전체 보기</Text>
                       <Toggle
                         value={canViewAll}
-                        onValueChange={(v) => toggleGrant(editing.id, m.personId, { canSpend, canViewAll }, 'canViewAll', v)}
+                        onValueChange={(v) => toggleGrant(editing.id, m.personId, grantState, 'canViewAll', v)}
                         accessibilityLabel={`${m.name} 내역 전체 보기`}
                       />
                     </View>
+
+                    {canSpend && (
+                      <View style={styles.limitBox}>
+                        <Text style={[styles.grantToggleLabel, { color: theme.textSecondary }]}>월 한도</Text>
+                        <View style={styles.limitChipRow}>
+                          {LIMIT_PRESETS.map((p) => (
+                            <Chip
+                              key={p.label}
+                              label={p.label}
+                              selected={monthlyLimit === p.value}
+                              onPress={() => setMonthlyLimit(editing.id, m.personId, { canSpend, canViewAll }, p.value)}
+                            />
+                          ))}
+                          {extraChip != null && (
+                            <Chip label={`${formatWon(extraChip)}원`} selected onPress={() => {}} />
+                          )}
+                        </View>
+                        {usage && (
+                          <>
+                            <Text
+                              style={[
+                                styles.usageText,
+                                { color: pct != null && pct >= 80 ? theme.warnInk : theme.textSecondary },
+                              ]}>
+                              {pct != null && pct >= 80 ? '⚠ ' : ''}
+                              이번 달 {formatWon(usage.used)}원 사용{pct != null ? ` (${pct}%)` : ''}
+                            </Text>
+                            {pct != null && (
+                              <View style={[styles.meterTrack, { backgroundColor: theme.grid }]}>
+                                <View
+                                  style={[
+                                    styles.meterFill,
+                                    { width: `${Math.min(pct, 100)}%`, backgroundColor: meterColor(pct, theme) },
+                                  ]}
+                                />
+                              </View>
+                            )}
+                          </>
+                        )}
+                      </View>
+                    )}
                   </View>
                 );
               })}
+            <Text style={[styles.limitHelp, { color: theme.textSecondary }]}>
+              한도를 넘어도 막지는 않아요. 입력할 때 알려 줘요.
+            </Text>
             {grantError && <Banner variant="crit" message={grantError} onClose={() => setGrantError(null)} />}
           </View>
         )}
@@ -264,4 +351,10 @@ const styles = StyleSheet.create({
   grantName: { fontSize: 14, fontWeight: '600' },
   grantToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   grantToggleLabel: { fontSize: 13 },
+  limitBox: { gap: 6, marginTop: 4 },
+  limitChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  usageText: { fontSize: 12 },
+  meterTrack: { height: 6, borderRadius: 3, overflow: 'hidden' },
+  meterFill: { height: 6, borderRadius: 3 },
+  limitHelp: { fontSize: 12, marginTop: 2 },
 });
