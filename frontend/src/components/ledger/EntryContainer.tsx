@@ -12,7 +12,18 @@ import { useTheme } from '@/hooks/use-theme';
  * mobile은 하단 시트 카드(높이 90%), 그 외는 기존 `SidePanel`(우측 패널)을 그대로 쓴다.
  * `SidePanel.tsx`는 공유 컴포넌트라 직접 바꾸지 않고, mobile 전용 모양만 여기서 새로 그린다.
  */
-export function EntryContainer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function EntryContainer({
+  title,
+  onClose,
+  children,
+  hideHeader = false,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  /** true면 모바일 시트의 ✕·제목 머리 줄을 그리지 않는다(D-2, `TransactionEntry`가 자체 ✕를 그릴 때). 그 외 폭에서는 의미 없다(`SidePanel`은 그대로). */
+  hideHeader?: boolean;
+}) {
   const theme = useTheme();
   const isMobile = useBreakpoint() === 'mobile';
 
@@ -27,13 +38,15 @@ export function EntryContainer({ title, onClose, children }: { title: string; on
         <View style={styles.grabRow}>
           <View style={[styles.grab, { backgroundColor: theme.base }]} />
         </View>
-        <View style={[styles.header, { borderBottomColor: theme.border }]}>
-          <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="닫기">
-            <Ionicons name="close" size={22} color={theme.text} />
-          </Pressable>
-          <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
-          <View style={styles.spacer} />
-        </View>
+        {!hideHeader && (
+          <View style={[styles.header, { borderBottomColor: theme.border }]}>
+            <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="닫기">
+              <Ionicons name="close" size={22} color={theme.text} />
+            </Pressable>
+            <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
+            <View style={styles.spacer} />
+          </View>
+        )}
         <View style={styles.body}>{children}</View>
       </View>
     </View>

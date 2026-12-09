@@ -20,11 +20,12 @@ export default function NewTransactionScreen() {
   if (isTransactionType(type)) initial.type = type;
 
   return (
-    <EntryContainer title="거래 입력" onClose={() => router.back()}>
+    <EntryContainer title="거래 입력" onClose={() => router.back()} hideHeader>
       <TransactionEntry
         mode="create"
         initial={Object.keys(initial).length > 0 ? initial : undefined}
         onSaved={() => router.back()}
+        onClose={() => router.back()}
       />
     </EntryContainer>
   );

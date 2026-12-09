@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,6 +11,7 @@ import { CategoryGrid } from './CategoryGrid';
 import { DatePill } from './DatePill';
 import { VisibilitySelector } from './VisibilitySelector';
 import { Spacing } from '@/constants/theme';
+import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { useTheme } from '@/hooks/use-theme';
 import { useRecentLedger } from '@/hooks/use-recent-ledger';
 import { useAccounts, useCreateTransaction, useDeleteTransaction, useUpdateTransaction } from '@/api/ledger';
@@ -56,13 +57,17 @@ export function TransactionEntry({
   initial,
   onSaved,
   onDelete,
+  onClose,
 }: {
   mode: 'create' | 'edit';
   initial?: TransactionInitial;
   onSaved: (tx: Transaction) => void;
   onDelete?: () => void;
+  /** D-2(UX-3 §4): 있고 모바일이면 유형 세그먼트 줄에 ✕를 그린다(모바일 시트는 자체 머리줄이 없을 수 있어서). */
+  onClose?: () => void;
 }) {
   const theme = useTheme();
+  const isMobile = useBreakpoint() === 'mobile';
   const qc = useQueryClient();
   const me = useAuthStore((s) => s.me);
   const showToast = useToastStore((s) => s.showToast);
@@ -291,9 +296,15 @@ export function TransactionEntry({
     <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.surface }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.segRow}>
+          {onClose && isMobile && (
+            <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="닫기">
+              <Ionicons name="close" size={22} color={theme.text} />
+            </Pressable>
+          )}
           <View style={styles.segTrack}>
             <SegmentedControl options={TYPE_OPTIONS} value={type} onChange={changeType} />
           </View>
+          {onClose && isMobile && <View style={styles.closeSpacer} />}
         </View>
 
         {formError && (
@@ -361,8 +372,9 @@ export function TransactionEntry({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   container: { padding: Spacing.three, gap: Spacing.three },
-  segRow: { flexDirection: 'row', justifyContent: 'center' },
+  segRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: Spacing.two },
   segTrack: { width: 220 },
+  closeSpacer: { width: 40 },
   errorText: { fontSize: 14, flex: 1 },
   visibleToRow: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
   visibleToIcon: { marginTop: 1 },

@@ -36,6 +36,8 @@ export const Colors = {
     successInk: '#006c10',
     warn: '#fbb315',
     warnInk: '#8a5a00',
+    // UX-3
+    barContext: '#c9ccd1',
   },
   dark: {
     text: '#efefef',
@@ -63,6 +65,8 @@ export const Colors = {
     successInk: '#53c556',
     warn: '#fbb315',
     warnInk: '#fbb315',
+    // UX-3
+    barContext: '#4a4d52',
   },
 } as const;
 

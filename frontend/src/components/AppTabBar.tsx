@@ -84,7 +84,8 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
     const color = isFocused ? theme.primaryInk : theme.textSecondary;
     const base = variant === 'mobile' ? styles.mobileItem : variant === 'rail' ? styles.railItem : styles.sidebarItem;
     // 아이콘만 있는 rail 모드는 라벨을 bold 할 수 없으니, 색 외에 배경(모양)으로도 활성 상태를 표시한다(접근성 — 색만으로 구분 금지).
-    const activeBg = isFocused ? { backgroundColor: theme.primarySurface, borderRadius: Radius.md } : null;
+    // 모바일 하단 탭은 목업(D-1)처럼 바탕 없이 글자색·굵기만으로 활성 상태를 표시한다.
+    const activeBg = isFocused && variant !== 'mobile' ? { backgroundColor: theme.primarySurface, borderRadius: Radius.md } : null;
     return (
       <Pressable
         key={tab.key}
