@@ -6,23 +6,30 @@
   가계부 통계.
   ★ 거래 열람 조건은 LedgerAccessFragments.txVisible 한 곳(S2, architecture/17). family_id·deleted_at 포함.
   ★ 통계는 TRANSFER 제외.
+  ★ [S4, architecture/27] basis(ACCOUNT_OWNER|ACTOR|null)·subjectId — baseFilter 에서만 적용한다.
+    selectFamilyAccountSpending 은 basis·subject 와 무관(Y4)하므로 별도 필터를 쓴다.
   table `transaction` 은 예약어이므로 backtick.
 -->
 <mapper namespace="com.familyos.ledger.mapper.TransactionStatisticsMapper">
 
-    <!-- 공통 필터: 열람 규칙(조각) + 기간/scope + TRANSFER 제외 -->
+    <!-- 공통 필터: 열람 규칙(조각) + 기간/scope + TRANSFER 제외 + [S4] basis -->
     <sql id="baseFilter">
         <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
         and t.transaction_type &lt;&gt; 'TRANSFER'
         <if test="from != null">and t.occurred_at &gt;= #{from}</if>
         <if test="to != null">and t.occurred_at &lt;= #{to}</if>
         <if test="scope != null">and t.visibility = #{scope}</if>
+        <if test="basis == 'ACCOUNT_OWNER'">and ((sa.owner_type='PERSON' and sa.owner_person_id=#{subjectId})
+             or (ta.owner_type='PERSON' and ta.owner_person_id=#{subjectId}))</if>
+        <if test="basis == 'ACTOR'">and t.created_by = #{subjectId}</if>
     </sql>
 
     <select id="selectTotals" resultType="com.familyos.ledger.dto.StatTotals">
         select
             coalesce(sum(case when t.transaction_type = 'INCOME'  then t.amount else 0 end), 0) as totalIncome,
-            coalesce(sum(case when t.transaction_type = 'EXPENSE' then t.amount else 0 end), 0) as totalExpense
+            coalesce(sum(case when t.transaction_type = 'EXPENSE' then t.amount else 0 end), 0) as totalExpense,
+            coalesce(sum(case when t.transaction_type = 'EXPENSE' and t.created_by = #{subjectId} then t.amount else 0 end), 0) as ownSpending,
+            coalesce(sum(case when t.transaction_type = 'EXPENSE' and t.created_by &lt;&gt; #{subjectId} then t.amount else 0 end), 0) as spentByOthers
         from `transaction` t
         <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
         <where>
@@ -61,6 +68,42 @@
         </where>
         group by month
         order by month asc
+    </select>
+
+    <!-- [S4] 가족 공용 계좌 지출 — basis·subject 무관(Y4). 기간·scope·열람 규칙만 적용. -->
+    <sql id="familyAccountFilter">
+        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
+        and t.transaction_type = 'EXPENSE'
+        and sa.owner_type = 'FAMILY'
+        <if test="from != null">and t.occurred_at &gt;= #{from}</if>
+        <if test="to != null">and t.occurred_at &lt;= #{to}</if>
+        <if test="scope != null">and t.visibility = #{scope}</if>
+    </sql>
+
+    <select id="selectFamilyAccountSpending" resultType="java.math.BigDecimal">
+        select coalesce(sum(t.amount), 0)
+        from `transaction` t
+        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+        <where>
+            <include refid="familyAccountFilter"/>
+        </where>
+    </select>
+
+    <!-- [S4] 누가 썼나 — basis 집합의 EXPENSE 를 작성자로 묶는다. basis 가 null 이면 서비스가 호출하지 않는다. -->
+    <select id="selectByActor" resultType="com.familyos.ledger.dto.ActorStat">
+        select
+            t.created_by as personId,
+            p.name        as name,
+            coalesce(sum(t.amount), 0) as amount
+        from `transaction` t
+        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+        left join person p on p.id = t.created_by
+        <where>
+            <include refid="baseFilter"/>
+            and t.transaction_type = 'EXPENSE'
+        </where>
+        group by t.created_by, p.name
+        order by amount desc
     </select>
 
 </mapper>

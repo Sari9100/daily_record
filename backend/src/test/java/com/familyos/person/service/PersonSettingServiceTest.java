@@ -11,6 +11,7 @@ import com.familyos.person.entity.FamilyMembership;
 import com.familyos.person.entity.MemberColor;
 import com.familyos.person.entity.Person;
 import com.familyos.person.entity.PersonSetting;
+import com.familyos.person.entity.StatsBasis;
 import com.familyos.person.entity.ViewMode;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.PersonSettingRepository;
@@ -69,9 +70,16 @@ class PersonSettingServiceTest {
         return new FamilyMembership(family, person(personId), role, Instant.now());
     }
 
+    /** resolveStatsBasis(S4)가 저장값 없을 때 쓰는 역할 조회 — 이 메서드를 거치는 테스트만 stub한다. */
+    private void stubRole(FamilyRole role) {
+        when(membershipRepository.findByFamily_IdAndPerson_Id(FAMILY_ID, PERSON_ID))
+                .thenReturn(Optional.of(membership(new Family("가족"), PERSON_ID, role)));
+    }
+
     @Test
     void getMySettings_returnsDefaults_whenNoRowExists() {
         when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.empty());
+        stubRole(FamilyRole.PARENT);
 
         PersonSettingResponse response = service.getMySettings();
 
@@ -81,15 +89,27 @@ class PersonSettingServiceTest {
         assertThat(response.diaryDefaultView()).isEqualTo(ViewMode.CALENDAR);
         assertThat(response.shareLedgerWithParents()).isTrue(); // 행 없음 = 기본 공개(R3)
         assertThat(response.memberColor()).isNull();
+        assertThat(response.statsDefaultBasis()).isEqualTo(StatsBasis.ACCOUNT_OWNER); // 행 없음 = 역할 기본값(부모)
+    }
+
+    @Test
+    void getMySettings_자녀_역할기본값은_ACTOR다() {
+        when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.empty());
+        stubRole(FamilyRole.CHILD);
+
+        PersonSettingResponse response = service.getMySettings();
+
+        assertThat(response.statsDefaultBasis()).isEqualTo(StatsBasis.ACTOR);
     }
 
     @Test
     void updateMySettings_upsertsAllFourFields() {
         when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.empty());
         when(settingRepository.save(any(PersonSetting.class))).thenAnswer(inv -> inv.getArgument(0));
+        stubRole(FamilyRole.PARENT);
 
         PersonSettingResponse response = service.updateMySettings(
-                DetailLevel.SUMMARY, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.INLINE, null);
+                DetailLevel.SUMMARY, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.INLINE, null, null);
 
         assertThat(response.sharedScheduleDetailLevel()).isEqualTo(DetailLevel.SUMMARY);
         assertThat(response.ledgerDefaultView()).isEqualTo(ViewMode.CALENDAR);
@@ -104,9 +124,10 @@ class PersonSettingServiceTest {
         existing.changeShareLedgerWithParents(false);
         when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.of(existing));
         when(settingRepository.save(any(PersonSetting.class))).thenAnswer(inv -> inv.getArgument(0));
+        stubRole(FamilyRole.PARENT);
 
         PersonSettingResponse response = service.updateMySettings(
-                DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, null);
+                DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, null, null);
 
         assertThat(response.shareLedgerWithParents()).isFalse(); // null = 유지
     }
@@ -115,11 +136,55 @@ class PersonSettingServiceTest {
     void updateMySettings_shareLedgerWithParents를_명시하면_반영된다() {
         when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.empty());
         when(settingRepository.save(any(PersonSetting.class))).thenAnswer(inv -> inv.getArgument(0));
+        stubRole(FamilyRole.PARENT);
 
         PersonSettingResponse response = service.updateMySettings(
-                DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, false);
+                DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, false, null);
 
         assertThat(response.shareLedgerWithParents()).isFalse();
+    }
+
+    // ---- 통계 기본 기준(S4) ----
+
+    @Test
+    void updateMySettings_statsDefaultBasis가_null이면_기존값을_유지한다() {
+        PersonSetting existing = new PersonSetting(PERSON_ID, DetailLevel.FULL);
+        existing.changeStatsDefaultBasis(StatsBasis.ACTOR);
+        when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.of(existing));
+        when(settingRepository.save(any(PersonSetting.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        PersonSettingResponse response = service.updateMySettings(
+                DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, null, null);
+
+        assertThat(response.statsDefaultBasis()).isEqualTo(StatsBasis.ACTOR); // null = 유지, 역할 조회 불필요
+    }
+
+    @Test
+    void updateMySettings_statsDefaultBasis를_명시하면_저장값이_응답된다() {
+        when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.empty());
+        when(settingRepository.save(any(PersonSetting.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        PersonSettingResponse response = service.updateMySettings(
+                DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, null, StatsBasis.ACTOR);
+
+        assertThat(response.statsDefaultBasis()).isEqualTo(StatsBasis.ACTOR); // 저장값 있음 = 역할 조회 불필요
+    }
+
+    @Test
+    void resolveStatsBasis_저장값_있으면_역할과_무관하게_그_값이다() {
+        PersonSetting existing = new PersonSetting(PERSON_ID, DetailLevel.FULL);
+        existing.changeStatsDefaultBasis(StatsBasis.ACTOR);
+        when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.of(existing));
+
+        assertThat(service.resolveStatsBasis(PERSON_ID)).isEqualTo(StatsBasis.ACTOR);
+    }
+
+    @Test
+    void resolveStatsBasis_저장값_없으면_역할기본값이다() {
+        when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.empty());
+        stubRole(FamilyRole.PARENT);
+
+        assertThat(service.resolveStatsBasis(PERSON_ID)).isEqualTo(StatsBasis.ACCOUNT_OWNER);
     }
 
     // ---- 구성원 색(S2) ----
@@ -133,6 +198,7 @@ class PersonSettingServiceTest {
         when(settingRepository.findByPersonIdIn(List.of(PERSON_ID, OTHER_PERSON_ID))).thenReturn(List.of());
         when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.empty());
         when(settingRepository.save(any(PersonSetting.class))).thenAnswer(inv -> inv.getArgument(0));
+        stubRole(FamilyRole.PARENT);
 
         PersonSettingResponse response = service.changeMemberColor(MemberColor.TEAL);
 
@@ -159,6 +225,7 @@ class PersonSettingServiceTest {
     void changeMemberColor_null이면_항상_허용된다_기본배정으로_복귀() {
         when(settingRepository.findByPersonId(PERSON_ID)).thenReturn(Optional.empty());
         when(settingRepository.save(any(PersonSetting.class))).thenAnswer(inv -> inv.getArgument(0));
+        stubRole(FamilyRole.PARENT);
 
         PersonSettingResponse response = service.changeMemberColor(null);
 

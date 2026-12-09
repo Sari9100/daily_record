@@ -5,6 +5,7 @@
   거래 목록·단건 열람.
   ★ 열람 규칙은 LedgerAccessFragments(txScope/txVisibleCond/txMaskedCond, family_id·deleted_at 포함).
   view: null/ALL | WRITTEN_BY_ME | MY_ACCOUNTS | MEMBER(memberId, 부모 전용 — 서비스에서 검증)
+        | FAMILY_ACCOUNTS | MEMBER_ACCOUNTS(memberId, 부모 전용 — S4, architecture/27 §4)
   table `transaction` 은 예약어이므로 backtick.
 
   [S3, architecture/25 §3.4] 마스킹 행(can_view_all 공유 계좌의 PRIVATE, visible_to_grantees=0)도
@@ -33,6 +34,12 @@
                   or (ta.owner_type = 'PERSON' and ta.owner_person_id = #{personId}))
             </when>
             <when test="view == 'MEMBER'">and t.created_by = #{memberId}</when>
+            <!-- [S4, architecture/27 §4] 통계 → 내역 이동용 -->
+            <when test="view == 'FAMILY_ACCOUNTS'">and (sa.owner_type = 'FAMILY' or ta.owner_type = 'FAMILY')</when>
+            <when test="view == 'MEMBER_ACCOUNTS'">
+                and ((sa.owner_type = 'PERSON' and sa.owner_person_id = #{memberId})
+                  or (ta.owner_type = 'PERSON' and ta.owner_person_id = #{memberId}))
+            </when>
         </choose>
     </sql>
 

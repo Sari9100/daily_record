@@ -199,7 +199,7 @@ class GrantAccessIntegrationTest extends AbstractIntegrationTest {
                 TransactionSource.MANUAL, false)); // 마스킹 대상(visible_to_grantees=0)
 
         StatTotals totals = statisticsMapper.selectTotals(familyId, p2, true, Set.of(p1, p2), Set.of(c), Set.of(a1),
-                null, null, null);
+                null, null, null, null, p2);
         CollectionSummaryResponse summary = collectionSummaryMapper.selectSummary(
                 familyId, collectionId, p2, true, Set.of(p1, p2), Set.of(c), Set.of(a1));
         List<TimelineRow> timeline = timelineMapper.timeline(familyId, p2, true, Set.of(p1, p2), Set.of(c), Set.of(a1),

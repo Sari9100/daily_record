@@ -1,11 +1,14 @@
 package com.familyos.person.service;
 
 import com.familyos.common.context.FamilyContext;
+import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.error.BusinessException;
 import com.familyos.person.dto.PersonSettingResponse;
 import com.familyos.person.entity.DetailLevel;
+import com.familyos.person.entity.FamilyMembership;
 import com.familyos.person.entity.MemberColor;
 import com.familyos.person.entity.PersonSetting;
+import com.familyos.person.entity.StatsBasis;
 import com.familyos.person.entity.ViewMode;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.PersonSettingRepository;
@@ -15,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -38,10 +42,12 @@ public class PersonSettingService {
 
     public PersonSettingResponse getMySettings() {
         Long personId = FamilyContext.getPersonId();
-        return settingRepository.findByPersonId(personId)
-                .map(this::toResponse)
+        Optional<PersonSetting> existing = settingRepository.findByPersonId(personId);
+        StatsBasis basis = resolvedBasisOf(existing.map(PersonSetting::getStatsDefaultBasis).orElse(null), personId);
+        return existing
+                .map(s -> toResponse(s, basis))
                 .orElseGet(() -> new PersonSettingResponse(
-                        DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, true, null));
+                        DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, true, null, basis));
     }
 
     @Transactional
@@ -50,7 +56,8 @@ public class PersonSettingService {
             ViewMode ledgerDefaultView,
             ViewMode scheduleDefaultView,
             ViewMode diaryDefaultView,
-            @Nullable Boolean shareLedgerWithParents) {
+            @Nullable Boolean shareLedgerWithParents,
+            @Nullable StatsBasis statsDefaultBasis) {
         Long personId = FamilyContext.getPersonId();
         PersonSetting setting = settingRepository.findByPersonId(personId)
                 .orElseGet(() -> new PersonSetting(personId, sharedScheduleDetailLevel));
@@ -61,8 +68,37 @@ public class PersonSettingService {
         if (shareLedgerWithParents != null) {
             setting.changeShareLedgerWithParents(shareLedgerWithParents);
         }
+        if (statsDefaultBasis != null) {
+            setting.changeStatsDefaultBasis(statsDefaultBasis);
+        }
         settingRepository.save(setting); // upsert
-        return toResponse(setting);
+        return toResponse(setting, resolvedBasisOf(setting.getStatsDefaultBasis(), personId));
+    }
+
+    /**
+     * 통계 기본 기준(S4) — 저장값이 있으면 그 값, 없으면 역할 기본값(부모 ACCOUNT_OWNER, 자녀 ACTOR).
+     * {@code TransactionStatisticsService}가 basis 가 없는 subject 에 대해 이 메서드를 쓴다.
+     */
+    public StatsBasis resolveStatsBasis(Long personId) {
+        StatsBasis stored = settingRepository.findByPersonId(personId)
+                .map(PersonSetting::getStatsDefaultBasis)
+                .orElse(null);
+        return resolvedBasisOf(stored, personId);
+    }
+
+    private StatsBasis resolvedBasisOf(@Nullable StatsBasis stored, Long personId) {
+        if (stored != null) {
+            return stored;
+        }
+        FamilyRole role = roleOf(personId);
+        return role == FamilyRole.PARENT ? StatsBasis.ACCOUNT_OWNER : StatsBasis.ACTOR;
+    }
+
+    private FamilyRole roleOf(Long personId) {
+        Long familyId = FamilyContext.getFamilyId();
+        return membershipRepository.findByFamily_IdAndPerson_Id(familyId, personId)
+                .map(FamilyMembership::getRole)
+                .orElseThrow(() -> new IllegalStateException("가족 멤버십을 찾을 수 없습니다: personId=" + personId));
     }
 
     /**
@@ -79,7 +115,7 @@ public class PersonSettingService {
                 .orElseGet(() -> new PersonSetting(personId, DetailLevel.FULL));
         setting.changeMemberColor(color);
         settingRepository.save(setting); // upsert
-        return toResponse(setting);
+        return toResponse(setting, resolvedBasisOf(setting.getStatsDefaultBasis(), personId));
     }
 
     /**
@@ -107,13 +143,14 @@ public class PersonSettingService {
         }
     }
 
-    private PersonSettingResponse toResponse(PersonSetting setting) {
+    private PersonSettingResponse toResponse(PersonSetting setting, StatsBasis resolvedBasis) {
         return new PersonSettingResponse(
                 setting.getSharedScheduleDetailLevel(),
                 setting.getLedgerDefaultView(),
                 setting.getScheduleDefaultView(),
                 setting.getDiaryDefaultView(),
                 setting.isShareLedgerWithParents(),
-                setting.getMemberColor());
+                setting.getMemberColor(),
+                resolvedBasis);
     }
 }

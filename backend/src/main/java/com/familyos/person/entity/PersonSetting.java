@@ -45,6 +45,11 @@ public class PersonSetting extends BaseEntity {
     @Column(name = "member_color")
     private @Nullable MemberColor memberColor;
 
+    /** 통계 기본 기준(S4, V10). null = 역할 기본값(부모 ACCOUNT_OWNER, 자녀 ACTOR) — PersonSettingService.resolveStatsBasis. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "stats_default_basis")
+    private @Nullable StatsBasis statsDefaultBasis;
+
     protected PersonSetting() {
     }
 
@@ -103,5 +108,13 @@ public class PersonSetting extends BaseEntity {
 
     public void changeMemberColor(@Nullable MemberColor memberColor) {
         this.memberColor = memberColor;
+    }
+
+    public @Nullable StatsBasis getStatsDefaultBasis() {
+        return statsDefaultBasis;
+    }
+
+    public void changeStatsDefaultBasis(@Nullable StatsBasis statsDefaultBasis) {
+        this.statsDefaultBasis = statsDefaultBasis;
     }
 }

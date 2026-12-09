@@ -70,8 +70,10 @@ public class TransactionController {
             @RequestParam(required = false) @Nullable Instant from,
             @RequestParam(required = false) @Nullable Instant to,
             @RequestParam(required = false) @Nullable String groupBy,
-            @RequestParam(required = false) @Nullable String scope) {
-        return ApiResponse.ok(statisticsService.statistics(from, to, scope));
+            @RequestParam(required = false) @Nullable String scope,
+            @RequestParam(required = false) @Nullable String basis,
+            @RequestParam(required = false) @Nullable Long memberId) {
+        return ApiResponse.ok(statisticsService.statistics(from, to, scope, basis, memberId));
     }
 
     @PostMapping

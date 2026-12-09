@@ -1,5 +1,6 @@
 package com.familyos.ledger.mapper;
 
+import com.familyos.ledger.dto.ActorStat;
 import com.familyos.ledger.dto.CategoryStat;
 import com.familyos.ledger.dto.MonthStat;
 import com.familyos.ledger.dto.StatTotals;
@@ -7,6 +8,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.jspecify.annotations.Nullable;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -26,6 +28,9 @@ import java.util.List;
  * @param viewAllAccountIds [S3] R4 전체 열람 공유 계좌 id 집합(architecture/25) — txVisible 이 내부에서
  *                           참조하므로 모든 메서드에 넘겨야 한다. 통계는 마스킹 행을 포함하지 않는다
  *                           (txVisible 만 쓰므로 자동으로 제외됨).
+ * @param basis    [S4] "ACCOUNT_OWNER"|"ACTOR"|null(레거시, 조건 미적용).
+ * @param subjectId [S4] basis 기준 집계 대상 person id. basis 가 null 이어도 바인딩은 필요하므로 뷰어 id 등
+ *                   널 아닌 값을 넘긴다(서비스가 응답에서 버림).
  */
 @Mapper
 public interface TransactionStatisticsMapper {
@@ -38,7 +43,9 @@ public interface TransactionStatisticsMapper {
                             @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
                             @Param("from") @Nullable Instant from,
                             @Param("to") @Nullable Instant to,
-                            @Param("scope") @Nullable String scope);
+                            @Param("scope") @Nullable String scope,
+                            @Param("basis") @Nullable String basis,
+                            @Param("subjectId") Long subjectId);
 
     List<CategoryStat> selectByCategory(@Param("familyId") Long familyId,
                                         @Param("personId") Long personId,
@@ -48,7 +55,9 @@ public interface TransactionStatisticsMapper {
                                         @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
                                         @Param("from") @Nullable Instant from,
                                         @Param("to") @Nullable Instant to,
-                                        @Param("scope") @Nullable String scope);
+                                        @Param("scope") @Nullable String scope,
+                                        @Param("basis") @Nullable String basis,
+                                        @Param("subjectId") Long subjectId);
 
     List<MonthStat> selectByMonth(@Param("familyId") Long familyId,
                                   @Param("personId") Long personId,
@@ -59,5 +68,31 @@ public interface TransactionStatisticsMapper {
                                   @Param("from") @Nullable Instant from,
                                   @Param("to") @Nullable Instant to,
                                   @Param("scope") @Nullable String scope,
-                                  @Param("zoneOffset") String zoneOffset);
+                                  @Param("zoneOffset") String zoneOffset,
+                                  @Param("basis") @Nullable String basis,
+                                  @Param("subjectId") Long subjectId);
+
+    /** [S4] EXPENSE·출금 계좌 FAMILY 합계. basis·subject 와 무관(기간·scope·열람 규칙만). */
+    BigDecimal selectFamilyAccountSpending(@Param("familyId") Long familyId,
+                                           @Param("personId") Long personId,
+                                           @Param("isParent") boolean isParent,
+                                           @Param("parentIds") Collection<Long> parentIds,
+                                           @Param("openChildIds") Collection<Long> openChildIds,
+                                           @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
+                                           @Param("from") @Nullable Instant from,
+                                           @Param("to") @Nullable Instant to,
+                                           @Param("scope") @Nullable String scope);
+
+    /** [S4] "누가 썼나" — basis 집합의 EXPENSE 를 작성자로 묶음. basis 가 null 이면 서비스가 호출하지 않는다. */
+    List<ActorStat> selectByActor(@Param("familyId") Long familyId,
+                                  @Param("personId") Long personId,
+                                  @Param("isParent") boolean isParent,
+                                  @Param("parentIds") Collection<Long> parentIds,
+                                  @Param("openChildIds") Collection<Long> openChildIds,
+                                  @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
+                                  @Param("from") @Nullable Instant from,
+                                  @Param("to") @Nullable Instant to,
+                                  @Param("scope") @Nullable String scope,
+                                  @Param("basis") @Nullable String basis,
+                                  @Param("subjectId") Long subjectId);
 }

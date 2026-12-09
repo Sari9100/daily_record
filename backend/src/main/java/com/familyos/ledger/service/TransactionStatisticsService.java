@@ -4,6 +4,7 @@ import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
 import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
+import com.familyos.ledger.dto.ActorStat;
 import com.familyos.ledger.dto.CategoryStat;
 import com.familyos.ledger.dto.MonthStat;
 import com.familyos.ledger.dto.StatTotals;
@@ -15,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -23,6 +25,10 @@ import java.util.List;
 /**
  * 가계부 통계(MyBatis). TRANSFER 제외, 거래 열람 조건은 {@code LedgerAccessFragments.txVisible}
  * 한 곳(S2, architecture/17)을 따른다. 월 그룹은 뷰어 timezone 의 로컬 월 기준(UTC→offset 변환).
+ *
+ * <p>[S4, architecture/27] {@code statistics(from,to,scope)} 3인자 메서드는 {@code TelegramService}가
+ * 쓰는 레거시 경로다 — 시그니처를 유지하고 내부에서 {@code basis=null, memberId=null}로 5인자 메서드에
+ * 위임한다(Y1). 앱은 항상 5인자 오버로드로 basis 를 보낸다.
  */
 @Service
 @Transactional(readOnly = true)
@@ -40,22 +46,69 @@ public class TransactionStatisticsService {
         this.policy = policy;
     }
 
+    /** 레거시 경로(Y1) — {@code TelegramService}가 쓴다. 건드리지 않는다. */
     public StatisticsResponse statistics(@Nullable Instant from, @Nullable Instant to, @Nullable String scope) {
+        return statistics(from, to, scope, null, null);
+    }
+
+    public StatisticsResponse statistics(@Nullable Instant from, @Nullable Instant to, @Nullable String scope,
+                                         @Nullable String basis, @Nullable Long memberId) {
         ViewerContext v = policy.viewer();
         String scopeVisibility = parseScope(scope);
         String zoneOffset = resolveZoneOffset(v.personId());
+        String basisKey = parseBasis(basis);
+        Long subjectId = basisKey == null ? v.personId() : resolveSubject(memberId, v);
 
         StatTotals totals = statisticsMapper.selectTotals(
                 v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
-                from, to, scopeVisibility);
+                from, to, scopeVisibility, basisKey, subjectId);
         List<CategoryStat> byCategory = statisticsMapper.selectByCategory(
                 v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
-                from, to, scopeVisibility);
+                from, to, scopeVisibility, basisKey, subjectId);
         List<MonthStat> byMonth = statisticsMapper.selectByMonth(
                 v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
-                from, to, scopeVisibility, zoneOffset);
+                from, to, scopeVisibility, zoneOffset, basisKey, subjectId);
+        BigDecimal familyAccountSpending = statisticsMapper.selectFamilyAccountSpending(
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
+                from, to, scopeVisibility);
+        List<ActorStat> byActor = basisKey == null ? List.of() : statisticsMapper.selectByActor(
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
+                from, to, scopeVisibility, basisKey, subjectId);
 
-        return new StatisticsResponse(totals.totalIncome(), totals.totalExpense(), byCategory, byMonth);
+        BigDecimal ownSpending = basisKey == null ? null : totals.ownSpending();
+        BigDecimal spentByOthers = basisKey == null ? null : totals.spentByOthers();
+
+        return new StatisticsResponse(totals.totalIncome(), totals.totalExpense(), byCategory, byMonth,
+                basisKey, ownSpending, spentByOthers, familyAccountSpending, byActor);
+    }
+
+    /** basis 검증(architecture/27 §3.1). null/빈 값 → 레거시(null 반환). */
+    private @Nullable String parseBasis(@Nullable String basis) {
+        if (basis == null || basis.isBlank()) {
+            return null;
+        }
+        String key = basis.toUpperCase();
+        if (!key.equals("ACCOUNT_OWNER") && !key.equals("ACTOR")) {
+            throw new BusinessException("basis 는 ACCOUNT_OWNER/ACTOR 만 허용됩니다.");
+        }
+        return key;
+    }
+
+    /**
+     * 대상자 resolve(Y5) — memberId 가 없거나 나 자신이면 나. 그 외는 목록 {@code view=MEMBER}와 같은
+     * 검증(부모만, 가족 구성원만)·같은 메시지를 쓴다({@code TransactionService.parseView} 참조).
+     */
+    private Long resolveSubject(@Nullable Long memberId, ViewerContext v) {
+        if (memberId == null || memberId.equals(v.personId())) {
+            return v.personId();
+        }
+        if (!v.isParent()) {
+            throw new BusinessException("구성원별 보기는 부모만 쓸 수 있어요.");
+        }
+        if (!(v.isParentPerson(memberId) || v.isChildPerson(memberId))) {
+            throw new BusinessException("가족 구성원을 선택해 주세요.");
+        }
+        return memberId;
     }
 
     /** scope(보기 필터) → visibility 문자열(매퍼용). ALL/null → null. */

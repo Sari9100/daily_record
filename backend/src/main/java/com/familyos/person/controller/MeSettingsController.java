@@ -36,7 +36,8 @@ public class MeSettingsController {
                 request.ledgerDefaultView(),
                 request.scheduleDefaultView(),
                 request.diaryDefaultView(),
-                request.shareLedgerWithParents()));
+                request.shareLedgerWithParents(),
+                request.statsDefaultBasis()));
     }
 
     /** 구성원 색 변경(S2). color=null 이면 기본 배정으로 되돌린다. */

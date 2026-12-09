@@ -83,7 +83,7 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     @Test
     void 통계_매퍼_record_매핑이_동작한다() {
         // 빈 데이터: coalesce 로 0 행이 반환되어 record 로 매핑되어야 함
-        StatTotals totals = statisticsMapper.selectTotals(1L, 1L, true, List.of(), List.of(), List.of(), null, null, null);
+        StatTotals totals = statisticsMapper.selectTotals(1L, 1L, true, List.of(), List.of(), List.of(), null, null, null, null, 1L);
         assertThat(totals).isNotNull();
         assertThat(totals.totalIncome()).isNotNull();
         assertThat(totals.totalExpense()).isNotNull();
@@ -200,7 +200,7 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
         LocalDate toDate = LocalDate.parse("2026-06-30");
 
         StatTotals totals = statisticsMapper.selectTotals(familyId, p, true, List.of(p), List.of(), List.of(),
-                from, to, null);
+                from, to, null, null, p);
 
         List<Long> listIds = queryMapper.searchRows(familyId, p, true, List.of(p), List.of(), List.of(),
                 from, to, null, null, null, null, null, null, null, 0, 100)

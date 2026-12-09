@@ -177,8 +177,8 @@ public class TransactionService {
         }
         String key = view.toUpperCase();
         return switch (key) {
-            case "WRITTEN_BY_ME", "MY_ACCOUNTS" -> key;
-            case "MEMBER" -> {
+            case "WRITTEN_BY_ME", "MY_ACCOUNTS", "FAMILY_ACCOUNTS" -> key;
+            case "MEMBER", "MEMBER_ACCOUNTS" -> {
                 if (!v.isParent()) {
                     throw new BusinessException("구성원별 보기는 부모만 쓸 수 있어요.");
                 }
@@ -187,7 +187,8 @@ public class TransactionService {
                 }
                 yield key;
             }
-            default -> throw new BusinessException("view 는 ALL/WRITTEN_BY_ME/MY_ACCOUNTS/MEMBER 만 허용됩니다.");
+            default -> throw new BusinessException(
+                    "view 는 ALL/WRITTEN_BY_ME/MY_ACCOUNTS/FAMILY_ACCOUNTS/MEMBER/MEMBER_ACCOUNTS 만 허용됩니다.");
         };
     }
 
