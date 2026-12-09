@@ -38,12 +38,20 @@ public record TransactionResponse(
         @Nullable Long createdBy,
         boolean canEdit,
         boolean masked,
-        boolean visibleToGrantees
+        boolean visibleToGrantees,
+        List<LimitWarning> warnings
 ) {
     /** 마스킹 행(architecture/25 §3.4 txMaskedCond) — 날짜만 보이고 나머지는 전부 null. */
     public static TransactionResponse masked(Long id, Instant occurredAt) {
         return new TransactionResponse(id, null, null, null, null, null, null, null, null, null,
-                occurredAt, null, null, null, null, false, true, false);
+                occurredAt, null, null, null, null, false, true, false, List.of());
+    }
+
+    /** [S7] create/update 에서 flush 뒤 계산한 한도 경고를 붙인다(목록·단건 조회는 항상 빈 리스트). */
+    public TransactionResponse withWarnings(List<LimitWarning> warnings) {
+        return new TransactionResponse(id, transactionType, amount, currency, category, sourceAccount, targetAccount,
+                subjectPersonId, visibility, settlementStatus, occurredAt, memo, collectionId, tags, createdBy,
+                canEdit, masked, visibleToGrantees, warnings);
     }
 
     public record AccountRef(Long id, String name) {

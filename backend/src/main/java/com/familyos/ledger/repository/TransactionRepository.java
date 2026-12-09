@@ -2,7 +2,11 @@ package com.familyos.ledger.repository;
 
 import com.familyos.ledger.entity.Transaction;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Optional;
 
 /**
@@ -15,4 +19,14 @@ import java.util.Optional;
 public interface TransactionRepository extends JpaRepository<Transaction, Long> {
 
     Optional<Transaction> findByIdAndFamilyId(Long id, Long familyId);
+
+    /**
+     * [S7, architecture/28 §1.1] 공유 계좌 월 한도 — 그 계좌·그 작성자(grantee)·EXPENSE·그 기간의 합.
+     * {@code @SoftDelete}가 삭제된 행을 자동으로 거른다.
+     */
+    @Query("select coalesce(sum(t.amount), 0) from Transaction t where t.familyId = :familyId and t.sourceAccountId = :accountId "
+            + "and t.createdBy = :personId and t.transactionType = com.familyos.ledger.entity.TransactionType.EXPENSE "
+            + "and t.occurredAt >= :from and t.occurredAt < :to")
+    BigDecimal sumGranteeExpense(@Param("familyId") Long familyId, @Param("accountId") Long accountId,
+                                @Param("personId") Long personId, @Param("from") Instant from, @Param("to") Instant to);
 }

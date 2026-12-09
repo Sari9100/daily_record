@@ -69,7 +69,11 @@ public class AccountService {
                     .collect(Collectors.groupingBy(AccountGrant::getAccountId,
                             Collectors.mapping(AccountService::toGrantResponse, Collectors.toList())));
 
-        return accounts.stream().map(a -> toResponse(a, v, grantsByAccountId)).toList();
+        // [S7] 내가 grantee 인 계좌들의 monthlyLimit — 쿼리 1회로 모은다(N+1 방지, architecture/28 §1.4).
+        Map<Long, AccountGrant> myGrantByAccountId = grantRepository.findByFamilyIdAndGranteePersonId(v.familyId(), v.personId())
+                .stream().collect(Collectors.toMap(AccountGrant::getAccountId, g -> g));
+
+        return accounts.stream().map(a -> toResponse(a, v, grantsByAccountId, myGrantByAccountId)).toList();
     }
 
     @Transactional
@@ -136,28 +140,37 @@ public class AccountService {
         return ownerPersonId;
     }
 
-    /** 목록(list) 전용 — 미리 모은 grantsByAccountId 맵을 쓴다(N+1 방지). */
+    /** 목록(list) 전용 — 미리 모은 grantsByAccountId/myGrantByAccountId 맵을 쓴다(N+1 방지). */
     private AccountResponse toResponse(Account a, ViewerContext v,
-                                       Map<Long, List<AccountResponse.GrantResponse>> grantsByAccountId) {
+                                       Map<Long, List<AccountResponse.GrantResponse>> grantsByAccountId,
+                                       Map<Long, AccountGrant> myGrantByAccountId) {
         List<AccountResponse.GrantResponse> grants = policy.isOwner(a, v)
                 ? grantsByAccountId.getOrDefault(a.getId(), List.of()) : null;
         return AccountResponse.of(a, policy.relation(a, v), policy.canManage(a, v), policy.usability(a, v),
-                grants, toMyGrant(a, v));
+                grants, toMyGrant(a, v, myGrantByAccountId));
     }
 
-    /** 생성·수정·공유 변경 직후처럼 계좌 1건만 응답할 때 — grants 는 그 자리에서 조회(단건이라 N+1 우려 없음). */
+    /** 생성·수정·공유 변경 직후처럼 계좌 1건만 응답할 때 — grants/myGrant 는 그 자리에서 조회(단건이라 N+1 우려 없음). */
     AccountResponse toResponseSingle(Account a, ViewerContext v) {
         List<AccountResponse.GrantResponse> grants = policy.isOwner(a, v)
                 ? grantRepository.findByFamilyIdAndAccountIdIn(v.familyId(), List.of(a.getId())).stream()
                     .map(AccountService::toGrantResponse).toList()
                 : null;
+        Map<Long, AccountGrant> myGrantByAccountId = grantRepository
+                .findByFamilyIdAndAccountIdAndGranteePersonId(v.familyId(), a.getId(), v.personId())
+                .map(g -> Map.of(a.getId(), g)).orElse(Map.of());
         return AccountResponse.of(a, policy.relation(a, v), policy.canManage(a, v), policy.usability(a, v),
-                grants, toMyGrant(a, v));
+                grants, toMyGrant(a, v, myGrantByAccountId));
     }
 
-    private AccountResponse.@Nullable MyGrant toMyGrant(Account a, ViewerContext v) {
+    /** [S7] canSpend/canViewAll 은 ViewerContext(GrantView), monthlyLimit 은 별도로 모은 grant 맵에서 읽는다. */
+    private AccountResponse.@Nullable MyGrant toMyGrant(Account a, ViewerContext v, Map<Long, AccountGrant> myGrantByAccountId) {
         ViewerContext.GrantView g = v.grantFor(a.getId());
-        return g == null ? null : new AccountResponse.MyGrant(g.canSpend(), g.canViewAll());
+        if (g == null) {
+            return null;
+        }
+        AccountGrant grant = myGrantByAccountId.get(a.getId());
+        return new AccountResponse.MyGrant(g.canSpend(), g.canViewAll(), grant == null ? null : grant.getMonthlyLimit());
     }
 
     private static AccountResponse.GrantResponse toGrantResponse(AccountGrant g) {

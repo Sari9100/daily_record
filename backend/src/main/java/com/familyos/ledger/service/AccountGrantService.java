@@ -8,13 +8,19 @@ import com.familyos.ledger.access.LedgerRejectReason;
 import com.familyos.ledger.access.ViewerContext;
 import com.familyos.ledger.dto.AccountResponse;
 import com.familyos.ledger.dto.GrantRequest;
+import com.familyos.ledger.dto.GrantUsage;
 import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.AccountGrant;
 import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.person.repository.FamilyMembershipRepository;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
+import java.util.List;
 
 /**
  * 계좌 공유(grant) 생성·수정·해제(architecture/25 §3.3). 대상은 부모 소유 계좌만, 같은 가족의
@@ -29,17 +35,20 @@ public class AccountGrantService {
     private final FamilyMembershipRepository membershipRepository;
     private final LedgerAccessPolicy policy;
     private final SoftDeleteSupport softDeleteSupport;
+    private final LedgerLimitService limitService;
 
     public AccountGrantService(AccountService accountService,
                                AccountGrantRepository grantRepository,
                                FamilyMembershipRepository membershipRepository,
                                LedgerAccessPolicy policy,
-                               SoftDeleteSupport softDeleteSupport) {
+                               SoftDeleteSupport softDeleteSupport,
+                               LedgerLimitService limitService) {
         this.accountService = accountService;
         this.grantRepository = grantRepository;
         this.membershipRepository = membershipRepository;
         this.policy = policy;
         this.softDeleteSupport = softDeleteSupport;
+        this.limitService = limitService;
     }
 
     @Transactional
@@ -75,6 +84,38 @@ public class AccountGrantService {
                 .orElseThrow(() -> NotFoundException.of("공유", granteePersonId));
         softDeleteSupport.softDelete(grant, grantRepository);
         return accountService.toResponseSingle(account, v);
+    }
+
+    /**
+     * [S7, architecture/28 §1.3] 월 한도 조회. 관리 권한(소유자·생성자·공용 계좌 부모)이 있으면 전체 grant,
+     * 그 계좌의 grantee 면 본인 줄만, 그 밖에는 404(기존 계좌 접근 규칙과 같다).
+     */
+    @Transactional(readOnly = true)
+    public List<GrantUsage> limits(Long accountId, @Nullable String month) {
+        ViewerContext v = policy.viewer();
+        Account account = accountService.load(accountId, v.familyId());
+        boolean manager = policy.canSee(account, v) && policy.canManage(account, v);
+        boolean grantee = v.isGrantee(accountId);
+        if (!manager && !grantee) {
+            throw NotFoundException.of("계좌", accountId);
+        }
+        YearMonth ym = parseMonth(month);
+        List<GrantUsage> all = limitService.usage(accountId, ym);
+        if (manager) {
+            return all;
+        }
+        return all.stream().filter(g -> g.personId().equals(v.personId())).toList();
+    }
+
+    private @Nullable YearMonth parseMonth(@Nullable String month) {
+        if (month == null || month.isBlank()) {
+            return null; // LedgerLimitService 가 소유자 timezone 기준 이번 달로 기본값을 쓴다.
+        }
+        try {
+            return YearMonth.parse(month);
+        } catch (DateTimeParseException e) {
+            throw new BusinessException("month 는 YYYY-MM 형식이어야 합니다.");
+        }
     }
 
     // ---- 내부 ----

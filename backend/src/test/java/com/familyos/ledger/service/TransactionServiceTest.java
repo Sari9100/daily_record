@@ -81,6 +81,7 @@ class TransactionServiceTest {
     @Mock com.familyos.common.audit.SoftDeleteSupport softDeleteSupport;
     @Mock LedgerAccessPolicy policy;
     @Mock TransactionQueryMapper queryMapper;
+    @Mock LedgerLimitService limitService;
 
     TransactionService service;
 
@@ -92,7 +93,7 @@ class TransactionServiceTest {
     void setUp() {
         service = new TransactionService(transactionRepository, accountRepository, categoryRepository,
                 collectionRepository, membershipRepository, tagRepository, transactionTagRepository,
-                visibilityGuard, softDeleteSupport, policy, queryMapper);
+                visibilityGuard, softDeleteSupport, policy, queryMapper, limitService);
         FamilyContext.set(new AuthUser(ME, 10L, FAMILY_ID, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(DEFAULT_VIEWER);
     }

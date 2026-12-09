@@ -11,6 +11,7 @@ import com.familyos.common.web.PageResponse;
 import com.familyos.collection.repository.CollectionRepository;
 import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
+import com.familyos.ledger.dto.LimitWarning;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
 import com.familyos.ledger.dto.TransactionRow;
@@ -75,6 +76,7 @@ public class TransactionService {
     private final SoftDeleteSupport softDeleteSupport;
     private final LedgerAccessPolicy policy;
     private final TransactionQueryMapper queryMapper;
+    private final LedgerLimitService limitService;
 
     public TransactionService(TransactionRepository transactionRepository,
                               AccountRepository accountRepository,
@@ -86,7 +88,8 @@ public class TransactionService {
                               VisibilityGuard visibilityGuard,
                               SoftDeleteSupport softDeleteSupport,
                               LedgerAccessPolicy policy,
-                              TransactionQueryMapper queryMapper) {
+                              TransactionQueryMapper queryMapper,
+                              LedgerLimitService limitService) {
         this.transactionRepository = transactionRepository;
         this.accountRepository = accountRepository;
         this.categoryRepository = categoryRepository;
@@ -98,6 +101,7 @@ public class TransactionService {
         this.softDeleteSupport = softDeleteSupport;
         this.policy = policy;
         this.queryMapper = queryMapper;
+        this.limitService = limitService;
     }
 
     /**
@@ -229,9 +233,13 @@ public class TransactionService {
                 visibleToGrantees));
         tagIds.forEach(tagId -> transactionTagRepository.save(new TransactionTag(familyId, tx.getId(), tagId)));
 
+        // [S7] 한도 판정은 이번 저장분을 포함해야 하므로 flush 뒤에 계산한다. 저장은 절대 막지 않는다.
+        transactionRepository.flush();
+        List<LimitWarning> warnings = limitService.evaluate(tx, v.personId()).map(List::of).orElse(List.of());
+
         return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
-                loadTagNames(familyId, List.of(tx)));
+                loadTagNames(familyId, List.of(tx))).withWarnings(warnings);
     }
 
     @Transactional
@@ -277,9 +285,13 @@ public class TransactionService {
                 req.visibility(), settlement, req.occurredAt(), req.memo(), req.collectionId(), visibleToGrantees);
         syncTags(familyId, id, tagIds);
 
+        // [S7] 행이 이미 새 금액으로 바뀐 뒤 flush 하므로, 합계에 기존 금액이 이중으로 들어가지 않는다.
+        transactionRepository.flush();
+        List<LimitWarning> warnings = limitService.evaluate(tx, v.personId()).map(List::of).orElse(List.of());
+
         return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
-                loadTagNames(familyId, List.of(tx)));
+                loadTagNames(familyId, List.of(tx))).withWarnings(warnings);
     }
 
     /**
@@ -452,7 +464,7 @@ public class TransactionService {
                 tagNames.getOrDefault(t.getId(), List.of()),
                 t.getCreatedBy(),
                 v.personId().equals(t.getCreatedBy()),
-                false, t.isVisibleToGrantees());
+                false, t.isVisibleToGrantees(), List.of());
     }
 
     private @Nullable Account account(@Nullable Long id, Map<Long, Account> accounts) {

@@ -55,6 +55,7 @@ class AccountGrantServiceTest {
     @Mock FamilyMembershipRepository membershipRepository;
     @Mock PersonSettingRepository settingRepository;
     @Mock SoftDeleteSupport softDeleteSupport;
+    @Mock LedgerLimitService limitService;
 
     LedgerAccessPolicy policy;
     AccountService accountService;
@@ -64,7 +65,7 @@ class AccountGrantServiceTest {
     void setUp() {
         policy = new LedgerAccessPolicy(membershipRepository, settingRepository, grantRepository);
         accountService = new AccountService(accountRepository, grantRepository, membershipRepository, policy, softDeleteSupport);
-        grantService = new AccountGrantService(accountService, grantRepository, membershipRepository, policy, softDeleteSupport);
+        grantService = new AccountGrantService(accountService, grantRepository, membershipRepository, policy, softDeleteSupport, limitService);
 
         FamilyContext.set(new AuthUser(OWNER, 1L, FAMILY_ID, FamilyRole.PARENT));
         lenient().when(grantRepository.findByFamilyIdAndGranteePersonId(FAMILY_ID, OWNER)).thenReturn(List.of());

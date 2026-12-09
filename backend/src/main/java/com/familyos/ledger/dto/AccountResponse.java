@@ -43,6 +43,7 @@ public record AccountResponse(
     public record GrantResponse(Long personId, boolean canSpend, boolean canViewAll, @Nullable Long monthlyLimit) {
     }
 
-    public record MyGrant(boolean canSpend, boolean canViewAll) {
+    /** [S7] monthlyLimit — 입력 화면이 한도 상자를 그릴지 판단하는 데 쓴다(architecture/28 §1.4). */
+    public record MyGrant(boolean canSpend, boolean canViewAll, @Nullable Long monthlyLimit) {
     }
 }
