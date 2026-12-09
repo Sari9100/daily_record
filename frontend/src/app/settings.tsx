@@ -1,15 +1,19 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
-import { Button, SegmentedControl, Toggle, type SegmentOption } from '@/components/ui';
+import { Button, Card, SegmentedControl, Toggle, type SegmentOption } from '@/components/ui';
+import { TxRow } from '@/components/ledger/TxRow';
 import { MemberPalette, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useSettings, useUpdateSettings, useUpdateMemberColor, type DetailLevel, type ViewMode } from '@/api/settings';
+import { useAccounts, useTransactions } from '@/api/ledger';
 import { useFamilyMembers } from '@/api/schedule';
 import { useAuthStore } from '@/store/auth';
+import { confirmAsync } from '@/lib/confirm';
+import { visibleTo } from '@/lib/visibleTo';
 import type { MemberColor } from '@/domain/types';
 
 const LEVEL_OPTIONS: SegmentOption<DetailLevel>[] = [
@@ -155,26 +159,91 @@ function MemberColorSection() {
 }
 
 /** 자녀 전용(S2). 꺼도 부모 계좌 거래·명시적 공개 거래는 여전히 보인다(11번 §3.3, 목업 F2·F4). */
+/** 부모님께 가계부 공개(자녀만, F2·F4). architecture/26 §3 — 운영 가족에 자녀 계정이 없어 사용자 확인은 생략(§7-5). */
 function ShareLedgerSection() {
   const theme = useTheme();
-  const role = useAuthStore((s) => s.me?.role);
+  const me = useAuthStore((s) => s.me);
   const settingsQ = useSettings();
   const updateMut = useUpdateSettings();
+  const familyQ = useFamilyMembers();
+  const accountsQ = useAccounts();
+  const previewQ = useTransactions({ view: 'WRITTEN_BY_ME', page: 0, size: 1 });
+  const [previewOpen, setPreviewOpen] = useState(false);
 
-  if (role !== 'CHILD') return null;
+  if (me?.role !== 'CHILD') return null;
 
   const shared = settingsQ.data?.shareLedgerWithParents ?? true;
 
+  const handleToggle = async (next: boolean) => {
+    if (shared && !next) {
+      const ok = await confirmAsync(
+        '부모님께 공개를 끌까요?\n' +
+          '끄면 부모님이 내 계좌와 거래를 볼 수 없어요. 단, 이런 내역은 계속 보여요.\n' +
+          "· 부모님 계좌로 쓴 내역\n· 내가 '부모님'으로 공개한 거래\n" +
+          '부모님에게 알림은 가지 않아요. 가족 화면에 "비공개"로 표시돼요.',
+        '끄기',
+      );
+      if (!ok) return; // 취소 — 토글은 켜진 상태 그대로.
+    }
+    updateMut.mutate({ shareLedgerWithParents: next });
+  };
+
+  const previewTx = previewQ.data?.content[0] ?? null;
+  const previewTxAccounts = (accountsQ.data ?? []).filter(
+    (a) => a.id === previewTx?.sourceAccount?.id || a.id === previewTx?.targetAccount?.id,
+  );
+  // §3.7: 부모 시점에서 이 거래가 실제로 보이는지 — "나"를 자녀로 두고 R2·R3·R5 판정(근사, visibleTo.ts 문서 참조).
+  const visibleToParent =
+    !me || !previewTx
+      ? false
+      : visibleTo({
+          me: { personId: me.personId, name: me.name, role: me.role },
+          members: (familyQ.data ?? []).map((m) => ({ personId: m.personId, name: m.name, role: m.role })),
+          visibility: previewTx.visibility ?? 'PRIVATE',
+          accounts: previewTxAccounts.map((a) => ({ ownerPersonId: a.ownerPersonId, relation: a.relation })),
+          myShareLedgerWithParents: shared,
+        }).reasons.length > 0;
+
   return (
-    <View style={styles.row}>
-      <View style={styles.toggleRow}>
-        <Text style={[styles.label, { color: theme.text }]}>부모님께 가계부 공개</Text>
-        <Toggle value={shared} onValueChange={(v) => updateMut.mutate({ shareLedgerWithParents: v })} disabled={settingsQ.isLoading} />
-      </View>
-      <Text style={[styles.help, { color: theme.textSecondary }]}>
-        끄면: 부모님이 내 가계부를 자동으로 볼 수 없어요.{'\n'}
-        그래도 보이는 것: 부모님 계좌로 쓴 내역, 부모님께 공개로 저장한 내역
-      </Text>
+    <View style={styles.shareSection}>
+      <Card>
+        <View style={styles.toggleRow}>
+          <View style={styles.grow}>
+            <Text style={[styles.label, { color: theme.text }]}>부모님께 내 가계부 공개</Text>
+            <Text style={[styles.statusText, { color: theme.textSecondary }]}>현재: {shared ? '공개 중' : '비공개'}</Text>
+          </View>
+          <Toggle value={shared} onValueChange={handleToggle} disabled={settingsQ.isLoading || updateMut.isPending} />
+        </View>
+        <View style={[styles.sep, { backgroundColor: theme.grid }]} />
+        <Text style={[styles.help, { color: theme.text }]}>켜 두면 부모님이 내 계좌와 거래(결제 계좌 포함)를 볼 수 있어요.</Text>
+        <Text style={[styles.helpMuted, { color: theme.textSecondary }]}>꺼도 이런 내역은 계속 보여요</Text>
+        <View style={styles.bulletList}>
+          <Text style={[styles.bullet, { color: theme.textSecondary }]}>· 부모님 계좌로 쓴 내역</Text>
+          <Text style={[styles.bullet, { color: theme.textSecondary }]}>· 내가 '부모님'으로 공개한 거래</Text>
+        </View>
+        <Button
+          label="부모님에게 이렇게 보여요 ▸"
+          size="sm"
+          variant="outline"
+          onPress={() => setPreviewOpen((v) => !v)}
+          style={styles.previewBtn}
+        />
+      </Card>
+
+      {previewOpen && (
+        <Card title="부모님 화면 미리보기">
+          {previewQ.isLoading ? (
+            <ActivityIndicator />
+          ) : !previewTx ? (
+            <Text style={{ color: theme.textSecondary, fontSize: 14 }}>아직 쓴 거래가 없어요.</Text>
+          ) : visibleToParent ? (
+            // myPersonId=-1(부모가 아닌 값) — "{내 이름}{조사} 사용"이 보이도록 작성자≠뷰어로 만든다.
+            <TxRow t={previewTx} accounts={accountsQ.data ?? []} myPersonId={-1} members={familyQ.data} />
+          ) : (
+            <Text style={{ color: theme.textSecondary, fontSize: 14 }}>지금 설정에서는 부모님께 이 거래가 보이지 않아요.</Text>
+          )}
+        </Card>
+      )}
     </View>
   );
 }
@@ -202,4 +271,12 @@ const styles = StyleSheet.create({
   colorSwatch: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   colorChipLabel: { fontSize: 11 },
   resetBtn: { alignSelf: 'flex-start', marginTop: Spacing.two, paddingHorizontal: Spacing.four },
+  shareSection: { gap: Spacing.two },
+  grow: { flex: 1, gap: 2 },
+  statusText: { fontSize: 13 },
+  sep: { height: 1, marginVertical: Spacing.two },
+  helpMuted: { fontSize: 13, marginTop: Spacing.two },
+  bulletList: { marginTop: 4, gap: 2 },
+  bullet: { fontSize: 13 },
+  previewBtn: { marginTop: Spacing.three, alignSelf: 'stretch' },
 });
