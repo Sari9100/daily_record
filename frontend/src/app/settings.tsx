@@ -15,6 +15,7 @@ import { useAuthStore } from '@/store/auth';
 import { confirmAsync } from '@/lib/confirm';
 import { visibleTo } from '@/lib/visibleTo';
 import type { MemberColor } from '@/domain/types';
+import type { StatsBasis } from '@/domain/ledger';
 
 const LEVEL_OPTIONS: SegmentOption<DetailLevel>[] = [
   { value: 'FULL', label: '상세' },
@@ -23,6 +24,10 @@ const LEVEL_OPTIONS: SegmentOption<DetailLevel>[] = [
 const VIEW_OPTIONS: SegmentOption<ViewMode>[] = [
   { value: 'INLINE', label: '인라인' },
   { value: 'CALENDAR', label: '캘린더' },
+];
+const BASIS_OPTIONS: SegmentOption<StatsBasis>[] = [
+  { value: 'ACCOUNT_OWNER', label: '내 계좌 기준' },
+  { value: 'ACTOR', label: '내가 쓴 것 기준' },
 ];
 
 const COLOR_KEYS: MemberColor[] = ['ORANGE', 'AMBER', 'VIOLET', 'TEAL', 'ROSE', 'SKY', 'LIME', 'BROWN'];
@@ -81,6 +86,18 @@ export default function SettingsScreen() {
               options={VIEW_OPTIONS}
               value={settingsQ.data?.diaryDefaultView ?? 'INLINE'}
               onChange={(v) => updateMut.mutate({ diaryDefaultView: v })}
+            />
+          )}
+        </SettingRow>
+
+        <SettingRow label="통계 기본 기준" help="내 계좌 기준: 다른 사람이 내 계좌로 쓴 것도 포함돼요.">
+          {settingsQ.isLoading ? (
+            <ActivityIndicator />
+          ) : (
+            <SegmentedControl
+              options={BASIS_OPTIONS}
+              value={settingsQ.data?.statsDefaultBasis ?? 'ACCOUNT_OWNER'}
+              onChange={(v) => updateMut.mutate({ statsDefaultBasis: v })}
             />
           )}
         </SettingRow>

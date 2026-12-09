@@ -494,3 +494,60 @@ CollectionPicker,ScheduleForm,DiaryForm,DiaryDetail}.tsx`, `components/ui/{Chip,
 바꿔 가계부 데스크톱 2단만 켜고, 라우트는 항상 기존처럼 닫히게 고쳤다. 나머지 11개(허용 파일 범위,
 TxRow 규칙, 일 합계, 월 카드 독립성, 통계 막대 규칙, 데스크톱 분기, `/statistics`·`/accounts` 라우트,
 F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
+
+## 13. S4 완료 (2026-12, 가계부 통계 기준(basis)·누가 썼나·가족 공용 줄)
+
+> 근거: `architecture/27_execution_spec_ledger_stage4_stats_basis.md`. 기준 커밋 `ea037d7`(UX-3 종결).
+> 범위 밖(S4-H, C-4 뒤로 미룸): Hermes/MCP `ledger_stats`에 basis 추가.
+
+### 13-1. 무엇을 고쳤나
+- **V10**: `person_setting.stats_default_basis VARCHAR(20) NULL` — NULL은 역할 기본값(부모
+  `ACCOUNT_OWNER`, 자녀 `ACTOR`). `person_setting` 행은 PUT 최초 호출 때만 생기므로(Y2), 생성 시점에
+  기본값을 못 넣는다 — 그래서 NOT NULL 대신 NULL+해석 방식으로 간다.
+- **설정**: `StatsBasis`(신규 enum) 추가. `PersonSettingService.resolveStatsBasis(personId)`(공개 메서드,
+  저장값 있으면 그 값·없으면 역할 조회) — `getMySettings`/`updateMySettings`/`changeMemberColor` 모두 이걸
+  거쳐 응답의 `statsDefaultBasis`를 **항상 해석된 값**으로 채운다. `UpdatePersonSettingRequest`는 null이면
+  기존 값을 유지한다(`shareLedgerWithParents`와 같은 방식, Y2).
+- **통계**(`TransactionStatisticsMapper`): `baseFilter`에 basis 조건 추가 — `ACCOUNT_OWNER`는 목록
+  `MY_ACCOUNTS`와 **같은 식**(출금/입금 계좌 소유자=subjectId, Y3), `ACTOR`는 `created_by=subjectId`.
+  `selectTotals`에 `ownSpending`/`spentByOthers` 컬럼 추가(basis 없으면 서비스가 null로 덮음).
+  `selectFamilyAccountSpending`(신규) — EXPENSE·출금계좌 FAMILY 합, **basis·구성원과 무관**(Y4, 항상 같은
+  값). `selectByActor`(신규) — basis 집합의 EXPENSE를 작성자로 묶음, basis 없으면 서비스가 호출 안 함.
+  열람 조각(`LedgerAccessFragments.txVisible`)은 그대로 — 모든 새 select가 그 조각만 쓰므로 마스킹 행은
+  자동 제외. `TransactionStatisticsService.statistics(from,to,scope)` 3인자는 시그니처 그대로 두고
+  내부에서 `statistics(...,null,null)`에 위임(Y1, `TelegramService`가 쓰는 레거시 경로 — `integration/telegram`
+  무변경). 새 5인자 오버로드가 basis 검증(422)·구성원 resolve(Y5, 목록 `view=MEMBER`와 같은 메시지)를 한다.
+- **목록 보기 2개 추가**(`TransactionService.parseView`, `TransactionQueryMapper.xml`): `FAMILY_ACCOUNTS`
+  (누구나), `MEMBER_ACCOUNTS`(부모만, `MEMBER`와 같은 검증) — 통계 막대를 눌러 내역으로 이동할 때 쓴다.
+- **프론트**: `domain/ledger.ts`에 `StatsBasis`·`ActorStat`·`Statistics` 새 필드. `StatisticsView.tsx` —
+  지출 카드 제목이 대상(나/구성원)×기준 표를 따르고, "누가 썼나" 분할 막대(구성원 2명 이상일 때만, 색은
+  `MemberPalette`, 10% 미만은 칸 안 글자 생략, 웹 호버 툴팁, 접근성 라벨)와 "표로 보기"의 누가/금액/비율
+  행을 추가했다. `app/(tabs)/ledger.tsx` — `basis` 로컬 상태(처음 값은 설정, 도착 전엔 카드에 "—"), 내역
+  카드 제목에 기준 붙이고 공용 계좌 안내 줄(누르면 `FAMILY_ACCOUNTS`) 추가, 데스크톱 3번째 카드("다른 사람
+  사용"), 통계 세그먼트에 기준 토글+구성원 칩(맨 위 "나" 포함), 통계 막대→내역 이동 시 대상×기준에 따라
+  `MY_ACCOUNTS`/`WRITTEN_BY_ME`/`MEMBER_ACCOUNTS:X`/`MEMBER:X`로 매핑(§5.2 표). `app/settings.tsx` — "기본
+  보기" 묶음 아래에 "통계 기본 기준" 토글 1개(저장 뒤 가계부 탭의 로컬 `basis`는 안 바꿈, Y7).
+
+### 13-2. 검증
+- `./gradlew test`: 232개 중 3건 실패, 전부 기존 `GoogleSyncConflictTest`(무관). 새로 깨진 테스트 없음.
+  신규/수정: `PersonSettingServiceTest`(역할 기본값·null유지 5건 추가), `StatisticsBasisIntegrationTest`
+  (신규, 실 MySQL, §6의 9건 전부 통과 — 공유계좌 소유자/작성자 분리, 공용계좌 제외, 마스킹 행 완전 배제,
+  공개 끈 자녀 memberId 조회, 자녀가 부모 memberId 선택 시 422, 레거시 호환, basis 검증 422, 목록
+  FAMILY_ACCOUNTS·MEMBER_ACCOUNTS, 설정 역할기본값·유지). `MyBatisFamilyIdConventionTest`는 새 매퍼 파일을
+  추가하지 않아(기존 2개 XML에 select만 추가) 그대로 통과.
+  `./gradlew integrationTest` 전체 실행 시 `TransactionQueryMapperIntegrationTest`·`TagRepositoryIntegrationTest`·
+  `MyBatisMapperIntegrationTest`가 여전히 실패하는데, 이는 S3부터 알려진 `TelegramActorResolver`/
+  `webEnvironment=NONE` 선행 결함(이번 작업과 무관)이고 `StatisticsBasisIntegrationTest`는 `GrantAccessIntegrationTest`와
+  같은 방식(`webEnvironment=MOCK`)으로 우회해 단독 실행 시 9/9 통과한다.
+- `npx tsc --noEmit`(frontend): 클린.
+- 허용 파일(§7) 밖 변경 없음 — `LedgerAccessFragments.xml`·`integration/**`·`mcp/**`·`~/.hermes/**`·
+  `components/ui/*`·`components/calendar/*`·`docker-compose.yml`·`package.json`·홈 화면 전부 diff 0줄.
+
+### 13-3. 사용자가 배포 후 확인할 것 (스펙 §10)
+1. 설정 → 통계 기본 기준이 "내 계좌 기준"으로 보이는지(부모 기본값).
+2. 가계부 내역: 지출 카드 제목이 "지출 · 내 계좌 기준"인지, 공용 계좌 지출이 있으면 안내 줄이 보이고
+   누르면 "가족 공용 ✕" 칩이 걸리는지.
+3. 통계: [내가 쓴 것 기준]으로 바꾸면 공용 계좌 지출까지 합계에 들어가는지. "구성원: 나 ▾"로 배우자를
+   고르면 제목이 "지출 · {이름} 계좌에서 나간 금액"으로 바뀌는지.
+4. (선택) 공유 계좌가 있으면 "누가 썼나" 카드가 두 사람 색으로 보이는지.
+5. 막대를 누르면 내역으로 이동해 "내 계좌" 칩 + 카테고리 칩이 걸리고, 목록 지출 합이 막대 금액과 같은지.

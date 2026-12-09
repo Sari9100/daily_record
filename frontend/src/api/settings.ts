@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import type { ApiResponse, MemberColor } from '@/domain/types';
+import type { StatsBasis } from '@/domain/ledger';
 
 export type DetailLevel = 'FULL' | 'SUMMARY';
 export type ViewMode = 'INLINE' | 'CALENDAR';
@@ -13,6 +14,8 @@ export type PersonSetting = {
   shareLedgerWithParents: boolean;
   /** 실제 배정된 색의 참고용 사본. 변경은 `useUpdateMemberColor`(전용 엔드포인트)로만 한다. */
   memberColor: MemberColor | null;
+  /** 통계 기본 기준(S4). 응답은 항상 해석된 값(저장값 없으면 역할 기본값 — 서버가 계산). */
+  statsDefaultBasis: StatsBasis;
 };
 
 const DEFAULT_SETTINGS: PersonSetting = {
@@ -22,6 +25,7 @@ const DEFAULT_SETTINGS: PersonSetting = {
   diaryDefaultView: 'CALENDAR',
   shareLedgerWithParents: true,
   memberColor: null,
+  statsDefaultBasis: 'ACCOUNT_OWNER',
 };
 
 export function useSettings() {

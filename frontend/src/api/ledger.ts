@@ -8,6 +8,7 @@ import type {
   CategoryCreate,
   CategoryType,
   Statistics,
+  StatsBasis,
   Transaction,
   TransactionCreate,
   TransactionType,
@@ -21,7 +22,7 @@ export type TransactionListParams = {
   collectionId?: number;
   scope?: string;
   q?: string;
-  view?: 'ALL' | 'WRITTEN_BY_ME' | 'MY_ACCOUNTS' | 'MEMBER';
+  view?: 'ALL' | 'WRITTEN_BY_ME' | 'MY_ACCOUNTS' | 'MEMBER' | 'FAMILY_ACCOUNTS' | 'MEMBER_ACCOUNTS';
   memberId?: number;
   page?: number;
   size?: number;
@@ -60,7 +61,7 @@ export function useTransaction(id: number) {
   });
 }
 
-export type StatisticsParams = { from?: string; to?: string; scope?: string };
+export type StatisticsParams = { from?: string; to?: string; scope?: string; basis?: StatsBasis; memberId?: number };
 
 async function fetchStatistics(params: StatisticsParams): Promise<Statistics> {
   const res = await api.get<ApiResponse<Statistics>>('/transactions/statistics', { params });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -34,12 +34,20 @@ import { useViewMode } from '@/hooks/use-view-mode';
 import { useAccounts, useLinkTransactionsToCollection, useStatistics, useTransactions, type TransactionListParams } from '@/api/ledger';
 import { useCollections } from '@/api/collection';
 import { useFamilyMembers } from '@/api/schedule';
+import { useSettings } from '@/api/settings';
 import { useAuthStore } from '@/store/auth';
 import { formatWon } from '@/lib/amount';
-import type { Transaction } from '@/domain/ledger';
+import type { StatsBasis, Transaction } from '@/domain/ledger';
 
-/** "전체/내 거래/내 계좌"는 그대로 view 값, 구성원 선택은 `MEMBER:<personId>` 로 인코딩(화면 로컬 상태용). */
-type ViewFilter = 'ALL' | 'WRITTEN_BY_ME' | 'MY_ACCOUNTS' | `MEMBER:${number}`;
+/** "전체/내 거래/내 계좌"는 그대로 view 값, 구성원 선택은 `MEMBER:<personId>` 로 인코딩(화면 로컬 상태용).
+ * [S4] FAMILY_ACCOUNTS·MEMBER_ACCOUNTS 는 통계 막대 → 내역 이동 전용(§5.2) — 보기 칩 줄에 고정 칩이 없다. */
+type ViewFilter =
+  | 'ALL'
+  | 'WRITTEN_BY_ME'
+  | 'MY_ACCOUNTS'
+  | 'FAMILY_ACCOUNTS'
+  | `MEMBER:${number}`
+  | `MEMBER_ACCOUNTS:${number}`;
 type Segment = 'HISTORY' | 'STATS' | 'ACCOUNTS';
 
 const SEGMENT_OPTIONS: SegmentOption<Segment>[] = [
@@ -48,9 +56,17 @@ const SEGMENT_OPTIONS: SegmentOption<Segment>[] = [
   { value: 'ACCOUNTS', label: '계좌' },
 ];
 
+const BASIS_OPTIONS: SegmentOption<StatsBasis>[] = [
+  { value: 'ACCOUNT_OWNER', label: '내 계좌 기준' },
+  { value: 'ACTOR', label: '내가 쓴 것 기준' },
+];
+
 function viewFilterToParams(filter: ViewFilter): Pick<TransactionListParams, 'view' | 'memberId'> {
-  if (filter === 'ALL' || filter === 'WRITTEN_BY_ME' || filter === 'MY_ACCOUNTS') {
+  if (filter === 'ALL' || filter === 'WRITTEN_BY_ME' || filter === 'MY_ACCOUNTS' || filter === 'FAMILY_ACCOUNTS') {
     return { view: filter };
+  }
+  if (filter.startsWith('MEMBER_ACCOUNTS:')) {
+    return { view: 'MEMBER_ACCOUNTS', memberId: Number(filter.slice('MEMBER_ACCOUNTS:'.length)) };
   }
   return { view: 'MEMBER', memberId: Number(filter.slice('MEMBER:'.length)) };
 }
@@ -95,6 +111,13 @@ export default function LedgerScreen() {
   /** 데스크톱(G1·G6) 2단 상세 칸 — 내역 세그먼트에서만 쓴다(§2.6). */
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
+  // [S4] 통계 기준 — 처음 값은 설정의 statsDefaultBasis, 도착 전에는 null(카드에 "—"). 이후 토글은 로컬에만 남는다(Y7).
+  const [basis, setBasis] = useState<StatsBasis | null>(null);
+  const basisSeededRef = useRef(false);
+  /** 통계 세그먼트 전용 구성원 선택(부모만) — 내역 보기 칩의 구성원 선택과는 별개다. */
+  const [statsMemberId, setStatsMemberId] = useState<number | null>(null);
+  const [statsMemberPickerOpen, setStatsMemberPickerOpen] = useState(false);
+
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const collectionsQ = useCollections();
@@ -103,11 +126,26 @@ export default function LedgerScreen() {
   const me = useAuthStore((s) => s.me);
   const familyQ = useFamilyMembers();
   const accountsQ = useAccounts();
+  const settingsQ = useSettings();
   const [viewFilter, setViewFilter] = useState<ViewFilter>('ALL');
   const selectedMemberName =
     viewFilter.startsWith('MEMBER:')
       ? familyQ.data?.find((m) => m.personId === Number(viewFilter.slice('MEMBER:'.length)))?.name ?? null
       : null;
+  const familyAccountsActive = viewFilter === 'FAMILY_ACCOUNTS';
+  const memberAccountsName = viewFilter.startsWith('MEMBER_ACCOUNTS:')
+    ? familyQ.data?.find((m) => m.personId === Number(viewFilter.slice('MEMBER_ACCOUNTS:'.length)))?.name ?? null
+    : null;
+
+  // 설정 도착 시 1회만 기준 기본값으로 seed — 사용자가 이미 토글을 바꿨으면(이후 재조정) 덮어쓰지 않는다(Y7).
+  useEffect(() => {
+    if (!basisSeededRef.current && settingsQ.data) {
+      setBasis(settingsQ.data.statsDefaultBasis);
+      basisSeededRef.current = true;
+    }
+  }, [settingsQ.data]);
+
+  const statsMemberName = statsMemberId == null ? undefined : familyQ.data?.find((m) => m.personId === statsMemberId)?.name;
 
   const searchResultsQ = useTransactions({ q: searchQuery, page: 0, size: 50 });
   const searchResults: SearchResultItem[] = useMemo(
@@ -135,7 +173,24 @@ export default function LedgerScreen() {
   const { data, isLoading, isError, error, refetch, isRefetching } = useTransactions(params);
   const transactions = data?.content ?? [];
 
-  const monthStatsQ = useStatistics(useMemo(() => ({ from: startOfMonth(month).toISOString(), to: endOfMonth(month).toISOString() }), [month]));
+  // [S4] 내역 카드는 항상 "나" 기준 — memberId 는 넣지 않는다. basis 가 아직 없으면(설정 도착 전) 카드에 "—"만 보인다.
+  const monthStatsQ = useStatistics(
+    useMemo(
+      () => ({ from: startOfMonth(month).toISOString(), to: endOfMonth(month).toISOString(), basis: basis ?? undefined }),
+      [month, basis],
+    ),
+  );
+  const familyAccountSpending = monthStatsQ.data?.familyAccountSpending ?? 0;
+  const spentByOthers = monthStatsQ.data?.spentByOthers ?? 0;
+  const showThirdCard = isDesktopLike && basis === 'ACCOUNT_OWNER' && spentByOthers > 0;
+  const leadSentence = showThirdCard ? '지출·다른 사람 사용은 내 계좌 기준이에요.' : null;
+  const familySentence =
+    basis === 'ACCOUNT_OWNER' && familyAccountSpending > 0
+      ? showThirdCard
+        ? `가족 공용 계좌 지출 ${formatWon(familyAccountSpending)}원은 합계에 넣지 않았어요 ›`
+        : `가족 공용 계좌 지출 ${formatWon(familyAccountSpending)}원은 위 합계에 넣지 않았어요 ›`
+      : null;
+  const cardNoteLine = [leadSentence, familySentence].filter(Boolean).join(' ');
 
   // 월·보기 칩·카테고리 필터가 바뀌어 선택한 거래가 목록에서 사라지면 선택을 해제한다(§2.6).
   useEffect(() => {
@@ -253,6 +308,21 @@ export default function LedgerScreen() {
           </Pressable>
         </View>
       )}
+      {segment === 'STATS' && me?.role === 'PARENT' && (
+        <View style={styles.monthRight}>
+          <Chip
+            label={statsMemberId == null ? '구성원: 나 ▾' : `구성원: ${statsMemberName ?? '구성원'} ▾`}
+            selected={statsMemberId != null}
+            onPress={() => setStatsMemberPickerOpen(true)}
+          />
+        </View>
+      )}
+    </View>
+  );
+
+  const basisRow = segment === 'STATS' && basis !== null && (
+    <View style={styles.basisRow}>
+      <SegmentedControl options={BASIS_OPTIONS} value={basis} onChange={setBasis} />
     </View>
   );
 
@@ -260,14 +330,35 @@ export default function LedgerScreen() {
     <>
       <View style={styles.cardsRow}>
         <Card style={styles.statCard}>
-          <Text style={[styles.h3, { color: theme.textSecondary }]}>지출</Text>
-          <Text style={[styles.stat, { color: theme.text }]}>{formatWon(monthStatsQ.data?.totalExpense ?? 0)}</Text>
+          <Text style={[styles.h3, { color: theme.textSecondary }]}>
+            {basis === null ? '지출' : basis === 'ACCOUNT_OWNER' ? '지출 · 내 계좌 기준' : '지출 · 내가 쓴 것'}
+          </Text>
+          <Text style={[styles.stat, { color: theme.text }]}>
+            {basis === null ? '—' : formatWon(monthStatsQ.data?.totalExpense ?? 0)}
+          </Text>
         </Card>
         <Card style={styles.statCard}>
           <Text style={[styles.h3, { color: theme.textSecondary }]}>수입</Text>
-          <Text style={[styles.stat, { color: theme.primaryInk }]}>{formatWon(monthStatsQ.data?.totalIncome ?? 0)}</Text>
+          <Text style={[styles.stat, { color: theme.primaryInk }]}>
+            {basis === null ? '—' : formatWon(monthStatsQ.data?.totalIncome ?? 0)}
+          </Text>
         </Card>
+        {showThirdCard && (
+          <Card style={styles.statCard}>
+            <Text style={[styles.h3, { color: theme.textSecondary }]}>다른 사람 사용 (내 계좌)</Text>
+            <Text style={[styles.stat, { color: theme.text }]}>{formatWon(spentByOthers)}</Text>
+          </Card>
+        )}
       </View>
+
+      {cardNoteLine !== '' &&
+        (familySentence ? (
+          <Pressable onPress={() => setViewFilter('FAMILY_ACCOUNTS')}>
+            <Text style={[styles.cardNote, { color: theme.textSecondary }]}>{cardNoteLine}</Text>
+          </Pressable>
+        ) : (
+          <Text style={[styles.cardNote, { color: theme.textSecondary }]}>{cardNoteLine}</Text>
+        ))}
 
       <View style={styles.chipRow}>
         <Chip label="전체" selected={viewFilter === 'ALL'} onPress={() => setViewFilter('ALL')} />
@@ -280,6 +371,8 @@ export default function LedgerScreen() {
             onPress={() => setMemberPickerOpen(true)}
           />
         )}
+        {familyAccountsActive && <Chip label="가족 공용 ✕" selected onPress={() => setViewFilter('ALL')} />}
+        {memberAccountsName && <Chip label={`${memberAccountsName} 계좌 ✕`} selected onPress={() => setViewFilter('ALL')} />}
         {categoryFilter && (
           <Chip label={`${categoryFilter.name} ✕`} selected onPress={() => setCategoryFilter(null)} />
         )}
@@ -382,13 +475,30 @@ export default function LedgerScreen() {
   const segmentBody =
     segment === 'HISTORY' ? historyBody : segment === 'STATS' ? (
       <ScrollView contentContainerStyle={styles.statsScroll}>
-        <StatisticsView
-          month={month}
-          onSelectCategory={(categoryId, name) => {
-            setCategoryFilter({ id: categoryId, name });
-            setSegment('HISTORY');
-          }}
-        />
+        {basis === null ? (
+          <View style={styles.center}>
+            <ActivityIndicator />
+          </View>
+        ) : (
+          <StatisticsView
+            month={month}
+            basis={basis}
+            memberId={statsMemberId}
+            memberName={statsMemberName}
+            onSelectCategory={(categoryId, name) => {
+              setCategoryFilter({ id: categoryId, name });
+              // [S4 §5.2] 막대 → 내역 이동 매핑: 나/구성원 × 기준(ACCOUNT_OWNER/ACTOR).
+              if (statsMemberId == null) {
+                setViewFilter(basis === 'ACCOUNT_OWNER' ? 'MY_ACCOUNTS' : 'WRITTEN_BY_ME');
+              } else {
+                setViewFilter(
+                  basis === 'ACCOUNT_OWNER' ? `MEMBER_ACCOUNTS:${statsMemberId}` : `MEMBER:${statsMemberId}`,
+                );
+              }
+              setSegment('HISTORY');
+            }}
+          />
+        )}
       </ScrollView>
     ) : (
       <AccountsView />
@@ -441,6 +551,30 @@ export default function LedgerScreen() {
           ))}
       </BottomSheetModal>
 
+      {/* [S4] 통계 세그먼트 전용 구성원 선택 — 맨 위에 "나"를 추가한다(§5.2). */}
+      <BottomSheetModal visible={statsMemberPickerOpen} onClose={() => setStatsMemberPickerOpen(false)} title="구성원 선택">
+        <ListRow
+          title="나"
+          onPress={() => {
+            setStatsMemberId(null);
+            setStatsMemberPickerOpen(false);
+          }}
+        />
+        {(familyQ.data ?? [])
+          .filter((m) => m.personId !== me?.personId)
+          .map((m) => (
+            <ListRow
+              key={m.personId}
+              title={m.name}
+              onPress={() => {
+                setStatsMemberId(m.personId);
+                setStatsMemberPickerOpen(false);
+              }}
+            />
+          ))}
+      </BottomSheetModal>
+
+      {basisRow}
       {monthRow}
 
       {isDesktopLike && segment === 'HISTORY' ? (
@@ -507,6 +641,8 @@ const styles = StyleSheet.create({
   statCard: { flex: 1, marginTop: 0 },
   h3: { fontSize: 14, fontWeight: '600', marginBottom: 8 },
   stat: { fontSize: 26, fontWeight: '700', letterSpacing: -0.02 },
+  cardNote: { fontSize: 12, paddingHorizontal: Spacing.three, paddingTop: Spacing.two },
+  basisRow: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: Spacing.three, paddingTop: Spacing.three },
   calendarBox: { paddingHorizontal: Spacing.two, paddingTop: Spacing.two },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.four },

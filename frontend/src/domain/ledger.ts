@@ -146,9 +146,25 @@ export type MonthStat = {
   expense: number;
 };
 
+/** 통계 집계 기준(S4) — 계좌 소유자 기준 / 작성자 기준. */
+export type StatsBasis = 'ACCOUNT_OWNER' | 'ACTOR';
+
+/** "누가 썼나"(S4) — basis 집합의 EXPENSE 를 작성자로 묶은 금액. */
+export type ActorStat = {
+  personId: number;
+  name: string | null;
+  amount: number;
+};
+
 export type Statistics = {
   totalIncome: number;
   totalExpense: number;
   byCategory: CategoryStat[];
   byMonth: MonthStat[];
+  /** basis 없이 조회하면(레거시) null. */
+  basis: StatsBasis | null;
+  ownSpending: number | null;
+  spentByOthers: number | null;
+  familyAccountSpending: number;
+  byActor: ActorStat[];
 };
