@@ -106,4 +106,20 @@
         order by amount desc
     </select>
 
+    <!-- [UX-4] 계좌별 이번 달 지출(W2) — 열람 규칙(txVisible)으로 거른 합계. 거래가 있는 계좌만 반환. -->
+    <select id="selectSpendingByAccount" resultType="com.familyos.ledger.dto.AccountSpending">
+        select
+            t.source_account_id as accountId,
+            coalesce(sum(t.amount), 0) as expense
+        from `transaction` t
+        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+        <where>
+            <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
+            and t.transaction_type = 'EXPENSE'
+            and t.source_account_id is not null
+            and t.occurred_at &gt;= #{from} and t.occurred_at &lt; #{to}
+        </where>
+        group by t.source_account_id
+    </select>
+
 </mapper>

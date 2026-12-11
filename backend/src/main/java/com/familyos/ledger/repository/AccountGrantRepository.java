@@ -17,4 +17,7 @@ public interface AccountGrantRepository extends JpaRepository<AccountGrant, Long
     List<AccountGrant> findByFamilyIdAndAccountIdIn(Long familyId, Collection<Long> accountIds);
 
     Optional<AccountGrant> findByFamilyIdAndAccountIdAndGranteePersonId(Long familyId, Long accountId, Long granteePersonId);
+
+    /** [UX-4, W6] 가족 화면 자녀 줄의 "공유 중인 계좌 N개" — alive grant 수. */
+    long countByFamilyIdAndGranteePersonId(Long familyId, Long granteePersonId);
 }

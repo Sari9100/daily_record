@@ -6,6 +6,7 @@ import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.web.PageResponse;
+import com.familyos.ledger.dto.AccountSpending;
 import com.familyos.ledger.dto.ActorStat;
 import com.familyos.ledger.dto.StatisticsResponse;
 import com.familyos.ledger.dto.TransactionResponse;
@@ -43,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -251,5 +253,41 @@ class StatisticsBasisIntegrationTest extends AbstractIntegrationTest {
                 com.familyos.person.entity.ViewMode.CALENDAR, com.familyos.person.entity.ViewMode.CALENDAR,
                 null, null); // statsDefaultBasis 필드 없음 = 유지
         assertThat(afterNoFieldPut.statsDefaultBasis()).isEqualTo(StatsBasis.ACTOR);
+    }
+
+    @Test
+    void 계좌별_지출은_마스킹_행이_빠지고_다른_가족이_섞이지_않는다() {
+        Long a1 = account("A개인", AccountOwnerType.PERSON, a, Visibility.PRIVATE);
+        grantRepository.saveAndFlush(new AccountGrant(familyId, a1, b, false, true, null));
+        expense(a1, a, new BigDecimal("9000"), false); // visibleToGrantees=false → B 에게는 마스킹
+        expense(a1, a, new BigDecimal("4000"), true);  // visibleToGrantees=true → B 에게 보임
+
+        Long otherFamilyId = familyRepository.saveAndFlush(new Family("다른가족")).getId();
+        Long otherPerson = personRepository.saveAndFlush(new Person("타가족", null, null)).getId();
+        FamilyContext.set(new AuthUser(otherPerson, 1L, otherFamilyId, FamilyRole.PARENT));
+        Long otherAccount = accountRepository.saveAndFlush(new Account(otherFamilyId, "타계좌",
+                AssetType.BANK, AccountOwnerType.PERSON, otherPerson, Visibility.PRIVATE)).getId();
+        transactionRepository.saveAndFlush(new Transaction(otherFamilyId, TransactionType.EXPENSE,
+                new BigDecimal("99999"), "KRW", otherAccount, null, null, null,
+                Visibility.PRIVATE, SettlementStatus.NONE, Instant.now(), null, null,
+                TransactionSource.MANUAL, false));
+
+        actAs(a, FamilyRole.PARENT);
+        List<AccountSpending> asA = statisticsService.spendingByAccount(null);
+        assertThat(asA).extracting(AccountSpending::accountId).doesNotContain(otherAccount);
+        assertThat(asA.stream().filter(s -> s.accountId().equals(a1)).findFirst().orElseThrow().expense())
+                .isEqualByComparingTo(new BigDecimal("13000")); // A 는 소유자 → 마스킹과 무관하게 전부 보임
+
+        actAs(b, FamilyRole.PARENT);
+        List<AccountSpending> asB = statisticsService.spendingByAccount(null);
+        assertThat(asB.stream().filter(s -> s.accountId().equals(a1)).findFirst().orElseThrow().expense())
+                .isEqualByComparingTo(new BigDecimal("4000")); // B 에게는 마스킹된 9000 제외, 4000만
+    }
+
+    @Test
+    void 계좌별_지출_month_형식이_틀리면_422() {
+        actAs(a, FamilyRole.PARENT);
+        assertThatThrownBy(() -> statisticsService.spendingByAccount("2026/01"))
+                .isInstanceOf(BusinessException.class);
     }
 }

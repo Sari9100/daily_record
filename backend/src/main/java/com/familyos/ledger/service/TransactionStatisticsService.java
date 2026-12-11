@@ -4,6 +4,7 @@ import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
 import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
+import com.familyos.ledger.dto.AccountSpending;
 import com.familyos.ledger.dto.ActorStat;
 import com.familyos.ledger.dto.CategoryStat;
 import com.familyos.ledger.dto.MonthStat;
@@ -18,8 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 
 /**
@@ -80,6 +83,38 @@ public class TransactionStatisticsService {
 
         return new StatisticsResponse(totals.totalIncome(), totals.totalExpense(), byCategory, byMonth,
                 basisKey, ownSpending, spentByOthers, familyAccountSpending, byActor);
+    }
+
+    /**
+     * [UX-4] 계좌별 이번 달 지출(W2) — 뷰어 timezone 기준 [월초, 다음 달 월초). month 형식이 틀리면 422.
+     * 거래가 있는 계좌만 돌려준다(없으면 클라이언트가 0으로 본다).
+     */
+    public List<AccountSpending> spendingByAccount(@Nullable String month) {
+        ViewerContext v = policy.viewer();
+        ZoneId zone = resolveZone(v.personId());
+        YearMonth ym = parseMonth(month, zone);
+        Instant from = ym.atDay(1).atStartOfDay(zone).toInstant();
+        Instant to = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant();
+        return statisticsMapper.selectSpendingByAccount(
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
+                from, to);
+    }
+
+    private YearMonth parseMonth(@Nullable String month, ZoneId zone) {
+        if (month == null || month.isBlank()) {
+            return YearMonth.now(zone);
+        }
+        try {
+            return YearMonth.parse(month);
+        } catch (DateTimeParseException e) {
+            throw new BusinessException("month 는 YYYY-MM 형식이어야 합니다.");
+        }
+    }
+
+    private ZoneId resolveZone(Long personId) {
+        Person person = personRepository.findById(personId)
+                .orElseThrow(() -> NotFoundException.of("사용자", personId));
+        return ZoneId.of(person.getTimezone());
     }
 
     /** basis 검증(architecture/27 §3.1). null/빈 값 → 레거시(null 반환). */

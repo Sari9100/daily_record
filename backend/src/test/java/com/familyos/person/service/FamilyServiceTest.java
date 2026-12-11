@@ -7,9 +7,11 @@ import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.ErrorCode;
 import com.familyos.common.error.NotFoundException;
 import com.familyos.person.dto.CreateAccountRequest;
+import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.person.entity.Family;
 import com.familyos.person.entity.FamilyMembership;
 import com.familyos.person.entity.Person;
+import com.familyos.person.entity.PersonSetting;
 import com.familyos.person.entity.UserAccount;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.FamilyRepository;
@@ -23,10 +25,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -49,6 +54,7 @@ class FamilyServiceTest {
     @Mock FamilyMembershipRepository membershipRepository;
     @Mock UserAccountRepository userAccountRepository;
     @Mock PersonSettingRepository settingRepository;
+    @Mock AccountGrantRepository grantRepository;
     @Mock PasswordEncoder passwordEncoder;
 
     FamilyService familyService;
@@ -56,7 +62,7 @@ class FamilyServiceTest {
     @BeforeEach
     void setUp() {
         familyService = new FamilyService(familyRepository, personRepository,
-                membershipRepository, userAccountRepository, settingRepository, passwordEncoder);
+                membershipRepository, userAccountRepository, settingRepository, grantRepository, passwordEncoder);
         // 현재 가족=1, 부모로 로그인한 상태를 가정
         FamilyContext.set(new AuthUser(1L, 10L, FAMILY_ID, FamilyRole.PARENT));
     }
@@ -128,6 +134,68 @@ class FamilyServiceTest {
 
         verify(passwordEncoder).encode("password123");
         verify(userAccountRepository).save(any(UserAccount.class));
+    }
+
+    @Test
+    void 부모_뷰어는_자녀의_ledgerShared와_공유계좌수를_받는다() {
+        Family family = new Family("우리집");
+        ReflectionTestUtils.setField(family, "id", FAMILY_ID);
+        when(familyRepository.findById(FAMILY_ID)).thenReturn(Optional.of(family));
+
+        Person parent = new Person("엄마", null, null);
+        ReflectionTestUtils.setField(parent, "id", 1L);
+        Person child = new Person("지아", null, null);
+        ReflectionTestUtils.setField(child, "id", 2L);
+        FamilyMembership parentMembership = new FamilyMembership(family, parent, FamilyRole.PARENT, Instant.now());
+        FamilyMembership childMembership = new FamilyMembership(family, child, FamilyRole.CHILD, Instant.now());
+        when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID))
+                .thenReturn(List.of(parentMembership, childMembership));
+        when(userAccountRepository.findByPerson_IdIn(any())).thenReturn(List.of());
+        when(settingRepository.findByPersonIdIn(any())).thenReturn(List.of());
+
+        PersonSetting childSetting = new PersonSetting(2L, com.familyos.person.entity.DetailLevel.FULL);
+        childSetting.changeShareLedgerWithParents(false);
+        when(settingRepository.findByPersonId(2L)).thenReturn(Optional.of(childSetting));
+        when(grantRepository.countByFamilyIdAndGranteePersonId(FAMILY_ID, 1L)).thenReturn(0L);
+        when(grantRepository.countByFamilyIdAndGranteePersonId(FAMILY_ID, 2L)).thenReturn(2L);
+
+        var result = familyService.getCurrentFamily();
+
+        var childDto = result.members().stream().filter(m -> m.personId().equals(2L)).findFirst().orElseThrow();
+        assertThat(childDto.ledgerShared()).isFalse();
+        assertThat(childDto.sharedAccountCount()).isEqualTo(2);
+
+        var parentDto = result.members().stream().filter(m -> m.personId().equals(1L)).findFirst().orElseThrow();
+        assertThat(parentDto.ledgerShared()).isNull(); // 대상이 부모면 항상 null
+        assertThat(parentDto.sharedAccountCount()).isEqualTo(0); // 뷰어가 부모이므로 null 아님
+    }
+
+    @Test
+    void 자녀_뷰어는_ledgerShared와_공유계좌수_둘_다_null이다() {
+        FamilyContext.clear();
+        FamilyContext.set(new AuthUser(2L, 20L, FAMILY_ID, FamilyRole.CHILD));
+
+        Family family = new Family("우리집");
+        ReflectionTestUtils.setField(family, "id", FAMILY_ID);
+        when(familyRepository.findById(FAMILY_ID)).thenReturn(Optional.of(family));
+
+        Person parent = new Person("엄마", null, null);
+        ReflectionTestUtils.setField(parent, "id", 1L);
+        Person child = new Person("지아", null, null);
+        ReflectionTestUtils.setField(child, "id", 2L);
+        FamilyMembership parentMembership = new FamilyMembership(family, parent, FamilyRole.PARENT, Instant.now());
+        FamilyMembership childMembership = new FamilyMembership(family, child, FamilyRole.CHILD, Instant.now());
+        when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID))
+                .thenReturn(List.of(parentMembership, childMembership));
+        when(userAccountRepository.findByPerson_IdIn(any())).thenReturn(List.of());
+        when(settingRepository.findByPersonIdIn(any())).thenReturn(List.of());
+
+        var result = familyService.getCurrentFamily();
+
+        assertThat(result.members()).allSatisfy(m -> {
+            assertThat(m.ledgerShared()).isNull();
+            assertThat(m.sharedAccountCount()).isNull();
+        });
     }
 
     private CreateAccountRequest req(String loginId, String password) {

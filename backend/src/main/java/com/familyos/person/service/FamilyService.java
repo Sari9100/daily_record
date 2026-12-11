@@ -1,9 +1,12 @@
 package com.familyos.person.service;
 
+import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
+import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.ErrorCode;
 import com.familyos.common.error.NotFoundException;
+import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.person.dto.AccountCreatedResponse;
 import com.familyos.person.dto.AddMemberRequest;
 import com.familyos.person.dto.CreateAccountRequest;
@@ -45,6 +48,7 @@ public class FamilyService {
     private final FamilyMembershipRepository membershipRepository;
     private final UserAccountRepository userAccountRepository;
     private final PersonSettingRepository settingRepository;
+    private final AccountGrantRepository grantRepository;
     private final PasswordEncoder passwordEncoder;
 
     public FamilyService(FamilyRepository familyRepository,
@@ -52,12 +56,14 @@ public class FamilyService {
                          FamilyMembershipRepository membershipRepository,
                          UserAccountRepository userAccountRepository,
                          PersonSettingRepository settingRepository,
+                         AccountGrantRepository grantRepository,
                          PasswordEncoder passwordEncoder) {
         this.familyRepository = familyRepository;
         this.personRepository = personRepository;
         this.membershipRepository = membershipRepository;
         this.userAccountRepository = userAccountRepository;
         this.settingRepository = settingRepository;
+        this.grantRepository = grantRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
@@ -72,14 +78,28 @@ public class FamilyService {
 
         Set<Long> personIdsWithAccount = accountHoldingPersonIds(personIds);
         Map<Long, MemberColor> colors = resolveMemberColors(personIds);
+        AuthUser viewer = FamilyContext.require();
+        boolean viewerIsParent = viewer.isParent();
 
         List<FamilyOverviewResponse.MemberDto> members = memberships.stream()
-                .map(m -> new FamilyOverviewResponse.MemberDto(
-                        m.getPerson().getId(),
-                        m.getPerson().getName(),
-                        m.getRole(),
-                        personIdsWithAccount.contains(m.getPerson().getId()),
-                        colors.get(m.getPerson().getId())))
+                .map(m -> {
+                    Long personId = m.getPerson().getId();
+                    Boolean ledgerShared = (viewerIsParent && m.getRole() == FamilyRole.CHILD)
+                            ? settingRepository.findByPersonId(personId)
+                                    .map(PersonSetting::isShareLedgerWithParents).orElse(true)
+                            : null;
+                    Integer sharedAccountCount = viewerIsParent
+                            ? (int) grantRepository.countByFamilyIdAndGranteePersonId(familyId, personId)
+                            : null;
+                    return new FamilyOverviewResponse.MemberDto(
+                            personId,
+                            m.getPerson().getName(),
+                            m.getRole(),
+                            personIdsWithAccount.contains(personId),
+                            colors.get(personId),
+                            ledgerShared,
+                            sharedAccountCount);
+                })
                 .toList();
 
         return new FamilyOverviewResponse(

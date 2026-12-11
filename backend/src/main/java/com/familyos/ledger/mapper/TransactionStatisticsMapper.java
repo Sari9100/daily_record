@@ -1,5 +1,6 @@
 package com.familyos.ledger.mapper;
 
+import com.familyos.ledger.dto.AccountSpending;
 import com.familyos.ledger.dto.ActorStat;
 import com.familyos.ledger.dto.CategoryStat;
 import com.familyos.ledger.dto.MonthStat;
@@ -95,4 +96,14 @@ public interface TransactionStatisticsMapper {
                                   @Param("scope") @Nullable String scope,
                                   @Param("basis") @Nullable String basis,
                                   @Param("subjectId") Long subjectId);
+
+    /** [UX-4] 계좌별 이번 달 지출(W2) — basis·scope 무관, 열람 규칙(txVisible)만 적용. */
+    List<AccountSpending> selectSpendingByAccount(@Param("familyId") Long familyId,
+                                                   @Param("personId") Long personId,
+                                                   @Param("isParent") boolean isParent,
+                                                   @Param("parentIds") Collection<Long> parentIds,
+                                                   @Param("openChildIds") Collection<Long> openChildIds,
+                                                   @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
+                                                   @Param("from") Instant from,
+                                                   @Param("to") Instant to);
 }
