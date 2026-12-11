@@ -178,6 +178,7 @@ export function TransactionDetailBody({
     occurredAt: t.occurredAt,
     collectionId: t.collectionId,
     tags: t.tags ?? undefined,
+    visibleToGrantees: t.visibleToGrantees,
   };
 
   return (

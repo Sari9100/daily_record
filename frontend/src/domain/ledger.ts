@@ -55,6 +55,12 @@ export type GrantUsage = {
   month: string;
 };
 
+/** [UX-4] `GET /accounts/spending` 응답 1줄(W2) — 거래가 있는 계좌만 내려온다. */
+export type AccountSpending = {
+  accountId: number;
+  expense: number;
+};
+
 export type AccountUsable = { ok: boolean; reason: string | null };
 
 /** 소유자에게만 채워진다 — 이 계좌를 공유받은 사람 목록(architecture/25 §3.3 G5). */

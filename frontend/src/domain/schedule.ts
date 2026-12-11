@@ -48,6 +48,10 @@ export type FamilyMember = {
   hasAccount: boolean;
   /** 실제 배정된 구성원 색(S2). 항상 8색 중 하나. */
   color: MemberColor;
+  /** [UX-4, W6] 뷰어가 부모이고 이 구성원이 자녀일 때만 그 자녀의 가계부 공개 여부. 그 외 null/undefined. */
+  ledgerShared?: boolean | null;
+  /** [UX-4, W6] 뷰어가 부모일 때만 그 구성원이 공유받은 alive grant 수. 그 외 null/undefined. */
+  sharedAccountCount?: number | null;
 };
 
 export const SCHEDULE_TYPE_LABEL: Record<ScheduleType, string> = {

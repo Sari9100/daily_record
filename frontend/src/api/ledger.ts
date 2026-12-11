@@ -4,6 +4,7 @@ import type { ApiResponse, PageResponse } from '@/domain/types';
 import type {
   Account,
   AccountCreate,
+  AccountSpending,
   Category,
   CategoryCreate,
   CategoryType,
@@ -116,6 +117,7 @@ export function useCreateTransaction() {
       qc.invalidateQueries({ queryKey: ['transaction'] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
+      qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
     },
   });
 }
@@ -137,6 +139,7 @@ export function useUpdateTransaction(id: number) {
       qc.invalidateQueries({ queryKey: ['transaction', id] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
+      qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
     },
   });
 }
@@ -150,6 +153,7 @@ export function useDeleteTransaction() {
       qc.invalidateQueries({ queryKey: ['transaction', id] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
+      qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
     },
   });
 }
@@ -238,6 +242,20 @@ export function useAccountLimits(accountId: number | null, month: string) {
     queryKey: ['accountLimits', accountId, month],
     queryFn: () => fetchAccountLimits(accountId as number, month),
     enabled: accountId != null,
+  });
+}
+
+// ---- [UX-4] 계좌별 이번 달 지출(architecture/29 §2.1, W2) ----
+
+async function fetchAccountSpending(month: string): Promise<AccountSpending[]> {
+  const res = await api.get<ApiResponse<AccountSpending[]>>('/accounts/spending', { params: { month } });
+  return res.data.data ?? [];
+}
+
+export function useAccountSpending(month: string) {
+  return useQuery({
+    queryKey: ['accountSpending', month],
+    queryFn: () => fetchAccountSpending(month),
   });
 }
 

@@ -5,11 +5,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 
-import { Banner, Button, SegmentedControl, type SegmentOption } from '@/components/ui';
+import { Banner, Button, SegmentedControl, Toggle, type SegmentOption } from '@/components/ui';
 import { AccountPicker } from './AccountPicker';
 import { AmountInput } from './AmountInput';
 import { CategoryGrid } from './CategoryGrid';
 import { DatePill } from './DatePill';
+import { LimitMeter, limitPct as calcLimitPct } from './LimitMeter';
 import { VisibilitySelector } from './VisibilitySelector';
 import { Radius, Spacing } from '@/constants/theme';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
@@ -28,13 +29,6 @@ import { setLastQuickAdd } from '@/lib/prefs';
 import { visibleTo } from '@/lib/visibleTo';
 import type { Transaction, TransactionCreate, TransactionType } from '@/domain/ledger';
 import type { Visibility } from '@/domain/types';
-
-/** [S7 §2.2] 한도 막대 색 — 80% 미만 primary, 80~100% warn, 초과 danger. */
-function limitMeterColor(pct: number, theme: ReturnType<typeof useTheme>): string {
-  if (pct > 100) return theme.danger;
-  if (pct >= 80) return theme.warn;
-  return theme.primary;
-}
 
 /** [S7 §2.2-3] 저장 뒤 토스트에 붙는 한도 경고 문구. 서버 응답(warnings)이 기준이다. */
 function warningSuffix(tx: Transaction): string {
@@ -64,6 +58,8 @@ export type TransactionInitial = {
   occurredAt?: string;
   collectionId?: number | null;
   tags?: string[];
+  /** [UX-4 §2.4, O5] 공유받은 사람에게도 보이기 — 수정 폼은 거래의 저장된 값을 넣는다. */
+  visibleToGrantees?: boolean;
 };
 
 /**
@@ -102,6 +98,7 @@ export function TransactionEntry({
   const [tagsInitialized, setTagsInitialized] = useState(false);
   const [occurredAt, setOccurredAt] = useState(() => initial?.occurredAt ?? today());
   const [formError, setFormError] = useState<string | null>(null);
+  const [visibleToGrantees, setVisibleToGrantees] = useState(initial?.visibleToGrantees ?? false);
 
   // 유형/공개범위가 "사용자 조작"으로 바뀐 적이 있는지 — 자동 보정(계좌 클리어·가족 모두 기본값)을 한 번만 허용하는 가드.
   const [typeTouched, setTypeTouched] = useState(false);
@@ -188,8 +185,22 @@ export function TransactionEntry({
   const originalAmount = originalSameContext ? Number(initial?.amount ?? 0) : 0;
   const enteredAmount = amount ? Number(amount) : 0;
   const expected = (myUsage?.used ?? 0) - originalAmount + enteredAmount;
-  const limitPct = limit != null && limit > 0 ? Math.round((expected / limit) * 100) : 0;
+  const limitPct = limit != null ? calcLimitPct(expected, limit) ?? 0 : 0;
   const overLimit = limit != null && expected > limit;
+
+  // [UX-4 §2.4, O5] 공유받은 사람에게도 보이기 — 부모가 본인 PERSON 계좌에서 쓴 EXPENSE/TRANSFER·나만 보기일 때만.
+  const eligibleVisibleToGrantees =
+    me?.role === 'PARENT' &&
+    (type === 'EXPENSE' || type === 'TRANSFER') &&
+    sourceAccount?.relation === 'OWNER' &&
+    sourceAccount?.ownerType === 'PERSON' &&
+    visibility === 'PRIVATE';
+  const viewAllGrantees = sourceAccount?.grants?.filter((g) => g.canViewAll) ?? [];
+  const showVisibleToGranteesToggle = eligibleVisibleToGrantees && viewAllGrantees.length > 0;
+  const granteeNames = viewAllGrantees
+    .map((g) => members.find((m) => m.personId === g.personId)?.name)
+    .filter((n): n is string => !!n)
+    .join(', ');
 
   // 선택된 계좌가 전부 가족 공용일 때만 공개 범위 기본값이 '가족 모두'로 바뀐다(§3.6 — 일부만 공용이면
   // VisibilitySelector가 그 선택지를 자녀에게 보여주지 않으므로, 일부만으로 자동 전환하면 선택 불가능한
@@ -247,6 +258,9 @@ export function TransactionEntry({
     memo: memo.trim() ? memo.trim() : null,
     collectionId,
     tagIds: selectedTagIds,
+    // [UX-4 W5] eligible이면 토글 상태(숨겨져 있어도 원래 값)를, 아니면 항상 false — 필드를 안 보내면
+    // 서버가 null로 보지 않고 수정마다 false로 되돌리므로(O5) 매번 명시해서 보낸다.
+    visibleToGrantees: eligibleVisibleToGrantees ? visibleToGrantees : false,
   });
 
   /** [S7 §2.2-2] 예상이 한도를 넘으면 저장 전에 한 번 더 확인한다. Z3: 알림 문장 없음. 취소하면 false. */
@@ -394,14 +408,7 @@ export function TransactionEntry({
                     {formatWon(expected)} / {formatWon(limit)}원 ({limitPct}%)
                   </Text>
                 </View>
-                <View style={[styles.limitTrack, { backgroundColor: theme.grid }]}>
-                  <View
-                    style={[
-                      styles.limitFill,
-                      { width: `${Math.min(Math.max(limitPct, 0), 100)}%`, backgroundColor: limitMeterColor(limitPct, theme) },
-                    ]}
-                  />
-                </View>
+                <LimitMeter used={expected} limit={limit} />
               </>
             )}
           </View>
@@ -425,9 +432,34 @@ export function TransactionEntry({
           defaultExpanded={mode === 'edit'}
         />
 
+        {/* [UX-4 §2.4, A4] VisibilitySelector는 수정 대상이 아니라서(§3 허용 파일 밖) 바로 다음에 둔다. */}
+        {showVisibleToGranteesToggle && (
+          <View style={[styles.visibleGranteesBox, { backgroundColor: theme.surfaceMuted }]}>
+            <View style={styles.visibleGranteesRow}>
+              <View style={styles.flexShrink}>
+                <Text style={[styles.visibleGranteesTitle, { color: theme.text }]}>공유받은 사람에게도 보이기</Text>
+                <Text style={[styles.visibleGranteesDesc, { color: theme.textSecondary }]}>
+                  꺼 두면 {granteeNames}에게는 날짜와 🔒 비공개만 보여요.
+                </Text>
+              </View>
+              <Toggle
+                value={visibleToGrantees}
+                onValueChange={setVisibleToGrantees}
+                accessibilityLabel="공유받은 사람에게도 보이기"
+              />
+            </View>
+            <Text style={[styles.visibleGranteesHint, { color: theme.textSecondary }]}>
+              &apos;내역 전체 보기&apos;가 켜진 사람에게만 적용돼요. 이 거래만 켜고 끌 수 있어요.
+            </Text>
+          </View>
+        )}
+
         <View style={styles.visibleToRow}>
           <Ionicons name="eye-outline" size={14} color={theme.textSecondary} style={styles.visibleToIcon} />
-          <Text style={[styles.visibleToText, { color: theme.textSecondary }]}>볼 수 있는 사람: {visibleToResult.label}</Text>
+          <Text style={[styles.visibleToText, { color: theme.textSecondary }]}>
+            볼 수 있는 사람: {visibleToResult.label}
+            {showVisibleToGranteesToggle && visibleToGrantees && granteeNames ? ` · ${granteeNames}` : ''}
+          </Text>
         </View>
 
         <View style={styles.actions}>
@@ -462,6 +494,10 @@ const styles = StyleSheet.create({
   limitRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: Spacing.two },
   limitLabel: { fontSize: 12 },
   limitValue: { fontSize: 12, fontWeight: '700' },
-  limitTrack: { height: 6, borderRadius: 3, overflow: 'hidden' },
-  limitFill: { height: 6, borderRadius: 3 },
+  visibleGranteesBox: { borderRadius: Radius.lg, padding: Spacing.three, gap: 8 },
+  visibleGranteesRow: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.two },
+  flexShrink: { flex: 1 },
+  visibleGranteesTitle: { fontSize: 15, fontWeight: '600' },
+  visibleGranteesDesc: { fontSize: 13, marginTop: 2 },
+  visibleGranteesHint: { fontSize: 12 },
 });

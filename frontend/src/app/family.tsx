@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ChipGroup, type ChipOption } from '@/components/ChipGroup';
-import { BottomSheetModal, Button, Fab, ListRow, TextField } from '@/components/ui';
+import { Badge, BottomSheetModal, Button, Fab, ListRow, MemberAvatar, TextField } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useFamilyMembers } from '@/api/schedule';
@@ -20,8 +20,10 @@ const ROLE_OPTIONS: ChipOption<FamilyRole>[] = [
 
 export default function FamilyScreen() {
   const theme = useTheme();
-  const isParent = useAuthStore((s) => s.me?.role === 'PARENT');
+  const me = useAuthStore((s) => s.me);
+  const isParent = me?.role === 'PARENT';
   const membersQ = useFamilyMembers();
+  const hasChildren = (membersQ.data ?? []).some((m) => m.role === 'CHILD');
   const addMut = useAddMember();
   const accountMut = useCreateMemberAccount();
 
@@ -90,25 +92,47 @@ export default function FamilyScreen() {
           keyExtractor={(m) => String(m.personId)}
           ItemSeparatorComponent={() => <View style={[styles.sep, { backgroundColor: theme.surfaceMuted }]} />}
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
-            <ListRow
-              title={item.name}
-              subtitle={`${item.role === 'PARENT' ? '부모' : '자녀'}${item.hasAccount ? '' : ' · 계정없음'}`}
-              trailing={
-                isParent && !item.hasAccount ? (
-                  <Button
-                    label="계정 만들기"
-                    variant="outline"
-                    onPress={() => {
-                      setAccountFor(item);
-                      setError(null);
-                    }}
-                    style={styles.accountBtn}
-                  />
-                ) : undefined
-              }
-            />
-          )}
+          ListFooterComponent={
+            isParent && hasChildren ? (
+              <Text style={[styles.notice, { color: theme.textSecondary }]}>
+                자녀가 공개 설정을 바꿔도 알림은 오지 않아요. 이 배지로만 확인할 수 있어요.
+              </Text>
+            ) : undefined
+          }
+          renderItem={({ item }) => {
+            const isMe = item.personId === me?.personId;
+            const isChild = item.role === 'CHILD';
+            const sharedCount = item.sharedAccountCount ?? 0;
+            const subtitle =
+              `${isChild ? '자녀' : '부모'}${item.hasAccount ? '' : ' · 계정없음'}` +
+              (isParent && isChild && sharedCount > 0 ? ` · 공유 중인 계좌 ${sharedCount}개` : '');
+            const childBadge =
+              isParent && isChild ? (
+                <Badge label={item.ledgerShared ? '👁 공개 중' : '🔒 비공개'} variant={item.ledgerShared ? 'good' : 'default'} />
+              ) : undefined;
+            return (
+              <ListRow
+                leading={<MemberAvatar personId={item.personId} size="lg" />}
+                title={`${item.name}${isMe ? ' (나)' : ''}`}
+                subtitle={subtitle}
+                trailing={
+                  isParent && !item.hasAccount ? (
+                    <Button
+                      label="계정 만들기"
+                      variant="outline"
+                      onPress={() => {
+                        setAccountFor(item);
+                        setError(null);
+                      }}
+                      style={styles.accountBtn}
+                    />
+                  ) : (
+                    childBadge
+                  )
+                }
+              />
+            );
+          }}
         />
       )}
 
@@ -162,6 +186,7 @@ const styles = StyleSheet.create({
   list: { padding: Spacing.three },
   sep: { height: 1 },
   accountBtn: { paddingVertical: 8, paddingHorizontal: 12 },
+  notice: { fontSize: 12, marginTop: Spacing.two },
   label: { fontSize: 13, fontWeight: '600', marginTop: 6 },
   actions: { flexDirection: 'row', gap: 12, marginTop: 14 },
   flexBtn: { flex: 1 },

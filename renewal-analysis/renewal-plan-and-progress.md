@@ -614,3 +614,70 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
 4. B가 30,000 더 입력 → 저장 전 "한도를 15,000원 넘어요" 확인 → 저장하면 "…15,000원 넘었어요".
 5. A: 공유 줄에 "⚠ 이번 달 115,000원 사용 (115%)"이 보이는지.
 6. 정리: B가 테스트 거래 2개 삭제, A가 공유를 끈다.
+
+## 15. UX-4 완료 (2026-12, 계좌 화면·공유 설정 시트·"공유받은 사람에게도 보이기"·가족 화면)
+
+> 근거: `architecture/29_execution_spec_ux4_accounts_sharing.md`. 기준 커밋 `20f02c2`(S7 배포 시점).
+> UX-4b로 미룸: D5·D10·D11(용돈 계좌 마법사, 자녀 계정 전제), D8 자녀 전용 안내 문구, D7(이미 UX-3에서
+> 끝남), A2·A3 계좌 칩 "남은 ○원" 부제(UX-7로 미룸).
+
+### 15-1. 무엇을 고쳤나
+- **백엔드, 조회 2개만**(마이그레이션 없음):
+  - `GET /accounts/spending?month=YYYY-MM`(W2) — `TransactionStatisticsMapper.selectSpendingByAccount`
+    (신규 select 1개, `txVisible` 조각 include) + `TransactionStatisticsService.spendingByAccount` —
+    뷰어 timezone 기준 [월초, 다음달 월초) EXPENSE 합계를 `source_account_id`로 묶는다. 거래가 있는
+    계좌만 돌려준다. `AccountController`에 리터럴 경로로 추가(`/{id}`보다 먼저 매칭).
+  - `GET /family` `MemberDto`에 `ledgerShared`·`sharedAccountCount`(W6) 추가 — 둘 다 **뷰어가 부모일
+    때만** 채운다(`ledgerShared`는 대상이 자녀일 때만, `sharedAccountCount`는 `AccountGrantRepository`의
+    신규 count 메서드로 모든 구성원에 대해). 자녀 뷰어에게는 둘 다 null.
+- **`LimitMeter.tsx`**(신규, `components/ledger/`) — S7이 `TransactionEntry`와 `AccountsView`에 중복
+  해 두었던 한도 막대(80%↑ warn·초과 danger)를 한 곳으로 모았다. `limitPct(used, limit)` 헬퍼도 같이
+  내보내 호출부가 숫자·⚠ 문구를 직접 그릴 때도 같은 계산을 쓴다. 두 화면의 동작은 바뀌지 않았다.
+- **`ShareSheet.tsx`**(신규) — `AccountsView`의 계좌 수정 시트 안에 있던 공유 로직(지출 허용·내역 전체
+  보기 토글, `monthlyLimit` 보존 버그 예방 포함)을 그대로 옮겨 온 별도 시트(D9). 사람마다 카드로
+  상태 태그(공유 중/공유 안 함 + "공유하기" 링크)·토글·한도 칩(10만·20만·30만·50만·한도 없음 +
+  **직접 입력** TextField, 0 이하 거부)·이번 달 사용 막대를 보여준다. 맨 아래 [공유 모두 해제](확인 후
+  사람마다 DELETE)와 [닫기]. 즉시 적용 유지(W1, 묶어서 저장하지 않음).
+- **`AccountsView.tsx`**: 한 줄 목록 → 묶음별 `AccountCard`(신규)로 바꿨다 — 내 계좌(＋ 계좌 추가 링크)
+  / 공유받은 계좌(있을 때만) / 가족 공용(있을 때만, ＋는 부모만) / 자녀 계좌(부모·자녀 있을 때만 —
+  공개한 자녀는 카드, 비공개 자녀는 "🔒 비공개" 잠김 줄). 카드는 "이번 달 사용 ○원"(`useAccountSpending`)
+  과, 소유자 카드면 공유 중인 사람별 한도 막대, 공유받은 카드면 내 사용액·남은 한도를 보여준다. 카드
+  자체는 누를 수 없고 [공유 설정](부모·소유자·PERSON 계좌만)/[수정] 버튼으로만 움직인다. 수정 시트는
+  이름·자산 유형만 남기고 공유 구역은 뺐고, 맨 아래에 "계좌 삭제"를 추가했다(W8, 기존 `confirmAsync`).
+  데스크톱·와이드는 묶음 전체를 `maxWidth:720` 가운데 정렬(W7).
+- **"공유받은 사람에게도 보이기"**(A4, O5): `TransactionInitial.visibleToGrantees` 추가,
+  `TransactionDetailBody`가 수정 폼에 거래의 값을 그대로 넣는다. `TransactionEntry`에서 eligible(부모·
+  EXPENSE/TRANSFER·출금 계좌 OWNER+PERSON·PRIVATE)이고 그 계좌에 `canViewAll` 공유가 있을 때만
+  토글 카드가 보인다(`VisibilitySelector`는 허용 파일 밖이라 그 바로 다음에 둠). **`buildBody`는
+  eligible이면 토글 상태를, 아니면 항상 `false`를 보낸다**(W5) — 필드를 안 보내면 서버가 수정마다 값을
+  false로 되돌리던 버그(O5)를 막는다. 켜면 "볼 수 있는 사람" 줄 끝에 이름이 붙는다(`visibleTo` 함수는
+  안 바꿈).
+- **`family.tsx`**(F5): `ListRow.leading`에 `MemberAvatar size="lg"`, 제목에 내 줄이면 "(나)". 자녀
+  줄(부모 뷰어)에 "· 공유 중인 계좌 N개"(N>0)와 오른쪽 배지(👁 공개 중/🔒 비공개, "계정 만들기" 버튼이
+  있으면 그게 먼저). 자녀가 있으면 목록 아래 안내 줄. `components/ui`는 무변경(`Badge`의 `good` variant,
+  `ListRow.leading`, `MemberAvatar size="lg"`가 이미 있어서 그대로 썼다).
+
+### 15-2. 검증
+- `./gradlew test`: 233개 중 3건 실패, 전부 기존 `GoogleSyncConflictTest`(무관). `FamilyServiceTest`에
+  신규 단위 테스트 2건(부모 뷰어 → 자녀 `ledgerShared`·count / 자녀 뷰어 → 둘 다 null) 추가, 생성자
+  인자 추가로 깨진 기존 테스트는 mock 보강.
+- `./gradlew integrationTest --tests "...StatisticsBasisIntegrationTest"`: 10/10(신규 1건 — 마스킹 행
+  제외·다른 가족 비섞임).
+- `npx tsc --noEmit`(frontend): 클린.
+- 허용 파일(§3) 밖 변경 없음 — `LedgerAccessFragments.xml`·`integration/**`·`mcp/**`·`~/.hermes/**`·
+  `components/ui/*`·`components/calendar/*`·`lib/visibleTo.ts`·`lib/confirm.ts`·새 마이그레이션·
+  `docker-compose.yml`·`package.json` 전부 diff 0줄.
+- W5 자체 확인: 수정 화면을 열고 아무것도 바꾸지 않고 저장 — eligible 조건이 저장된 거래의 원래 맥락과
+  같게 재계산되므로 `visibleToGrantees` 초기값(`initial.visibleToGrantees`)이 그대로 다시 나간다.
+
+### 15-3. 사용자가 배포 후 확인할 것 (스펙 §5, 선택)
+1. 계좌 화면: "내 계좌"·"가족 공용" 카드에 "이번 달 사용 ○원"이 보이고, 가계부 내역의 그 계좌 지출과
+   맞는지(한 계좌만 비교).
+2. 내 계좌 카드 [공유 설정] → 배우자 "공유하기" → 지출 허용 카드가 펼쳐지는지 → 한도 "직접 입력"에
+   150,000 → 칩 줄에 "150,000원" 선택 → 시트 닫으면 카드에 "공유 중 · 배우자 · 월 150,000원" 막대.
+3. 배우자 화면: "공유받은 계좌" 묶음에 "{내 이름} · {계좌}"로 보이고 남은 한도가 보이는지.
+4. A4: 공유 시트에서 배우자 "내역 전체 보기" 켜기 → 그 계좌로 '나만 보기' 지출 입력 화면에 토글이
+   보이는지 → 켜고 저장 → 행에 "공유받은 사람에게도 보임" 태그 → 메모만 바꿔 다시 저장해도 태그가
+   남아 있는지(O5).
+5. 가족 화면: 아바타와 "(나)"가 보이는지(자녀 배지는 자녀가 없으면 안 보임).
+6. 정리: 테스트 거래를 지우고 공유 시트에서 [공유 모두 해제].
