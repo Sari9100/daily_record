@@ -136,4 +136,9 @@ public class Photo extends FamilyScopedEntity {
     public void linkDiary(@Nullable Long diaryId) {
         this.diaryId = diaryId;
     }
+
+    /** [R-b §2.5] 이벤트 일괄 연결. */
+    public void changeCollection(@Nullable Long collectionId) {
+        this.collectionId = collectionId;
+    }
 }

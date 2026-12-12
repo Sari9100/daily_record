@@ -7,6 +7,7 @@ import com.familyos.ledger.access.ViewerContext;
 import com.familyos.ledger.dto.AccountSpending;
 import com.familyos.ledger.dto.ActorStat;
 import com.familyos.ledger.dto.CategoryStat;
+import com.familyos.ledger.dto.DayExpense;
 import com.familyos.ledger.dto.MonthStat;
 import com.familyos.ledger.dto.StatTotals;
 import com.familyos.ledger.dto.StatisticsResponse;
@@ -19,10 +20,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
@@ -98,6 +101,28 @@ public class TransactionStatisticsService {
         return statisticsMapper.selectSpendingByAccount(
                 v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
                 from, to);
+    }
+
+    /**
+     * [R-b V8] 날짜별 지출 — 범위는 최대 62일, 넘으면 422. baseFilter(열람+TRANSFER 제외+basis) 재사용,
+     * basis 는 S4 의미 그대로(null/ACCOUNT_OWNER/ACTOR). memberId 선택은 이 엔드포인트에 없다(항상 나).
+     */
+    public List<DayExpense> expenseByDay(LocalDate from, LocalDate to, @Nullable String basis) {
+        if (from.isAfter(to)) {
+            throw new BusinessException("from 은 to 보다 클 수 없습니다.");
+        }
+        if (ChronoUnit.DAYS.between(from, to) + 1 > 62) {
+            throw new BusinessException("최대 62일까지 조회할 수 있어요.");
+        }
+        ViewerContext v = policy.viewer();
+        ZoneId zone = resolveZone(v.personId());
+        String zoneOffset = resolveZoneOffset(v.personId());
+        String basisKey = parseBasis(basis);
+        Instant fromInstant = from.atStartOfDay(zone).toInstant();
+        Instant toInstant = to.plusDays(1).atStartOfDay(zone).toInstant().minusNanos(1);
+        return statisticsMapper.selectExpenseByDay(
+                v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
+                fromInstant, toInstant, null, zoneOffset, basisKey, v.personId());
     }
 
     private YearMonth parseMonth(@Nullable String month, ZoneId zone) {

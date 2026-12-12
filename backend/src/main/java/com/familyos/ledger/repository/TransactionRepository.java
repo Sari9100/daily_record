@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -29,4 +30,14 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             + "and t.occurredAt >= :from and t.occurredAt < :to")
     BigDecimal sumGranteeExpense(@Param("familyId") Long familyId, @Param("accountId") Long accountId,
                                 @Param("personId") Long personId, @Param("from") Instant from, @Param("to") Instant to);
+
+    /**
+     * [R-b §2.4, V6] 이벤트 가져오기 후보 — 내가 쓴 것만, TRANSFER 제외, 아직 이벤트에 안 연결된 것.
+     * {@code @SoftDelete}가 삭제된 행을 자동으로 거른다.
+     */
+    @Query("select t from Transaction t where t.familyId = :familyId and t.createdBy = :personId "
+            + "and t.collectionId is null and t.transactionType <> com.familyos.ledger.entity.TransactionType.TRANSFER "
+            + "and t.occurredAt >= :from and t.occurredAt < :to order by t.occurredAt desc")
+    List<Transaction> findCandidates(@Param("familyId") Long familyId, @Param("personId") Long personId,
+                                     @Param("from") Instant from, @Param("to") Instant to);
 }

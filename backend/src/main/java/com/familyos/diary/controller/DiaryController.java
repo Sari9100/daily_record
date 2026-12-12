@@ -47,6 +47,12 @@ public class DiaryController {
         return ApiResponse.ok(diaryService.list(from, to, scope, collectionId, q));
     }
 
+    /** [R-b §2.3] 단건 조회. 안 보이면 404(존재 숨김). */
+    @GetMapping("/{id}")
+    public ApiResponse<DiaryResponse> get(@PathVariable Long id) {
+        return ApiResponse.ok(diaryService.get(id));
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<DiaryResponse> create(@Valid @RequestBody DiaryRequest request) {

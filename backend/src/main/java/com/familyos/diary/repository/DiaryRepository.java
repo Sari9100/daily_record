@@ -55,4 +55,14 @@ public interface DiaryRepository extends JpaRepository<Diary, Long> {
                        @Param("toDate") @Nullable LocalDate toDate,
                        @Param("collectionId") @Nullable Long collectionId,
                        @Param("q") @Nullable String q);
+
+    /**
+     * [R-b §2.4, V6] 이벤트 가져오기 후보 — 내가 쓴 것만, 아직 이벤트에 안 연결된 것.
+     * {@code @SoftDelete}가 삭제된 행을 자동으로 거른다.
+     */
+    @Query("select d from Diary d where d.familyId = :familyId and d.createdBy = :personId "
+            + "and d.collectionId is null and d.recordedOn >= :from and d.recordedOn <= :to "
+            + "order by d.recordedOn desc")
+    List<Diary> findCandidates(@Param("familyId") Long familyId, @Param("personId") Long personId,
+                               @Param("from") LocalDate from, @Param("to") LocalDate to);
 }

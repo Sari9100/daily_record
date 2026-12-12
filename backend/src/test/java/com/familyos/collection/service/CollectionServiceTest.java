@@ -4,6 +4,8 @@ import com.familyos.collection.dto.CollectionRequest;
 import com.familyos.collection.dto.CollectionResponse;
 import com.familyos.collection.entity.Collection;
 import com.familyos.collection.mapper.CollectionSummaryMapper;
+import com.familyos.collection.repository.CollectionGuestRepository;
+import com.familyos.collection.repository.CollectionMemberRepository;
 import com.familyos.collection.repository.CollectionRepository;
 import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.context.AuthUser;
@@ -11,6 +13,9 @@ import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.error.BusinessException;
 import com.familyos.ledger.access.LedgerAccessPolicy;
+import com.familyos.ledger.access.ViewerContext;
+import com.familyos.person.repository.FamilyMembershipRepository;
+import com.familyos.person.repository.PersonRepository;
 import com.familyos.tag.entity.Tag;
 import com.familyos.tag.repository.CollectionTagRepository;
 import com.familyos.tag.repository.TagRepository;
@@ -27,6 +32,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -44,6 +50,10 @@ class CollectionServiceTest {
     @Mock CollectionSummaryMapper summaryMapper;
     @Mock CollectionTagRepository collectionTagRepository;
     @Mock TagRepository tagRepository;
+    @Mock CollectionMemberRepository memberRepository;
+    @Mock CollectionGuestRepository guestRepository;
+    @Mock FamilyMembershipRepository membershipRepository;
+    @Mock PersonRepository personRepository;
     @Mock SoftDeleteSupport softDeleteSupport;
     @Mock LedgerAccessPolicy policy;
 
@@ -52,8 +62,10 @@ class CollectionServiceTest {
     @BeforeEach
     void setUp() {
         service = new CollectionService(collectionRepository, summaryMapper, collectionTagRepository, tagRepository,
-                softDeleteSupport, policy);
+                memberRepository, guestRepository, membershipRepository, personRepository, softDeleteSupport, policy);
         FamilyContext.set(new AuthUser(10L, 1L, FAMILY_ID, FamilyRole.PARENT));
+        lenient().when(policy.viewer()).thenReturn(
+                new ViewerContext(10L, FAMILY_ID, true, Set.of(10L), Set.of(), Set.of(), java.util.Map.of()));
     }
 
     @AfterEach
@@ -63,7 +75,7 @@ class CollectionServiceTest {
 
     @Test
     void create_rejectsDeletedOrMissingTag() {
-        CollectionRequest req = new CollectionRequest("제주 여행", null, null, null, List.of(99L));
+        CollectionRequest req = new CollectionRequest("제주 여행", null, null, null, List.of(99L), null, null);
         when(tagRepository.findByIdInAndFamilyId(Set.of(99L), FAMILY_ID)).thenReturn(List.of());
 
         assertThatThrownBy(() -> service.create(req)).isInstanceOf(BusinessException.class);
@@ -79,11 +91,28 @@ class CollectionServiceTest {
         setId(saved, 100L);
         when(collectionRepository.save(any(Collection.class))).thenReturn(saved);
 
-        CollectionRequest req = new CollectionRequest("제주 여행", null, null, null, List.of(5L));
+        CollectionRequest req = new CollectionRequest("제주 여행", null, null, null, List.of(5L), null, null);
         CollectionResponse response = service.create(req);
 
         assertThat(response.tags()).containsExactly("여행");
+        assertThat(response.memberIds()).isEmpty();
+        assertThat(response.guestNames()).isEmpty();
         verify(collectionTagRepository).save(any());
+    }
+
+    @Test
+    void create_타가족_personId를_참여자로_고르면_422() {
+        CollectionRequest req = new CollectionRequest("제주 여행", null, null, null, null, List.of(999L), null);
+        when(membershipRepository.existsByFamily_IdAndPerson_Id(FAMILY_ID, 999L)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.create(req)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void create_게스트_이름이_공백뿐이면_422() {
+        CollectionRequest req = new CollectionRequest("제주 여행", null, null, null, null, null, List.of("   "));
+
+        assertThatThrownBy(() -> service.create(req)).isInstanceOf(BusinessException.class);
     }
 
     /** BaseEntity.id 는 리플렉션 없이 못 세팅해서 테스트 전용 헬퍼로 우회. */

@@ -2,6 +2,7 @@ package com.familyos.ledger.controller;
 
 import com.familyos.common.web.ApiResponse;
 import com.familyos.common.web.PageResponse;
+import com.familyos.ledger.dto.DayExpense;
 import com.familyos.ledger.dto.LinkTransactionsToCollectionRequest;
 import com.familyos.ledger.dto.StatisticsResponse;
 import com.familyos.ledger.dto.TransactionRequest;
@@ -11,6 +12,7 @@ import com.familyos.ledger.service.TransactionService;
 import com.familyos.ledger.service.TransactionStatisticsService;
 import jakarta.validation.Valid;
 import org.jspecify.annotations.Nullable;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +26,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/transactions")
@@ -74,6 +78,15 @@ public class TransactionController {
             @RequestParam(required = false) @Nullable String basis,
             @RequestParam(required = false) @Nullable Long memberId) {
         return ApiResponse.ok(statisticsService.statistics(from, to, scope, basis, memberId));
+    }
+
+    /** [R-b V8] 날짜별 지출(최대 62일). /{id} 보다 먼저 매칭되도록 리터럴 경로. */
+    @GetMapping("/statistics/daily")
+    public ApiResponse<List<DayExpense>> dailyExpense(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) @Nullable String basis) {
+        return ApiResponse.ok(statisticsService.expenseByDay(from, to, basis));
     }
 
     @PostMapping

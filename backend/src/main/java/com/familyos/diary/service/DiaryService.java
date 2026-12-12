@@ -102,6 +102,23 @@ public class DiaryService {
                 .toList();
     }
 
+    /**
+     * [R-b §2.3] 단건 조회. 열람 규칙은 목록과 같다(visibility 4단계) — {@link VisibilityGuard#assertCanView}
+     * 로 판정, 위반 시 404(존재 숨김).
+     */
+    public DiaryResponse get(Long id) {
+        AuthUser user = FamilyContext.require();
+        Long familyId = user.familyId();
+        Diary diary = diaryRepository.findByIdAndFamilyId(id, familyId)
+                .orElseThrow(() -> NotFoundException.of("일상기록", id));
+        Set<Long> subjects = personIdSet(subjectRepository.findByDiaryIdAndFamilyId(id, familyId));
+        visibilityGuard.assertCanView(new VisibleResource(diary.getVisibility(), diary.getCreatedBy(), subjects), user);
+
+        Set<Long> tagIds = diaryTagRepository.findByDiaryIdAndFamilyId(id, familyId).stream()
+                .map(DiaryTag::getTagId).collect(Collectors.toCollection(LinkedHashSet::new));
+        return toResponse(diary, List.copyOf(subjects), resolveTagNames(familyId, tagIds), photosFor(familyId, id));
+    }
+
     @Transactional
     public DiaryResponse create(DiaryRequest req) {
         AuthUser user = FamilyContext.require();

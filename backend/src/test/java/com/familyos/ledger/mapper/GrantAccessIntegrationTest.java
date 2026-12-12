@@ -203,7 +203,7 @@ class GrantAccessIntegrationTest extends AbstractIntegrationTest {
         CollectionSummaryResponse summary = collectionSummaryMapper.selectSummary(
                 familyId, collectionId, p2, true, Set.of(p1, p2), Set.of(c), Set.of(a1));
         List<TimelineRow> timeline = timelineMapper.timeline(familyId, p2, true, Set.of(p1, p2), Set.of(c), Set.of(a1),
-                LocalDate.now().minusDays(1), LocalDate.now().plusDays(1), "+09:00");
+                LocalDate.now().minusDays(1), LocalDate.now().plusDays(1), "+09:00", null);
 
         assertThat(totals.totalExpense()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(summary.totalExpense()).isEqualByComparingTo(BigDecimal.ZERO);

@@ -1,10 +1,13 @@
 package com.familyos.collection.mapper;
 
+import com.familyos.collection.dto.CollectionExpenseRow;
+import com.familyos.collection.dto.CollectionPhotoCountRow;
 import com.familyos.collection.dto.CollectionSummaryResponse;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.Collection;
+import java.util.List;
 
 /**
  * 묶음 요약 집계 — MyBatis (집계는 JPA 금지 영역).
@@ -25,4 +28,19 @@ public interface CollectionSummaryMapper {
                                             @Param("parentIds") Collection<Long> parentIds,
                                             @Param("openChildIds") Collection<Long> openChildIds,
                                             @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds);
+
+    /** [R-b V5] 이벤트 목록 카드의 "이번 달 사용"과 같은 성격 — 열람 가능 지출 합계, 이벤트 id 목록 일괄. */
+    List<CollectionExpenseRow> selectVisibleExpenseByCollection(@Param("familyId") Long familyId,
+                                                                @Param("personId") Long personId,
+                                                                @Param("isParent") boolean isParent,
+                                                                @Param("parentIds") Collection<Long> parentIds,
+                                                                @Param("openChildIds") Collection<Long> openChildIds,
+                                                                @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
+                                                                @Param("collectionIds") Collection<Long> collectionIds);
+
+    /** [R-b V5] 이벤트별 열람 가능 사진 수, 이벤트 id 목록 일괄. */
+    List<CollectionPhotoCountRow> selectPhotoCountByCollection(@Param("familyId") Long familyId,
+                                                               @Param("personId") Long personId,
+                                                               @Param("isParent") boolean isParent,
+                                                               @Param("collectionIds") Collection<Long> collectionIds);
 }

@@ -1,5 +1,6 @@
 package com.familyos.timeline.service;
 
+import com.familyos.collection.repository.CollectionRepository;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
@@ -50,12 +51,13 @@ class TimelineServiceTest {
     @Mock UrlSigner urlSigner;
     @Mock LedgerAccessPolicy policy;
     @Mock PhotoRepository photoRepository;
+    @Mock CollectionRepository collectionRepository;
 
     TimelineService service;
 
     @BeforeEach
     void setUp() {
-        service = new TimelineService(timelineMapper, personRepository, urlSigner, policy, photoRepository);
+        service = new TimelineService(timelineMapper, personRepository, urlSigner, policy, photoRepository, collectionRepository);
         FamilyContext.set(new AuthUser(1L, 10L, 1L, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(
                 new ViewerContext(1L, 1L, true, Set.of(1L), Set.of(), Set.of(), java.util.Map.of()));
@@ -81,10 +83,10 @@ class TimelineServiceTest {
 
         // 매퍼가 정렬해 반환한다고 가정: 종일 일정(시각없음) → 시각순(거래 11:30, 사진 13:00)
         List<TimelineRow> rows = List.of(
-                new TimelineRow("SCHEDULE", 3L, day, null, "종일행사", null),
-                new TimelineRow("TRANSACTION", 10L, day, Instant.parse("2026-06-19T02:30:00Z"), "마트", new BigDecimal("35000")),
-                new TimelineRow("PHOTO", 55L, day, Instant.parse("2026-06-19T04:00:00Z"), null, null));
-        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any())).thenReturn(rows);
+                new TimelineRow("SCHEDULE", 3L, day, null, "종일행사", null, 1L),
+                new TimelineRow("TRANSACTION", 10L, day, Instant.parse("2026-06-19T02:30:00Z"), "마트", new BigDecimal("35000"), 1L),
+                new TimelineRow("PHOTO", 55L, day, Instant.parse("2026-06-19T04:00:00Z"), null, null, 1L));
+        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any())).thenReturn(rows);
 
         TimelineResponse res = service.timeline(day, null, null);
 
@@ -119,8 +121,8 @@ class TimelineServiceTest {
         lenient().when(urlSigner.sign(anyLong(), anyLong())).thenReturn("sig");
 
         List<TimelineRow> rows = List.of(
-                new TimelineRow("DIARY", 100L, day, Instant.parse("2026-06-19T01:00:00Z"), "오늘 기록", null),
-                new TimelineRow("DIARY", 101L, day, Instant.parse("2026-06-19T05:00:00Z"), "사진 없는 기록", null));
+                new TimelineRow("DIARY", 100L, day, Instant.parse("2026-06-19T01:00:00Z"), "오늘 기록", null, 1L),
+                new TimelineRow("DIARY", 101L, day, Instant.parse("2026-06-19T05:00:00Z"), "사진 없는 기록", null, 1L));
 
         // 100번 기록에 사진 6장: takenAt null 2장(id 7, 9) + 서로 다른/같은 takenAt 조합으로 정렬 규칙을 모두 건드린다.
         List<Photo> photos100 = List.of(
@@ -132,7 +134,7 @@ class TimelineServiceTest {
                 photoFixture(2L, 100L, Instant.parse("2026-03-01T00:00:00Z")));
         when(photoRepository.findByDiaryIdInAndFamilyId(any(), any())).thenReturn(photos100);
 
-        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any()))
+        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(rows);
 
         TimelineResponse res = service.timeline(day, null, null);

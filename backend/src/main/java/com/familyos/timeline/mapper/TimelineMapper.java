@@ -3,6 +3,7 @@ package com.familyos.timeline.mapper;
 import com.familyos.timeline.dto.TimelineRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.jspecify.annotations.Nullable;
 
 import java.time.LocalDate;
 import java.util.Collection;
@@ -21,6 +22,9 @@ import java.util.List;
  * @param viewAllAccountIds [S3] R4 전체 열람 공유 계좌 id 집합(architecture/25) — txVisible 이 내부에서
  *                           참조하므로 넘겨야 한다. 타임라인은 마스킹 행을 포함하지 않는다(txVisible 만
  *                           쓰므로 자동으로 제외됨).
+ * @param fromDate [R-b §3.1] collectionId 가 있으면 null 일 수 있다(기간 조건 생략).
+ * @param toDate [R-b §3.1] collectionId 가 있으면 null 일 수 있다(기간 조건 생략).
+ * @param collectionId [R-b §3.1] 있으면 그 이벤트에 연결된 항목만(기간과 함께 걸 수 있다).
  */
 @Mapper
 public interface TimelineMapper {
@@ -31,7 +35,8 @@ public interface TimelineMapper {
                                @Param("parentIds") Collection<Long> parentIds,
                                @Param("openChildIds") Collection<Long> openChildIds,
                                @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
-                               @Param("fromDate") LocalDate fromDate,
-                               @Param("toDate") LocalDate toDate,
-                               @Param("zoneOffset") String zoneOffset);
+                               @Param("fromDate") @Nullable LocalDate fromDate,
+                               @Param("toDate") @Nullable LocalDate toDate,
+                               @Param("zoneOffset") String zoneOffset,
+                               @Param("collectionId") @Nullable Long collectionId);
 }

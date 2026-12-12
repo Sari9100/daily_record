@@ -122,4 +122,19 @@
         group by t.source_account_id
     </select>
 
+    <!-- [R-b V8] 날짜별 지출 — baseFilter(열람+TRANSFER 제외+basis) 재사용 + EXPENSE. 지출이 있는 날만. -->
+    <select id="selectExpenseByDay" resultType="com.familyos.ledger.dto.DayExpense">
+        select
+            date_format(convert_tz(t.occurred_at, '+00:00', #{zoneOffset}), '%Y-%m-%d') as date,
+            coalesce(sum(t.amount), 0) as expense
+        from `transaction` t
+        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+        <where>
+            <include refid="baseFilter"/>
+            and t.transaction_type = 'EXPENSE'
+        </where>
+        group by date
+        order by date asc
+    </select>
+
 </mapper>

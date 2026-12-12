@@ -43,6 +43,12 @@ public class ScheduleController {
         return ApiResponse.ok(scheduleService.list(from, to, type, scope, q));
     }
 
+    /** [R-b §2.3] 단건 조회. 안 보이면 404(존재 숨김). */
+    @GetMapping("/{id}")
+    public ApiResponse<ScheduleResponse> get(@PathVariable Long id) {
+        return ApiResponse.ok(scheduleService.get(id));
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<ScheduleResponse> create(@Valid @RequestBody ScheduleRequest request) {

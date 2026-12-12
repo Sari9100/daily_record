@@ -681,3 +681,69 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
    남아 있는지(O5).
 5. 가족 화면: 아바타와 "(나)"가 보이는지(자녀 배지는 자녀가 없으면 안 보임).
 6. 정리: 테스트 거래를 지우고 공유 시트에서 [공유 모두 해제].
+
+## 16. R-b 완료 (2026-12, 이벤트 데이터 — 백엔드만)
+
+> 근거: `architecture/30_execution_spec_rb_events_data.md`. 기준 커밋 `c88e457`(UX-4 종결 시점).
+> 범위: 백엔드만(V11 + API). 화면은 UX-5(이벤트)·UX-6(홈·캘린더)에서 쓴다 — 기존 화면은 바뀌지 않는다
+> (새 요청 필드는 모두 선택).
+
+### 16-1. 사용자 결정(D3, 2026-12-11)
+1. 가족 참여자는 이벤트를 만들거나 수정할 때 **직접 고른다**(저장) — 자동 추론 없음.
+2. 앱을 쓰지 않는 사람은 **"함께한 사람" 이름만** 둔다(권한과 무관, 구성원과 연결하지 않음 — 동명이인 문제).
+
+### 16-2. 무엇을 고쳤나
+- **V11**(`collection_member`·`collection_guest`, BaseEntity 6컬럼 + alive_uk, V7 컨벤션 그대로) — 이벤트
+  가족 참여자(person_id)·게스트(name)를 각각 담는다. 이벤트를 삭제하면 둘 다 soft-delete(태그 연결과
+  같은 방식).
+- **`CollectionRequest`에 `memberIds`·`guestNames` 추가**(V2·V3) — **null이면 기존 값을 유지**하고
+  `[]`이면 비운다(기존 이벤트 화면이 필드 없이 PUT해도 지워지지 않는다 — O5와 같은 함정 예방).
+  `memberIds`는 같은 가족 구성원인지 검증(422), `guestNames`는 공백·30자 초과를 거부(422)하고 앞뒤
+  공백 제거 후 중복을 하나로 합친다.
+- **`CollectionResponse`에 `status`(V4)·`memberIds`·`guestNames`·`visibleExpense`·`photoCount`(V5)
+  추가** — `status`는 서버가 **뷰어 timezone**으로 계산한다(ONGOING/UPCOMING/PAST/UNDATED, 끝이
+  없으면 시작한 날 하루). 집계 2종은 `CollectionSummaryMapper`에 GROUP BY select 2개를 추가해
+  이벤트 id 목록에 대해 한 번씩 구한다(N+1 금지) — 지출은 `txVisible`, 사진은 standalone(작성자
+  본인만)+기록에 붙은 사진(그 기록의 visibility) 규칙을 그대로 따른다.
+- **목록 필터·정렬**(`GET /collections?status=&year=&tagId=&memberId=`) — 가족 규모가 작아 JPA로
+  불러온 뒤 Java에서 필터·정렬한다(ONGOING→UPCOMING(시작 오름차순)→PAST(시작 내림차순)→UNDATED(id
+  내림차순)).
+- **단건 3종**: `GET /collections/{id}`(가족 전체 공유라 visibility 판정 없음, family 격리만).
+  `GET /schedules/{id}`·`GET /diaries/{id}`(신규, 지금까지 없었다) — 목록과 같은 열람 규칙을
+  `VisibilityGuard.assertCanView`로 판정, 위반 시 404.
+- **가져오기 후보**(`GET /collections/candidates?from=&to=`, `/{id}`보다 먼저 매칭) — 내가 쓴 것 중
+  아직 이벤트에 안 연결된 거래(TRANSFER 제외)·기록·사진(기록에 속하지 않은 것)만, 최대 92일/500개.
+  `totals`는 잘리기 전의 개수·합계(`transactionExpense`는 EXPENSE만 합산).
+- **일괄 연결**(`POST /collections/{id}/items`, 신규 `CollectionItemService`) — 항목마다 작성자
+  본인인지 확인(거래·기록은 기존 수정 권한 판정, 사진은 `created_by=나 and diary_id is null`),
+  하나라도 위반이면 전체 롤백(메서드 전체가 `@Transactional`). `Photo.changeCollection` 신규, 거래·
+  기록은 기존 변경 메서드를 그대로 쓴다(기록은 `update(...)`에 다른 필드는 그대로 두고 collectionId만
+  바꿔 호출 — 엔티티에 새 메서드를 안 만들었다).
+- **타임라인 `collectionId`**(§3.1) — `TimelineMapper`의 네 서브쿼리에 `collectionId` 조건을
+  `<if>`로 추가(사진은 `p.collection_id = ...` 또는 `기록에 붙었고 d.collection_id = ...`), 바깥
+  날짜 범위 필터도 `<if>`로 선택화해서 `collectionId`만 있고 기간이 없어도 동작한다. **작성자
+  (`createdBy`, V9)**도 네 서브쿼리에 추가해 `TimelineItem`에 10번째 필드로 얹었다.
+- **C-4 경계**: `TimelineService.timeline(date, from, to)` 3인자는 그대로 남기고 `collectionId=null`
+  로 4인자에 위임. `TimelineItem`에 9인자 보조 생성자를 추가해 `TelegramService.stripPhotos`(9인자
+  호출, `integration/**` 무수정)가 그대로 컴파일·동작한다.
+- **날짜별 지출**(`GET /transactions/statistics/daily?from=&to=&basis=`, V8) — S4의 `baseFilter`
+  (열람+TRANSFER 제외+basis)를 재사용해 지출이 있는 날만 반환. 최대 62일, `/{id}`보다 먼저 매칭.
+
+### 16-3. 검증
+- `./gradlew test`: 235개 중 3건 실패, 전부 기존 `GoogleSyncConflictTest`(무관). `CollectionServiceTest`에
+  참여자·게스트 검증 단위 테스트 2건 추가, 생성자 변경으로 깨진 기존 테스트는 mock/인자 보강.
+- 신규 `CollectionEventsIntegrationTest`(실 MySQL, §4 표 13개 전부 1:1 대응) 14/14 통과 — 참여자·게스트
+  저장/유지/비움, 타가족 참여자 422, 목록 상태별 정렬·필터 3종, 집계의 마스킹·타인사진 제외, 후보의
+  내것만/TRANSFER제외/92일 초과 422, 일괄 연결 성공·롤백, 타임라인 collectionId(연결 4종·기간 생략·
+  열람 제외)와 레거시 3인자 경로, 날짜별 지출의 basis·마스킹·62일 초과 422, 단건 schedule·diary 404,
+  삭제 시 member·guest soft-delete. 기존 통합테스트(`GrantAccessIntegrationTest`·
+  `StatisticsBasisIntegrationTest`·`LedgerLimitIntegrationTest`) 재실행도 전부 통과 — 매퍼 시그니처
+  변경(컬렉션 id 파라미터 추가 등)으로 인한 호출부 수정만, 동작 회귀 없음.
+- `npx tsc --noEmit`(frontend): 클린(프론트 무변경 확인용).
+- 허용 파일(§5) 밖 변경 없음 — `integration/**`·`mcp/**`·`~/.hermes/**`·`LedgerAccessFragments.xml`·
+  frontend 전체·`docker-compose.yml`·`deploy/**` 전부 diff 0줄.
+- 참고: `./gradlew integrationTest`를 필터 없이 전체 실행하면 `TransactionQueryMapperIntegrationTest`·
+  `TagRepositoryIntegrationTest` 등 이 작업과 무관한 기존 클래스들이 `webEnvironment=NONE`에서
+  `HttpServletRequest` 빈을 못 찾아 컨텍스트 로딩에 실패한다 — 이전 세션들이 문서화한 `TelegramActorResolver`
+  선행 결함과 같은 계열(원인이 `integration/**` 안에 있어 이 작업 범위에서 손대지 않는다)이며, 클래스별로
+  `--tests`를 지정해 실행하면(이번 작업도 그렇게 검증했다) 영향이 없다.

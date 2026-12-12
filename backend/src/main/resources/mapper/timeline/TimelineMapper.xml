@@ -19,7 +19,8 @@
             tl.group_date  as groupDate,
             tl.sort_instant as sortInstant,
             tl.title       as title,
-            tl.amount      as amount
+            tl.amount      as amount,
+            tl.created_by  as createdBy
         from (
             <!-- ===== 일정 (visibility 4단계, SHARED_PERSONAL=작성자 또는 subject) ===== -->
             select
@@ -30,10 +31,12 @@
                 case when s.is_all_day = 1 then null else s.started_at end as sort_instant,
                 1 as type_priority,
                 s.title as title,
-                null as amount
+                null as amount,
+                s.created_by as created_by
             from schedule s
             where s.family_id = #{familyId}
               and s.deleted_at is null
+              <if test="collectionId != null">and s.collection_id = #{collectionId}</if>
               and (s.visibility = 'FAMILY'
                    or (s.visibility = 'PARENTS' and #{isParent} = true)
                    or (s.visibility = 'PRIVATE' and s.created_by = #{personId})
@@ -55,10 +58,12 @@
                 d.recorded_at as sort_instant,
                 2 as type_priority,
                 d.title as title,
-                null as amount
+                null as amount,
+                d.created_by as created_by
             from diary d
             where d.family_id = #{familyId}
               and d.deleted_at is null
+              <if test="collectionId != null">and d.collection_id = #{collectionId}</if>
               and (d.visibility = 'FAMILY'
                    or (d.visibility = 'PARENTS' and #{isParent} = true)
                    or (d.visibility = 'PRIVATE' and d.created_by = #{personId})
@@ -80,10 +85,12 @@
                 t.occurred_at as sort_instant,
                 3 as type_priority,
                 t.memo as title,
-                t.amount as amount
+                t.amount as amount,
+                t.created_by as created_by
             from `transaction` t
             <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
             where <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
+              <if test="collectionId != null">and t.collection_id = #{collectionId}</if>
 
             union all
 
@@ -95,12 +102,16 @@
                 p.taken_at as sort_instant,
                 4 as type_priority,
                 null as title,
-                null as amount
+                null as amount,
+                p.created_by as created_by
             from photo p
             left join diary d on d.id = p.diary_id and d.deleted_at is null
             where p.family_id = #{familyId}
               and p.deleted_at is null
               and p.taken_at is not null
+              <if test="collectionId != null">
+              and (p.collection_id = #{collectionId} or (p.diary_id is not null and d.collection_id = #{collectionId}))
+              </if>
               and (
                     (p.diary_id is not null
                      and (d.visibility = 'FAMILY'
@@ -116,7 +127,9 @@
                     or (p.diary_id is null and p.created_by = #{personId})
                   )
         ) tl
+        <if test="fromDate != null and toDate != null">
         where tl.group_date between #{fromDate} and #{toDate}
+        </if>
         order by
             tl.group_date asc,
             (tl.sort_instant is not null) asc,   <!-- 시각 없는 항목(종일/DATE) 먼저 -->

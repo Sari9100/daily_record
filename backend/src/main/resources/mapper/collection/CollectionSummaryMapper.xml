@@ -94,4 +94,43 @@
                    )
             ) as photoCount
     </select>
+
+    <!-- [R-b V5] 이벤트별 열람 가능 지출 합계 — GROUP BY 한 번(N+1 금지). -->
+    <select id="selectVisibleExpenseByCollection" resultType="com.familyos.collection.dto.CollectionExpenseRow">
+        select
+            t.collection_id as collectionId,
+            coalesce(sum(t.amount), 0) as expense
+        from `transaction` t
+        <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
+        <where>
+            t.collection_id in
+                <foreach collection="collectionIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+            and t.transaction_type = 'EXPENSE'
+            and <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
+        </where>
+        group by t.collection_id
+    </select>
+
+    <!--
+      [R-b V5] 이벤트별 열람 가능 사진 수 — GROUP BY 한 번(N+1 금지).
+      standalone(기록에 속하지 않은) 사진은 작성자 본인만, 기록에 붙은 사진은 그 기록의 visibility(diaryVisibleD).
+    -->
+    <select id="selectPhotoCountByCollection" resultType="com.familyos.collection.dto.CollectionPhotoCountRow">
+        select
+            coalesce(p.collection_id, d.collection_id) as collectionId,
+            count(*) as photoCount
+        from photo p
+        left join diary d on d.id = p.diary_id and d.family_id = #{familyId} and d.deleted_at is null
+        where p.family_id = #{familyId} and p.deleted_at is null
+          and (
+                (p.diary_id is null and p.created_by = #{personId}
+                 and p.collection_id in
+                     <foreach collection="collectionIds" item="cid1" open="(" separator="," close=")">#{cid1}</foreach>)
+                or (p.diary_id is not null
+                    and d.collection_id in
+                        <foreach collection="collectionIds" item="cid2" open="(" separator="," close=")">#{cid2}</foreach>
+                    and <include refid="diaryVisibleD"/>)
+              )
+        group by coalesce(p.collection_id, d.collection_id)
+    </select>
 </mapper>

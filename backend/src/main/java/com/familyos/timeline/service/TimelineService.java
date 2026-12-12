@@ -1,5 +1,6 @@
 package com.familyos.timeline.service;
 
+import com.familyos.collection.repository.CollectionRepository;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
 import com.familyos.ledger.access.LedgerAccessPolicy;
@@ -46,25 +47,42 @@ public class TimelineService {
     private final UrlSigner urlSigner;
     private final LedgerAccessPolicy policy;
     private final PhotoRepository photoRepository;
+    private final CollectionRepository collectionRepository;
 
     public TimelineService(TimelineMapper timelineMapper, PersonRepository personRepository, UrlSigner urlSigner,
-                           LedgerAccessPolicy policy, PhotoRepository photoRepository) {
+                           LedgerAccessPolicy policy, PhotoRepository photoRepository,
+                           CollectionRepository collectionRepository) {
         this.timelineMapper = timelineMapper;
         this.personRepository = personRepository;
         this.urlSigner = urlSigner;
         this.policy = policy;
         this.photoRepository = photoRepository;
+        this.collectionRepository = collectionRepository;
     }
 
-    /** date(단일) 또는 from~to(기간). date 가 있으면 우선. */
+    /**
+     * date(단일) 또는 from~to(기간). date 가 있으면 우선. [C-4 경계] {@code TelegramService}가 쓰는
+     * 3인자 경로 — 시그니처를 유지하고 collectionId=null 로 4인자 메서드에 위임한다(§3.3).
+     */
     public TimelineResponse timeline(@Nullable LocalDate date, @Nullable LocalDate from, @Nullable LocalDate to) {
+        return timeline(date, from, to, null);
+    }
+
+    /** [R-b §3.1] collectionId 가 있으면 date·from·to 는 없어도 된다(그 이벤트에 연결된 전부). */
+    public TimelineResponse timeline(@Nullable LocalDate date, @Nullable LocalDate from, @Nullable LocalDate to,
+                                     @Nullable Long collectionId) {
         ViewerContext v = policy.viewer();
         LocalDate fromDate = date != null ? date : from;
         LocalDate toDate = date != null ? date : to;
-        if (fromDate == null || toDate == null) {
-            throw new BusinessException("date 또는 from/to 를 지정해야 합니다.");
+        if (collectionId == null) {
+            if (fromDate == null || toDate == null) {
+                throw new BusinessException("date 또는 from/to 를 지정해야 합니다.");
+            }
+        } else {
+            collectionRepository.findByIdAndFamilyId(collectionId, v.familyId())
+                    .orElseThrow(() -> NotFoundException.of("이벤트", collectionId));
         }
-        if (fromDate.isAfter(toDate)) {
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
             throw new BusinessException("from 은 to 보다 클 수 없습니다.");
         }
 
@@ -73,7 +91,7 @@ public class TimelineService {
 
         List<TimelineRow> rows = timelineMapper.timeline(
                 v.familyId(), v.personId(), v.isParent(), v.parentPersonIds(), v.openChildIds(), v.viewAllAccountIds(),
-                fromDate, toDate, zoneOffset);
+                fromDate, toDate, zoneOffset, collectionId);
 
         // DIARY 행에 붙은 사진을 일괄 로딩(N+1 금지) — 매퍼가 이미 visibility+family 로 걸러준 기록만
         // 대상이므로(권한은 기록을 따름), 추가 권한 검사 없이 그대로 쓴다.
@@ -117,7 +135,7 @@ public class TimelineService {
         }
 
         return new TimelineItem(row.type(), row.id(), time, row.title(), row.amount(), thumbnailUrl,
-                takenAt, photoCount, photos);
+                takenAt, photoCount, photos, row.createdBy());
     }
 
     private String signedPhotoUrl(Long photoId) {

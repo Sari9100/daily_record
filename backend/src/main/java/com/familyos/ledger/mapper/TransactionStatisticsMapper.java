@@ -3,6 +3,7 @@ package com.familyos.ledger.mapper;
 import com.familyos.ledger.dto.AccountSpending;
 import com.familyos.ledger.dto.ActorStat;
 import com.familyos.ledger.dto.CategoryStat;
+import com.familyos.ledger.dto.DayExpense;
 import com.familyos.ledger.dto.MonthStat;
 import com.familyos.ledger.dto.StatTotals;
 import org.apache.ibatis.annotations.Mapper;
@@ -106,4 +107,18 @@ public interface TransactionStatisticsMapper {
                                                    @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
                                                    @Param("from") Instant from,
                                                    @Param("to") Instant to);
+
+    /** [R-b V8] 날짜별 지출 — baseFilter(열람+TRANSFER 제외+basis) 재사용. 지출이 있는 날만. */
+    List<DayExpense> selectExpenseByDay(@Param("familyId") Long familyId,
+                                        @Param("personId") Long personId,
+                                        @Param("isParent") boolean isParent,
+                                        @Param("parentIds") Collection<Long> parentIds,
+                                        @Param("openChildIds") Collection<Long> openChildIds,
+                                        @Param("viewAllAccountIds") Collection<Long> viewAllAccountIds,
+                                        @Param("from") Instant from,
+                                        @Param("to") Instant to,
+                                        @Param("scope") @Nullable String scope,
+                                        @Param("zoneOffset") String zoneOffset,
+                                        @Param("basis") @Nullable String basis,
+                                        @Param("subjectId") Long subjectId);
 }

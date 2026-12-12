@@ -14,6 +14,7 @@ import java.time.LocalDate;
  * @param sortInstant 정렬용 시각(UTC). 종일 일정/시각없는 사진은 null → 그룹 맨 위
  * @param title       일정/일상기록 제목(거래·사진은 null)
  * @param amount      거래 금액(그 외 null)
+ * @param createdBy   [R-b V9] 작성자 Person.id. E2 항목 옆 아바타에 쓴다.
  */
 public record TimelineRow(
         String type,
@@ -21,6 +22,7 @@ public record TimelineRow(
         LocalDate groupDate,
         @Nullable Instant sortInstant,
         @Nullable String title,
-        @Nullable BigDecimal amount
+        @Nullable BigDecimal amount,
+        @Nullable Long createdBy
 ) {
 }

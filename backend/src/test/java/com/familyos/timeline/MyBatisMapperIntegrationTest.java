@@ -93,7 +93,7 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     void 타임라인_매퍼_record_매핑이_동작한다() {
         List<TimelineRow> rows = timelineMapper.timeline(
                 1L, 1L, true, List.of(), List.of(), List.of(),
-                LocalDate.parse("2026-06-01"), LocalDate.parse("2026-06-30"), "+09:00");
+                LocalDate.parse("2026-06-01"), LocalDate.parse("2026-06-30"), "+09:00", null);
         assertThat(rows).isEmpty(); // 데이터 없음 → 빈 목록(예외 없이 실행되는 것이 핵심)
     }
 
@@ -214,7 +214,7 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
                 familyId, collectionId, p, true, List.of(p), List.of(), List.of());
 
         List<TimelineRow> timelineRows = timelineMapper.timeline(familyId, p, true, List.of(p), List.of(), List.of(),
-                fromDate, toDate, "+09:00");
+                fromDate, toDate, "+09:00", null);
         Set<Long> timelineTxIds = timelineRows.stream()
                 .filter(r -> "TRANSACTION".equals(r.type()))
                 .map(TimelineRow::id)

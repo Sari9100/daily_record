@@ -16,6 +16,7 @@ import java.time.LocalDate;
  * 통합 타임라인 API.
  * - {@code GET /api/v1/timeline?date=2026-06-19} (단일 날짜)
  * - {@code GET /api/v1/timeline?from=2026-06-01&to=2026-06-30} (기간)
+ * - [R-b §3.1] {@code GET /api/v1/timeline?collectionId=1} (그 이벤트에 연결된 전부, 기간 없어도 된다)
  */
 @RestController
 @RequestMapping("/api/v1/timeline")
@@ -31,7 +32,8 @@ public class TimelineController {
     public ApiResponse<TimelineResponse> timeline(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Nullable LocalDate date,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Nullable LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Nullable LocalDate to) {
-        return ApiResponse.ok(timelineService.timeline(date, from, to));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Nullable LocalDate to,
+            @RequestParam(required = false) @Nullable Long collectionId) {
+        return ApiResponse.ok(timelineService.timeline(date, from, to, collectionId));
     }
 }

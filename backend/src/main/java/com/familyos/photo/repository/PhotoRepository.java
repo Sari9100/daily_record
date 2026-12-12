@@ -4,7 +4,10 @@ import com.familyos.photo.entity.Photo;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -35,4 +38,14 @@ public interface PhotoRepository extends JpaRepository<Photo, Long> {
 
     /** 백필 대상 — 한 번도 처리되지 않은(촬영시각·크기 모두 null) alive 사진. 최대 500건/회(Pageable). */
     List<Photo> findByTakenAtIsNullAndWidthIsNull(Pageable pageable);
+
+    /**
+     * [R-b §2.4, V6] 이벤트 가져오기 후보 — 내가 쓴 것만, 기록에 속하지 않고(diary_id is null) 아직
+     * 이벤트에 안 연결된 것. {@code @SoftDelete}가 삭제된 행을 자동으로 거른다.
+     */
+    @Query("select p from Photo p where p.familyId = :familyId and p.createdBy = :personId "
+            + "and p.diaryId is null and p.collectionId is null "
+            + "and p.takenAt >= :from and p.takenAt < :to order by p.takenAt desc")
+    List<Photo> findCandidates(@Param("familyId") Long familyId, @Param("personId") Long personId,
+                               @Param("from") Instant from, @Param("to") Instant to);
 }

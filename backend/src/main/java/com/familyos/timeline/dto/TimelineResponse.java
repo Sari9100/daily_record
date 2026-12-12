@@ -32,6 +32,7 @@ public record TimelineResponse(
      * @param photos       DIARY 항목: 사진 최대 4장, {@code takenAt} 오름차순(null 은 뒤) · id 오름차순
      *                     타이브레이크로 정렬. 사진이 0장이면 빈 리스트({@code List.of()}) — null 아님.
      *                     그 외 타입은 null.
+     * @param createdBy    [R-b V9] 작성자 Person.id. E2 항목 옆 아바타에 쓴다.
      */
     public record TimelineItem(
             String type,
@@ -42,8 +43,18 @@ public record TimelineResponse(
             @Nullable String thumbnailUrl,
             @Nullable Instant takenAt,
             @Nullable Integer photoCount,
-            @Nullable List<PhotoThumb> photos
+            @Nullable List<PhotoThumb> photos,
+            @Nullable Long createdBy
     ) {
+        /**
+         * [R-b §3.3, C-4 경계] {@code TelegramService.stripPhotos}가 9인자로 호출하고 있다
+         * (integration/** 무수정) — createdBy=null 로 위임하는 보조 생성자를 남긴다.
+         */
+        public TimelineItem(String type, Long id, @Nullable String time, @Nullable String title,
+                            @Nullable BigDecimal amount, @Nullable String thumbnailUrl, @Nullable Instant takenAt,
+                            @Nullable Integer photoCount, @Nullable List<PhotoThumb> photos) {
+            this(type, id, time, title, amount, thumbnailUrl, takenAt, photoCount, photos, null);
+        }
     }
 
     /** DIARY 행에 붙는 사진 썸네일. {@code url} 은 기존 PHOTO 행과 같은 서명 썸네일 URL 형식. */

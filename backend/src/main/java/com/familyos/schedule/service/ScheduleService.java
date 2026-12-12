@@ -113,6 +113,25 @@ public class ScheduleService {
                 .toList();
     }
 
+    /**
+     * [R-b §2.3] 단건 조회. 열람 규칙은 목록과 같다(visibility 4단계, SHARED_PERSONAL SUMMARY 마스킹 포함) —
+     * {@link VisibilityGuard#assertCanView} 로 판정, 위반 시 404(존재 숨김).
+     */
+    public ScheduleResponse get(Long id) {
+        AuthUser user = FamilyContext.require();
+        Long familyId = user.familyId();
+        Schedule schedule = scheduleRepository.findByIdAndFamilyId(id, familyId)
+                .orElseThrow(() -> NotFoundException.of("일정", id));
+        Set<Long> subjects = personIdSet(subjectRepository.findByScheduleIdAndFamilyId(id, familyId),
+                ScheduleSubject::getPersonId);
+        visibilityGuard.assertCanView(new VisibleResource(schedule.getVisibility(), schedule.getCreatedBy(), subjects), user);
+
+        List<Long> participants = personIdSet(participantRepository.findByScheduleIdAndFamilyId(id, familyId),
+                ScheduleParticipant::getPersonId).stream().toList();
+        DetailLevel level = viewerDetailLevel(user.personId());
+        return toResponse(schedule, new ArrayList<>(subjects), participants, user.personId(), level);
+    }
+
     @Transactional
     public ScheduleResponse create(ScheduleRequest req) {
         AuthUser user = FamilyContext.require();
