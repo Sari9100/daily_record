@@ -1069,3 +1069,144 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   `components/standby/*`·`PhotoSection.tsx`·`DiaryDetail.tsx`·`CollectionPicker.tsx`·
   `TagPicker.tsx`·`ChipGroup.tsx`·`QuickAddSheet.tsx`·`app/transaction/*`·`app/(tabs)/*`·
   `constants/*`·`store/*`·`package.json`)는 diff 0줄. `npx expo lint`는 실행하지 않았다.
+
+## 21. S5 완료 (2026-12, 앱 내 알림 — 벨·최소 알림 화면)
+
+> 근거: `architecture/35_execution_spec_ledger_stage5_notifications.md`. 기준 커밋 `347cf8a`(UX-6c 배포 시점).
+> 범위: 백엔드(V12, `notification` 도메인, 거래·공유 훅) + 프론트(벨·목록·설정). 의존성 추가·린트 실행 금지.
+> **아직 커밋하지 않음**(사용자 지시 — 구현·보고만).
+
+### 21-1. 무엇을 만들었나
+
+- **`V12__notification.sql`** — 15 §6 초안 그대로. `notification` 테이블(BaseEntity 미상속 예외,
+  `refresh_token`과 같은 축) + `person_setting`에 `notify_shared_spend`/`notify_min_amount` 2컬럼.
+- **`com.familyos.notification` 패키지(신규)**:
+  - `entity/Notification.java`·`NotificationType.java` — `@SQLRestriction("deleted_at IS NULL")`로
+    조회 시 soft-delete 자동 필터, `cancel()`이 `deletedAt` set + `dedupeKey` NULL(N8).
+  - `repository/NotificationRepository.java` — 목록(cursor·unread, 기존 `(:param is null or ...)` JPQL
+    관례), 개수, 단건(본인·보임), dedupe 존재 확인, "아직 안 보이는" 거래별 알림 조회.
+  - `event/TransactionSavedEvent.java`·`TransactionDeletedEvent.java`·`GrantChangedEvent.java` — N4.
+  - `service/NotificationService.java` — 조회·읽음(본인, `FamilyContext`) + 생성 메서드 4개
+    (`sharedSpend`·`limitWarning`·`grantChanged`·`cancelPendingForTransaction`, 리스너 전용·
+    `FamilyContext` 미의존). 메시지 조사(가/이, 을/를, 으로/로)는 프론트 `lib/josa.ts`와 같은 규칙을
+    백엔드에 포팅한 private 헬퍼로 직접 계산(N11 — 문장은 서버가 생성 시점에 고정 저장).
+  - `service/NotificationListener.java` — `@TransactionalEventListener(AFTER_COMMIT)` +
+    `@Transactional(REQUIRES_NEW)`, 전부 try/catch로 WARN 로그만(N3).
+  - `channel/NotificationChannel.java`·`InAppChannel.java`(N14, no-op) ·
+    `controller/NotificationController.java`·`dto/NotificationResponse.java`(N12).
+- **`TransactionService.create`/`update`** — `warnings` 계산 뒤 `TransactionSavedEvent` 발행
+  (`created`=true/false). **`delete`** — soft-delete 뒤 `TransactionDeletedEvent` 발행. 공개 메서드
+  시그니처·반환값은 그대로, 생성자에 `ApplicationEventPublisher`만 추가.
+- **`AccountGrantService.put`/`delete`** — 값이 실제로 바뀌었을 때만(기존 canSpend/canViewAll/
+  monthlyLimit와 비교) `GrantChangedEvent` 발행(ADDED/CHANGED/REMOVED). 생성자에
+  `ApplicationEventPublisher`만 추가.
+- **`LedgerAccessPolicy`** — `viewerFor(familyId, personId)` 추가(N6), `viewer()`는 이것에 위임.
+  `isParent`는 이제 (self 포함) 멤버십 스캔에서 계산한다(아래 21-2).
+- **`PersonSetting`/`PersonSettingResponse`/`PersonSettingService`/`MeSettingsController`** —
+  `notifySharedSpend`/`notifyMinAmount` 2필드 + 새 요청 DTO `UpdateNotificationSettingRequest` +
+  `PUT /api/v1/me/settings/notifications`(N13).
+- **`SecurityConfig`**: 확인만 — `anyRequest().authenticated()`가 이미 새 경로를 다 덮어 diff 0.
+- **프론트**: `api/notification.ts`(`useUnreadCount` 30초 폴링·백그라운드 끔, `useNotifications(cursor)`,
+  `useMarkRead`, `useReadAll`), `domain/notification.ts`, `components/notification/{NotificationBell,
+  NotificationList,NotificationPopover}.tsx`, `app/notifications.tsx`(+`app/_layout.tsx` 스택 항목 1개),
+  `components/ui/AppHeader.tsx`(선택 prop `actions`만 추가), `components/AppTabBar.tsx`(레일·사이드바
+  위쪽에 벨), `app/(tabs)/index.tsx`(홈에 `actions={<NotificationBell/>}`), `app/(tabs)/ledger.tsx`
+  (`seg=accounts` 매핑 한 줄), `app/settings.tsx`+`api/settings.ts`("알림" 섹션 + `useUpdateNotificationSettings`).
+
+### 21-2. 임의로 정한 것
+
+- **`viewerFor`의 `isParent`는 멤버십 스캔, `viewer()`의 `isParent`는 그대로 AuthUser 클레임** —
+  처음에는 `viewer()`가 `viewerFor()`에 완전히 위임하게 짜서 self의 `isParent`도 멤버십 스캔 결과를
+  쓰게 했었다. 리뷰어 서브에이전트가 이를 CONCERN으로 짚었다 — "동작 같음"(N6)이 보장이 아니라
+  가정이 되어 버렸고(로그인 중 역할이 바뀌어 토큰이 안 바뀐 극단적인 경우 결과가 달라질 수 있음),
+  실제로 `AccountGrantServiceTest`가 멤버십을 빈 리스트로 mock하면서도 `AuthUser.isParent()`에만
+  의존해 통과하던 과거 동작이 깨졌었다(그래서 그 테스트의 `@BeforeEach` mock에 실제 멤버십 3명을
+  채워야 했다). 고쳤다: `viewer()`는 `viewerFor()`의 결과를 그대로 쓰되 `isParent`만
+  `AuthUser.isParent()`로 덮어써 반환한다(`LedgerAccessPolicy.java:54-63`) — self 조회는 S5 이전과
+  **한 글자도 다르지 않은** 동작이 되고, `viewerFor(familyId, personId)`로 임의의 다른 사람을 조회할
+  때만(알림 리스너의 "받는 사람" 판정 등, AuthUser가 없는 경우) 멤버십 스캔으로 계산한다.
+  `AccountGrantServiceTest`의 멤버십 fixture 보강은 그대로 남겨뒀다(더 현실적인 데이터라 해될 것이
+  없다).
+- **기존 단위테스트 생성자 호출 보정** — `TransactionService`/`AccountGrantService` 생성자에
+  `ApplicationEventPublisher`가 추가되어 `TransactionServiceTest`·`AccountGrantServiceTest`의
+  `new XxxService(...)` 호출이 컴파일되지 않았다. 두 테스트에 `@Mock ApplicationEventPublisher`를
+  추가해 전달하기만 했다(새 동작의 검증은 신규 통합테스트가 맡는다).
+- **Jackson 3(`tools.jackson.*`) 사용** — 이 저장소는 Spring Boot 4.1에서 Jackson 3로 전환되어
+  `com.fasterxml.jackson.databind.ObjectMapper` 대신 `tools.jackson.databind.ObjectMapper`를
+  써야 한다(기존 `HermesChatClient.java`의 선례를 그대로 따랐다). `readTree`/`writeValueAsString`은
+  체크 예외가 없는 `RuntimeException`을 던지므로 그렇게 `catch` 했다.
+- **payload_json의 "personName"** — SHARED_ACCOUNT_SPEND는 작성자(writer), LIMIT_*·GRANT_CHANGED는
+  각각 한도 소유자/공유를 준 사람(actor) 이름을 넣었다(N11이 필드명만 정하고 "어느 사람"인지는
+  문장 구성에 맡겼다). 지금 단계에서는 `message` 외 payload 필드를 API가 노출하지 않으므로
+  영향이 없다.
+- **GRANT_CHANGED의 ADDED/CHANGED 문장을 하나로** — N11 예시는 "공유함"/"해제함" 두 문장만 주고
+  "바뀜"(조건 변경) 전용 문장은 주지 않았다 — ADDED·CHANGED 모두 "공유했어요 · 쓰기 가능 · 월
+  N원" 형식을 쓰기로 했다(최신 grant 상태를 다시 읽어 조립).
+- **LIMIT_* 알림도 `transaction_id`를 채운다** — N8은 "그 거래"의 알림을 취소한다고만 하고
+  LIMIT_*가 거래에 매여 있는지는 명시하지 않았다. 한도를 넘긴 바로 그 거래가 실행취소되면 그
+  경고도 같이 취소돼야 자연스러워서, LIMIT_* 생성 시에도 트리거가 된 거래의 id를 채웠다
+  (SHARED_ACCOUNT_SPEND와 동일 취급).
+- **LIMIT_* dedupe 키의 "grantId"** — `LimitWarning`(S7, 수정 금지 파일)에는 grant의 PK가 없어,
+  `AccountGrantRepository`로 (계좌, 작성자) 조합의 실제 `AccountGrant.id`를 다시 조회해 리터럴
+  grantId로 썼다(스펙 문구 그대로 "{code}:{grantId}:{YYYY-MM}" 형식 유지, `LedgerLimitService`는
+  읽기도 안 하고 그대로 둠).
+- **알림 홈 헤더 벨 중복 가능성** — N17 문구("AppHeader에 actions 추가하고 홈만 넘긴다")를 그대로
+  따랐다. 홈 화면은 모든 폭에서 `AppHeader`를 그리므로, 태블릿·데스크톱·와이드에서는 레일/사이드바
+  벨(`AppTabBar`)과 홈 헤더의 벨(`AppHeader.actions`)이 동시에 보일 수 있다. 목업 정합(F1·F7·G3)은
+  스펙이 명시적으로 UX-7로 미룬 범위라 지금은 손대지 않았다. **(21-4 problems/31 N1에서 해소**
+  — `breakpoint === 'mobile'`일 때만 `actions`를 넘기도록 고쳐, 태블릿 이상에서는 레일 벨만
+  보인다.**)**
+
+### 21-3. 검증
+
+- `./gradlew test`: 235건 중 3건 실패 — 전부 기존 `GoogleSyncConflictTest`(스펙 24 O8, C-4에서 처리
+  예정이라고 명시된 예외). S5로 인한 추가 실패 없음.
+- `./gradlew integrationTest`: 69건 중 18건 실패 — 전부 `TransactionQueryMapperIntegrationTest`·
+  `TagRepositoryIntegrationTest`·`MyBatisMapperIntegrationTest`(S5 수정 범위 밖, `webEnvironment=NONE`
+  기본값에서 `TelegramActorResolver`의 `HttpServletRequest` 의존성이 못 풀리는 기존 결함 —
+  `git stash`로 S5 변경을 전부 제거한 기준 커밋에서도 **동일하게 18건 실패**함을 직접 확인해 S5와
+  무관함을 검증했다). §1.4의 통합테스트 9건(`NotificationIntegrationTest` 8건 +
+  `NotificationListenerFailureIntegrationTest` 1건, 8번은 `@MockitoBean`으로 `NotificationService`를
+  바꿔치기해야 해서 별도 클래스로 분리)은 **모두 통과**.
+- `npx tsc --noEmit`: 클린(에러 0). (새 라우트 `app/notifications.tsx` 타입을 인식시키려 Expo 개발
+  서버를 짧게 띄워 `.expo/types/router.d.ts`만 재생성하고 즉시 종료 — 코드 변경 아님.)
+- 자가 확인:
+  - ① `TransactionService`의 `list`/`get`/`create`/`update`/`linkToCollection`/`delete` 시그니처·
+    반환형 모두 기존과 동일(생성자만 변경).
+  - ② `TelegramService.java` diff 0(`git status`로 미수정 확인).
+  - ③ `NotificationListener`의 세 핸들러 모두 `@TransactionalEventListener(AFTER_COMMIT)` +
+    `@Transactional(REQUIRES_NEW)` + 전체 try/catch(WARN 로그, 재던지지 않음).
+  - ④ `NotificationRepository`의 목록·개수·단건·read-all 대상 쿼리가 모두 `familyId`+
+    `recipientPersonId`+`visibleAfter <= now` 조건을 명시하고, `deleted_at IS NULL`은 엔티티의
+    `@SQLRestriction`이 모든 쿼리에 자동 적용.
+  - ⑤ `viewer()` 동작 — `LedgerAccessPolicyTest`(T1 매트릭스 포함) 전부 통과(+ `isParent`는 AuthUser
+    클레임 그대로 반환하도록 명시적으로 보정, 21-2 참고).
+- 리뷰어 서브에이전트(§6.2 체크리스트 12항목): **11 PASS + 1 CONCERN**(9번, `viewerFor`/`viewer()`의
+  `isParent` 산출 방식). CONCERN은 `LedgerAccessPolicy.viewer()`가 `isParent`만 AuthUser 클레임으로
+  덮어쓰도록 고쳐 해결(21-2). 그 외 11항목(금지영역 diff 0, 이벤트 발행 위치·시그니처, 리스너 속성,
+  SHARED_ACCOUNT_SPEND·LIMIT_*·GRANT_CHANGED 조건, 취소, API 조건, V12 DDL, 프론트 폴링·무효화·배지·
+  seg 이동, AppHeader diff)은 전부 PASS. 부가 지적 2건(설정 화면 금액 입력 디바운스 없음 — 키 입력마다
+  PUT, 기능상 문제는 아님 / `NotificationChannel`·`InAppChannel`이 어디서도 호출되지 않음 — N14가
+  의도한 스캐폴딩이라 의도한 그대로)은 고치지 않고 기록만 남긴다.
+- 허용 파일(§3) 밖 변경 없음 — `git status` 기준 수정·신규 파일이 §3 목록과 정확히 일치(표준 제외 3종
+  `backend/.gradle` lock·`backend/bin/`·`frontend/eslint.config.js` 제외). 금지 목록
+  (`integration/**`·`LedgerLimitService.java`·매퍼 XML·`build.gradle`·프론트 금지 컴포넌트)은 diff 0.
+
+### 21-4. 재검증(problems/31) 수정 — 2개 파일만
+
+- **B1** — `NotificationService.limitWarning`이 LIMIT_NEAR/EXCEEDED 문장·`payload.personName`에
+  (받는 사람=계좌 소유자인) `ownerName` 대신 **실제로 그 계좌를 쓴 사람**(`writerPersonId`,
+  `nameOf(writerPersonId)`)을 쓰도록 고쳤다 — 예: "아빠의 신한카드 사용액이 한도의 80%예요
+  (8,000 / 10,000원)". 받는 사람(알림 수신자)은 그대로 계좌 소유자(`ownerId`)다 — 문장의 주어만
+  바뀌었다. 관련 통합테스트(`NotificationIntegrationTest`)에는 LIMIT_* 문장 검증이 없어서
+  (SHARED_ACCOUNT_SPEND 쪽에만 `contains("4,500원 썼어요")` 검증이 있음) 테스트 파일은 건드리지
+  않았다.
+- **N1** — `app/(tabs)/index.tsx`에서 홈 `AppHeader`의 `actions`(벨)를
+  `breakpoint === 'mobile'`일 때만 넘기도록 고쳤다(`actions={breakpoint === 'mobile' ? <NotificationBell/> : undefined}`)
+  — 태블릿·데스크톱·와이드는 `AppTabBar`의 사이드바·레일 벨만 보인다(21-2 "홈 헤더 벨 중복 가능성"
+  항목 해소).
+- 검증: `./gradlew test` 235건 중 3건 실패(기존 `GoogleSyncConflictTest`뿐), 신규
+  `NotificationIntegrationTest`(8건)·`NotificationListenerFailureIntegrationTest`(1건) 전부 통과,
+  `npx tsc --noEmit` 클린. 이번에 바뀐 파일은 정확히 2개
+  (`backend/src/main/java/com/familyos/notification/service/NotificationService.java`,
+  `frontend/src/app/(tabs)/index.tsx`).

@@ -3,6 +3,7 @@ package com.familyos.person.controller;
 import com.familyos.common.web.ApiResponse;
 import com.familyos.person.dto.ChangeMemberColorRequest;
 import com.familyos.person.dto.PersonSettingResponse;
+import com.familyos.person.dto.UpdateNotificationSettingRequest;
 import com.familyos.person.dto.UpdatePersonSettingRequest;
 import com.familyos.person.service.PersonSettingService;
 import jakarta.validation.Valid;
@@ -45,5 +46,13 @@ public class MeSettingsController {
     public ApiResponse<PersonSettingResponse> changeMemberColor(
             @Valid @RequestBody ChangeMemberColorRequest request) {
         return ApiResponse.ok(settingService.changeMemberColor(request.color()));
+    }
+
+    /** [S5 N13] 알림 수신 설정 — 기존 PUT /me/settings 와 별도(null 의미가 겹쳐서 분리). */
+    @PutMapping("/notifications")
+    public ApiResponse<PersonSettingResponse> updateNotificationSettings(
+            @Valid @RequestBody UpdateNotificationSettingRequest request) {
+        return ApiResponse.ok(settingService.updateNotificationSettings(
+                request.notifySharedSpend(), request.notifyMinAmount()));
     }
 }

@@ -13,8 +13,10 @@ import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.AccountGrant;
 import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.repository.AccountGrantRepository;
+import com.familyos.notification.event.GrantChangedEvent;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,19 +38,22 @@ public class AccountGrantService {
     private final LedgerAccessPolicy policy;
     private final SoftDeleteSupport softDeleteSupport;
     private final LedgerLimitService limitService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public AccountGrantService(AccountService accountService,
                                AccountGrantRepository grantRepository,
                                FamilyMembershipRepository membershipRepository,
                                LedgerAccessPolicy policy,
                                SoftDeleteSupport softDeleteSupport,
-                               LedgerLimitService limitService) {
+                               LedgerLimitService limitService,
+                               ApplicationEventPublisher eventPublisher) {
         this.accountService = accountService;
         this.grantRepository = grantRepository;
         this.membershipRepository = membershipRepository;
         this.policy = policy;
         this.softDeleteSupport = softDeleteSupport;
         this.limitService = limitService;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -60,16 +65,27 @@ public class AccountGrantService {
 
         if (!req.canSpend() && !req.canViewAll()) {
             grantRepository.findByFamilyIdAndAccountIdAndGranteePersonId(v.familyId(), accountId, granteePersonId)
-                    .ifPresent(g -> softDeleteSupport.softDelete(g, grantRepository));
+                    .ifPresent(g -> {
+                        softDeleteSupport.softDelete(g, grantRepository);
+                        publishGrantChanged(v.familyId(), accountId, granteePersonId, GrantChangedEvent.Kind.REMOVED, v.personId());
+                    });
         } else {
             AccountGrant existing = grantRepository
                     .findByFamilyIdAndAccountIdAndGranteePersonId(v.familyId(), accountId, granteePersonId)
                     .orElse(null);
             if (existing != null) {
+                // [S5 N10] 값이 실제로 바뀌었을 때만 알림(같은 값으로 재-PUT은 0건).
+                boolean changed = existing.isCanSpend() != req.canSpend()
+                        || existing.isCanViewAll() != req.canViewAll()
+                        || !java.util.Objects.equals(existing.getMonthlyLimit(), req.monthlyLimit());
                 existing.update(req.canSpend(), req.canViewAll(), req.monthlyLimit());
+                if (changed) {
+                    publishGrantChanged(v.familyId(), accountId, granteePersonId, GrantChangedEvent.Kind.CHANGED, v.personId());
+                }
             } else {
                 grantRepository.save(new AccountGrant(v.familyId(), accountId, granteePersonId,
                         req.canSpend(), req.canViewAll(), req.monthlyLimit()));
+                publishGrantChanged(v.familyId(), accountId, granteePersonId, GrantChangedEvent.Kind.ADDED, v.personId());
             }
         }
         return accountService.toResponseSingle(account, v);
@@ -83,7 +99,14 @@ public class AccountGrantService {
                 .findByFamilyIdAndAccountIdAndGranteePersonId(v.familyId(), accountId, granteePersonId)
                 .orElseThrow(() -> NotFoundException.of("공유", granteePersonId));
         softDeleteSupport.softDelete(grant, grantRepository);
+        publishGrantChanged(v.familyId(), accountId, granteePersonId, GrantChangedEvent.Kind.REMOVED, v.personId());
         return accountService.toResponseSingle(account, v);
+    }
+
+    /** [S5 N10] 이벤트는 저장 뒤에만 발행 — 알림은 AFTER_COMMIT 리스너가 만든다(N3). */
+    private void publishGrantChanged(Long familyId, Long accountId, Long granteePersonId,
+                                     GrantChangedEvent.Kind kind, Long actorPersonId) {
+        eventPublisher.publishEvent(new GrantChangedEvent(familyId, accountId, granteePersonId, kind, actorPersonId));
     }
 
     /**

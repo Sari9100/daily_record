@@ -344,6 +344,14 @@ Authorization: Bearer {accessToken}
 - 같은 가족의 **다른 구성원이 현재 실제로 쓰는 색**(resolver 결과)과 같으면 422, `details.reason = "MEMBER_COLOR_TAKEN"`.
 - 성공 시 갱신된 `PersonSetting`(또는 동등한 응답) 반환.
 
+#### PUT /api/v1/me/settings/notifications (S5, architecture/35 N13 추가)
+```json
+{ "notifySharedSpend": true, "notifyMinAmount": 5000 }
+```
+- 전체 교체(부분 업데이트 아님). `notifyMinAmount=null`은 하한 없음(모든 금액 알림).
+- 기존 `PUT /me/settings`와 별도 엔드포인트(두 요청 다 `null`을 "유지"로 쓰면 의미가 겹쳐 분리).
+- 성공 시 갱신된 `PersonSetting`(`notifySharedSpend`/`notifyMinAmount` 포함) 반환. `GET /me/settings` 응답에도 이 두 필드가 항상 포함된다.
+
 ---
 
 ## 5. 일상기록 (Diary / Photo)
@@ -400,6 +408,32 @@ Authorization: Bearer {accessToken}
 
 #### GET /api/v1/transactions?collectionId=3 (2026-07 리뉴얼 추가)
 - 지정 시 해당 묶음에 연결된 거래만(날짜 범위와 무관) 반환 — 묶음 요약 화면의 "연결된 거래 목록"에서 사용.
+
+---
+
+## 6-1. 알림 (Notification, S5·architecture/35 추가)
+
+모두 **본인 것이면서 `visible_after <= now`이고 `deleted_at IS NULL`인 것**만 대상. 남의 id나 아직 안 보이는
+id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notifyMinAmount`)은 §4 `PUT /me/settings/notifications` 참고.
+
+#### GET /api/v1/notifications?unread=&cursor=&limit=
+- `unread`(선택, boolean): true면 미읽음만.
+- `cursor`(선택): 마지막으로 받은 알림의 `id` — 그보다 작은 id부터(id 내림차순, 다음 페이지).
+- `limit`(선택): 기본 20, 최대 50.
+- 응답 item: `{ id, type, message, transactionId, accountId, createdAt, read }`
+  - `type`: `SHARED_ACCOUNT_SPEND | LIMIT_NEAR | LIMIT_EXCEEDED | GRANT_CHANGED`
+  - `message`: 서버가 생성 시점에 만들어 저장한 한국어 문장(예: "지아가 신한카드로 4,500원 썼어요")
+  - `transactionId`/`accountId`: 있으면 클릭 시 이동 대상(거래 유형은 `/transaction/[id]`, 한도·공유 유형은 가계부 [계좌] 세그먼트)
+  - `createdAt`: `visible_after`(실제 생성시각이 아니라 "보이기 시작한 시각")
+
+#### GET /api/v1/notifications/unread-count
+- 응답 `data`: 미읽음 개수(숫자).
+
+#### PATCH /api/v1/notifications/{id}/read
+- 본인 것이면 읽음 처리(이미 읽었어도 200). 응답: 갱신된 알림.
+
+#### POST /api/v1/notifications/read-all
+- 본인의 보이는 알림을 모두 읽음 처리.
 
 ---
 

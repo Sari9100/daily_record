@@ -102,11 +102,12 @@ export default function LedgerScreen() {
   // [UX-6a §2.3] 홈의 "가족 공용 ›" 링크(`/ledger?seg=stats`)가 [통계] 세그먼트를 바로 연다.
   // `view` 쿼리 → `segment` 동기화와 같은 렌더 중 보정 패턴(`calendar.tsx`).
   const { seg } = useLocalSearchParams<{ seg?: string }>();
-  const [segment, setSegment] = useState<Segment>(seg === 'stats' ? 'STATS' : 'HISTORY');
+  const [segment, setSegment] = useState<Segment>(seg === 'stats' ? 'STATS' : seg === 'accounts' ? 'ACCOUNTS' : 'HISTORY');
   const [syncedSeg, setSyncedSeg] = useState(seg);
   if (seg !== syncedSeg) {
     setSyncedSeg(seg);
     if (seg === 'stats') setSegment('STATS');
+    if (seg === 'accounts') setSegment('ACCOUNTS'); // [S5 N19] 알림에서 이동할 때 [계좌] 세그먼트로 바로 연다.
   }
   const [viewMode, setViewMode] = useViewMode('ledger');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');

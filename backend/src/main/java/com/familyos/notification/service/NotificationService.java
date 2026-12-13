@@ -1,0 +1,320 @@
+package com.familyos.notification.service;
+
+import com.familyos.common.context.AuthUser;
+import com.familyos.common.context.FamilyContext;
+import com.familyos.common.error.NotFoundException;
+import com.familyos.ledger.access.LedgerAccessPolicy;
+import com.familyos.ledger.access.ViewerContext;
+import com.familyos.ledger.dto.LimitWarning;
+import com.familyos.ledger.dto.TransactionRow;
+import com.familyos.ledger.entity.Account;
+import com.familyos.ledger.entity.AccountGrant;
+import com.familyos.ledger.entity.Transaction;
+import com.familyos.ledger.mapper.TransactionQueryMapper;
+import com.familyos.ledger.repository.AccountGrantRepository;
+import com.familyos.ledger.repository.AccountRepository;
+import com.familyos.notification.dto.NotificationResponse;
+import com.familyos.notification.entity.Notification;
+import com.familyos.notification.entity.NotificationType;
+import com.familyos.notification.event.GrantChangedEvent;
+import com.familyos.notification.repository.NotificationRepository;
+import com.familyos.person.entity.Person;
+import com.familyos.person.entity.PersonSetting;
+import com.familyos.person.repository.FamilyMembershipRepository;
+import com.familyos.person.repository.PersonRepository;
+import com.familyos.person.repository.PersonSettingRepository;
+import com.familyos.person.repository.UserAccountRepository;
+import org.jspecify.annotations.Nullable;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 앱 내 알림(S5, architecture/35). 조회·읽음 API(본인 기준, FamilyContext)와 생성 메서드(리스너 전용,
+ * {@code FamilyContext}에 기대지 않음 — N4)를 함께 둔다.
+ *
+ * <p>생성 메서드들은 {@link com.familyos.notification.service.NotificationListener}의
+ * {@code REQUIRES_NEW} 트랜잭션 안에서만 호출된다 — 저장 실패가 거래 저장을 막지 않는다(N3).
+ */
+@Service
+@Transactional(readOnly = true)
+public class NotificationService {
+
+    private final NotificationRepository notificationRepository;
+    private final FamilyMembershipRepository membershipRepository;
+    private final UserAccountRepository userAccountRepository;
+    private final PersonSettingRepository settingRepository;
+    private final PersonRepository personRepository;
+    private final AccountRepository accountRepository;
+    private final AccountGrantRepository grantRepository;
+    private final LedgerAccessPolicy policy;
+    private final TransactionQueryMapper queryMapper;
+    private final ObjectMapper objectMapper;
+
+    public NotificationService(NotificationRepository notificationRepository,
+                               FamilyMembershipRepository membershipRepository,
+                               UserAccountRepository userAccountRepository,
+                               PersonSettingRepository settingRepository,
+                               PersonRepository personRepository,
+                               AccountRepository accountRepository,
+                               AccountGrantRepository grantRepository,
+                               LedgerAccessPolicy policy,
+                               TransactionQueryMapper queryMapper,
+                               ObjectMapper objectMapper) {
+        this.notificationRepository = notificationRepository;
+        this.membershipRepository = membershipRepository;
+        this.userAccountRepository = userAccountRepository;
+        this.settingRepository = settingRepository;
+        this.personRepository = personRepository;
+        this.accountRepository = accountRepository;
+        this.grantRepository = grantRepository;
+        this.policy = policy;
+        this.queryMapper = queryMapper;
+        this.objectMapper = objectMapper;
+    }
+
+    // ---- 조회·읽음 (본인, N12) ----
+
+    public List<NotificationResponse> list(boolean unreadOnly, @Nullable Long cursor, @Nullable Integer limit) {
+        AuthUser user = FamilyContext.require();
+        int size = (limit == null || limit <= 0) ? 20 : Math.min(limit, 50);
+        List<Notification> rows = notificationRepository.findVisible(
+                user.familyId(), user.personId(), Instant.now(), cursor, unreadOnly, PageRequest.of(0, size));
+        return rows.stream().map(this::toResponse).toList();
+    }
+
+    public long unreadCount() {
+        AuthUser user = FamilyContext.require();
+        return notificationRepository.countByFamilyIdAndRecipientPersonIdAndVisibleAfterLessThanEqualAndReadAtIsNull(
+                user.familyId(), user.personId(), Instant.now());
+    }
+
+    @Transactional
+    public NotificationResponse markRead(Long id) {
+        AuthUser user = FamilyContext.require();
+        Notification n = notificationRepository
+                .findByIdAndFamilyIdAndRecipientPersonIdAndVisibleAfterLessThanEqual(
+                        id, user.familyId(), user.personId(), Instant.now())
+                .orElseThrow(() -> NotFoundException.of("알림", id));
+        if (n.getReadAt() == null) {
+            n.markRead(Instant.now());
+        }
+        return toResponse(n);
+    }
+
+    @Transactional
+    public void markAllRead() {
+        AuthUser user = FamilyContext.require();
+        Instant now = Instant.now();
+        notificationRepository
+                .findByFamilyIdAndRecipientPersonIdAndVisibleAfterLessThanEqualAndReadAtIsNull(
+                        user.familyId(), user.personId(), now)
+                .forEach(n -> n.markRead(now));
+    }
+
+    private NotificationResponse toResponse(Notification n) {
+        return NotificationResponse.of(n, extractMessage(n.getPayloadJson()));
+    }
+
+    private String extractMessage(@Nullable String payloadJson) {
+        if (payloadJson == null) {
+            return "";
+        }
+        try {
+            JsonNode node = objectMapper.readTree(payloadJson).get("message");
+            return node == null || node.isNull() ? "" : node.asString();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    // ---- 생성 (리스너 전용) ----
+
+    /** [N5] 생성만, EXPENSE, 작성자 grant, 소유자 설정·하한·마스킹·N9 자격을 모두 통과해야 만든다. */
+    @Transactional
+    public void sharedSpend(Long familyId, Long ownerId, Long writerPersonId, Transaction tx, Account account) {
+        if (!eligibleRecipient(familyId, ownerId, writerPersonId)) {
+            return;
+        }
+        PersonSetting ownerSetting = settingRepository.findByPersonId(ownerId).orElse(null);
+        boolean notifyOn = ownerSetting == null || ownerSetting.isNotifySharedSpend();
+        if (!notifyOn) {
+            return;
+        }
+        Long minAmount = ownerSetting == null ? null : ownerSetting.getNotifyMinAmount();
+        if (minAmount != null && tx.getAmount().compareTo(BigDecimal.valueOf(minAmount)) < 0) {
+            return;
+        }
+        if (isMaskedFor(familyId, ownerId, tx.getId())) {
+            return;
+        }
+
+        String writerName = nameOf(writerPersonId);
+        String accountName = account.getName();
+        long amount = toLong(tx.getAmount());
+        String message = writerName + subjectJosa(writerName) + " " + accountName + instrumentalJosa(accountName)
+                + " " + formatAmount(amount) + "원 썼어요";
+        String payload = toPayloadJson(Map.of(
+                "message", message, "personName", writerName, "accountName", accountName, "amount", amount));
+        notificationRepository.save(new Notification(familyId, ownerId, NotificationType.SHARED_ACCOUNT_SPEND,
+                tx.getId(), account.getId(), payload, null, Instant.now().plusSeconds(10)));
+    }
+
+    /** [N7] dedupe 키 "{code}:{grantId}:{YYYY-MM}" — 기존 키 있으면 미생성, 동시삽입은 유니크 위반을 잡아 무시. 설정 무시. */
+    @Transactional
+    public void limitWarning(Long familyId, Long transactionId, Long ownerId, Long writerPersonId, LimitWarning w) {
+        if (!eligibleRecipient(familyId, ownerId, null)) {
+            return;
+        }
+        AccountGrant grant = grantRepository
+                .findByFamilyIdAndAccountIdAndGranteePersonId(familyId, w.accountId(), writerPersonId)
+                .orElse(null);
+        if (grant == null) {
+            return; // 방어적 — evaluate()가 애초에 이 grant가 있어야 경고를 만든다.
+        }
+        String dedupeKey = w.code() + ":" + grant.getId() + ":" + w.month();
+        if (notificationRepository.existsByRecipientPersonIdAndDedupeKey(ownerId, dedupeKey)) {
+            return;
+        }
+
+        Account account = accountRepository.findByIdAndFamilyId(w.accountId(), familyId).orElse(null);
+        String accountName = account != null ? account.getName() : "계좌";
+        // [problems/31 B1] 문장의 주어는 실제로 그 계좌를 쓴 사람(writer=grantee) — 받는 사람(소유자)이 아니다.
+        String writerName = nameOf(writerPersonId);
+        long used = toLong(w.used());
+        boolean exceeded = LimitWarning.LIMIT_EXCEEDED.equals(w.code());
+        String message = exceeded
+                ? writerName + "의 " + accountName + " 이번 달 한도를 넘었어요 (" + formatAmount(used) + " / " + formatAmount(w.limit()) + "원)"
+                : writerName + "의 " + accountName + " 사용액이 한도의 80%예요 (" + formatAmount(used) + " / " + formatAmount(w.limit()) + "원)";
+        NotificationType type = exceeded ? NotificationType.LIMIT_EXCEEDED : NotificationType.LIMIT_NEAR;
+        String payload = toPayloadJson(Map.of(
+                "message", message, "personName", writerName, "accountName", accountName,
+                "limit", w.limit(), "used", used));
+        Notification n = new Notification(familyId, ownerId, type, transactionId, w.accountId(),
+                payload, dedupeKey, Instant.now().plusSeconds(10));
+        try {
+            notificationRepository.save(n);
+        } catch (DataIntegrityViolationException e) {
+            // 동시 삽입 — 다른 스레드가 같은 dedupe_key로 이미 만들었다(N7).
+        }
+    }
+
+    /** [N10] grant 추가·변경·해제. */
+    @Transactional
+    public void grantChanged(Long familyId, Long accountId, Long granteePersonId,
+                             GrantChangedEvent.Kind kind, Long actorPersonId) {
+        if (!eligibleRecipient(familyId, granteePersonId, actorPersonId)) {
+            return;
+        }
+        Account account = accountRepository.findByIdAndFamilyId(accountId, familyId).orElse(null);
+        String accountName = account != null ? account.getName() : "계좌";
+        String actorName = nameOf(actorPersonId);
+
+        String message;
+        if (kind == GrantChangedEvent.Kind.REMOVED) {
+            message = actorName + subjectJosa(actorName) + " " + accountName + " 공유를 해제했어요";
+        } else {
+            AccountGrant grant = grantRepository
+                    .findByFamilyIdAndAccountIdAndGranteePersonId(familyId, accountId, granteePersonId)
+                    .orElse(null);
+            String access = grant != null && grant.isCanSpend() ? "쓰기 가능" : "보기만";
+            String limitText = grant != null && grant.getMonthlyLimit() != null
+                    ? "월 " + formatAmount(grant.getMonthlyLimit()) + "원"
+                    : "한도 없음";
+            message = actorName + subjectJosa(actorName) + " " + accountName + objectJosa(accountName)
+                    + " 공유했어요 · " + access + " · " + limitText;
+        }
+        String payload = toPayloadJson(Map.of("message", message, "personName", actorName, "accountName", accountName));
+        notificationRepository.save(new Notification(familyId, granteePersonId, NotificationType.GRANT_CHANGED,
+                null, accountId, payload, null, Instant.now()));
+    }
+
+    /** [N8] 그 거래의 "아직 안 보이는" 알림을 취소(soft-delete + dedupe 키 해제). */
+    @Transactional
+    public void cancelPendingForTransaction(Long familyId, Long transactionId) {
+        Instant now = Instant.now();
+        notificationRepository.findByFamilyIdAndTransactionIdAndVisibleAfterGreaterThan(familyId, transactionId, now)
+                .forEach(n -> n.cancel(now));
+    }
+
+    // ---- 내부 ----
+
+    /** [N9] 같은 가족 alive 멤버십 + (계정이 있으면) ACTIVE. 계정 자체가 없으면 앱을 못 쓰므로 만들지 않는다. writerId 와 같으면 제외. */
+    private boolean eligibleRecipient(Long familyId, Long recipientId, @Nullable Long writerId) {
+        if (writerId != null && writerId.equals(recipientId)) {
+            return false;
+        }
+        if (!membershipRepository.existsByFamily_IdAndPerson_Id(familyId, recipientId)) {
+            return false;
+        }
+        var accounts = userAccountRepository.findByPerson_IdIn(List.of(recipientId));
+        return !accounts.isEmpty() && accounts.get(0).isActive();
+    }
+
+    /** [N5(c)·N6] 받는 사람(ownerId) 시점 — 기존 단건 조회와 같은 조각(findVisibleRow)으로 마스킹 판정. */
+    private boolean isMaskedFor(Long familyId, Long ownerId, Long transactionId) {
+        ViewerContext ownerView = policy.viewerFor(familyId, ownerId);
+        TransactionRow row = queryMapper.findVisibleRow(ownerView.familyId(), ownerView.personId(), ownerView.isParent(),
+                ownerView.parentPersonIds(), ownerView.openChildIds(), ownerView.viewAllAccountIds(), transactionId);
+        return row == null || row.masked();
+    }
+
+    private String nameOf(Long personId) {
+        return personRepository.findById(personId).map(Person::getName).orElse("가족");
+    }
+
+    private String toPayloadJson(Map<String, Object> fields) {
+        try {
+            return objectMapper.writeValueAsString(fields);
+        } catch (RuntimeException e) {
+            return "{}";
+        }
+    }
+
+    private static long toLong(BigDecimal amount) {
+        return amount.setScale(0, RoundingMode.HALF_UP).longValue();
+    }
+
+    private static String formatAmount(long amount) {
+        return String.format(Locale.US, "%,d", amount);
+    }
+
+    // ---- [N11] 한국어 조사 — 메시지는 서버가 만든 시점에 저장하므로 서버에서 직접 고른다(frontend lib/josa.ts와 같은 규칙). ----
+
+    private static @Nullable Boolean hasFinalConsonant(String name) {
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        int code = trimmed.codePointAt(trimmed.length() - 1);
+        if (code < 0xAC00 || code > 0xD7A3) {
+            return null;
+        }
+        return (code - 0xAC00) % 28 != 0;
+    }
+
+    private static String subjectJosa(String name) {
+        Boolean fc = hasFinalConsonant(name);
+        return fc == null ? "이(가)" : (fc ? "이" : "가");
+    }
+
+    private static String objectJosa(String name) {
+        Boolean fc = hasFinalConsonant(name);
+        return fc == null ? "을(를)" : (fc ? "을" : "를");
+    }
+
+    private static String instrumentalJosa(String name) {
+        Boolean fc = hasFinalConsonant(name);
+        return fc == null ? "으로(로)" : (fc ? "으로" : "로");
+    }
+}

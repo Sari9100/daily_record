@@ -14,6 +14,7 @@ import { RecentPhotosCard } from '@/components/home/RecentPhotosCard';
 import { SharedLimitCards } from '@/components/home/SharedLimitCards';
 import { TodayCard } from '@/components/home/TodayCard';
 import { useMonthlyStatsEnabled } from '@/components/home/useMonthlyStats';
+import { NotificationBell } from '@/components/notification/NotificationBell';
 import { useCollections } from '@/api/collection';
 import { useSettings } from '@/api/settings';
 import { useTimeline } from '@/api/timeline';
@@ -94,7 +95,7 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top']}>
-      <AppHeader title={greeting} />
+      <AppHeader title={greeting} actions={breakpoint === 'mobile' ? <NotificationBell /> : undefined} />
       <ScrollView
         contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}>

@@ -25,12 +25,15 @@ import com.familyos.ledger.mapper.TransactionQueryMapper;
 import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.ledger.repository.CategoryRepository;
 import com.familyos.ledger.repository.TransactionRepository;
+import com.familyos.notification.event.TransactionDeletedEvent;
+import com.familyos.notification.event.TransactionSavedEvent;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.tag.entity.Tag;
 import com.familyos.tag.entity.TransactionTag;
 import com.familyos.tag.repository.TagRepository;
 import com.familyos.tag.repository.TransactionTagRepository;
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -77,6 +80,7 @@ public class TransactionService {
     private final LedgerAccessPolicy policy;
     private final TransactionQueryMapper queryMapper;
     private final LedgerLimitService limitService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public TransactionService(TransactionRepository transactionRepository,
                               AccountRepository accountRepository,
@@ -89,7 +93,8 @@ public class TransactionService {
                               SoftDeleteSupport softDeleteSupport,
                               LedgerAccessPolicy policy,
                               TransactionQueryMapper queryMapper,
-                              LedgerLimitService limitService) {
+                              LedgerLimitService limitService,
+                              ApplicationEventPublisher eventPublisher) {
         this.transactionRepository = transactionRepository;
         this.accountRepository = accountRepository;
         this.categoryRepository = categoryRepository;
@@ -102,6 +107,7 @@ public class TransactionService {
         this.policy = policy;
         this.queryMapper = queryMapper;
         this.limitService = limitService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -237,6 +243,8 @@ public class TransactionService {
         transactionRepository.flush();
         List<LimitWarning> warnings = limitService.evaluate(tx, v.personId()).map(List::of).orElse(List.of());
 
+        eventPublisher.publishEvent(new TransactionSavedEvent(familyId, tx.getId(), v.personId(), true, warnings));
+
         return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
                 loadTagNames(familyId, List.of(tx))).withWarnings(warnings);
@@ -289,6 +297,8 @@ public class TransactionService {
         transactionRepository.flush();
         List<LimitWarning> warnings = limitService.evaluate(tx, v.personId()).map(List::of).orElse(List.of());
 
+        eventPublisher.publishEvent(new TransactionSavedEvent(familyId, tx.getId(), v.personId(), false, warnings));
+
         return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
                 loadTagNames(familyId, List.of(tx))).withWarnings(warnings);
@@ -328,6 +338,7 @@ public class TransactionService {
         transactionTagRepository.findByTransactionIdAndFamilyId(id, user.familyId())
                 .forEach(tt -> softDeleteSupport.softDelete(tt, transactionTagRepository));
         softDeleteSupport.softDelete(tx, transactionRepository);
+        eventPublisher.publishEvent(new TransactionDeletedEvent(user.familyId(), id));
     }
 
     // ---- 규칙 검증 ----

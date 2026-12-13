@@ -406,11 +406,48 @@
 | diary_default_view | ENUM('INLINE','CALENDAR') DEFAULT 'CALENDAR' | 기록 화면 기본 뷰 (V2, V3) |
 | share_ledger_with_parents | TINYINT(1) NOT NULL DEFAULT 1 | 자녀의 "부모님께 가계부 공개" 설정(V5, 2026-12 가계부 재설계 S2). 부모 행에서는 의미 없음. 거래 열람 R3(06-auth-design §4-6) 입력값 |
 | member_color | VARCHAR(20) NULL | 본인이 고른 구성원 색 팔레트 키(V5). NULL = `MemberColorResolver`가 기본 배정 |
+| notify_shared_spend | TINYINT(1) NOT NULL DEFAULT 1 | (S5, V12) 공유 계좌 사용 알림(SHARED_ACCOUNT_SPEND) 수신 여부 |
+| notify_min_amount | BIGINT NULL | (S5, V12) 위 알림의 금액 하한(원). NULL = 하한 없음(모두 알림). LIMIT_* 경고는 이 설정과 무관(항상 옴) |
 | (+ BaseEntity) | | |
 
 > **단순화 근거**: 부부 2명 규모에선 "배우자 일정 상세/요약" 전역 설정 하나로 충분.
 > **확장**: "배우자는 상세, 자녀는 요약" 같은 대상별 차등이 필요해지면
 > ViewerPreference(viewer_person_id × target_person_id × detail_level) 테이블 추가.
+
+---
+
+### 3-8. 알림
+
+#### Notification (S5, V12, architecture/35 추가 — BaseEntity 미상속 예외)
+> `refresh_token`과 같은 축: soft-delete 대상이지만 `@SoftDelete`(BaseEntity 전용) 대신
+> `@SQLRestriction("deleted_at IS NULL")` + 서비스에서 직접 `deleted_at`을 채운다. `created_at`은
+> 엔티티가 `Instant.now()`로 채운다(DB 디폴트 없음).
+
+| 컬럼 | 타입 | 설명 |
+|------|------|------|
+| id | BIGINT PK | |
+| family_id | BIGINT FK→Family | |
+| recipient_person_id | BIGINT FK→Person | 받는 사람 |
+| type | VARCHAR(40) | `SHARED_ACCOUNT_SPEND`/`LIMIT_NEAR`/`LIMIT_EXCEEDED`/`GRANT_CHANGED` |
+| transaction_id | BIGINT NULL | 관련 거래(있으면). 실행 취소 대상 식별에도 쓴다 |
+| account_id | BIGINT NULL | 관련 계좌(있으면) |
+| payload_json | JSON NULL | `{message, personName, accountName, amount?, limit?, used?}` — 문장은 생성 시점 이름으로 고정 저장 |
+| dedupe_key | VARCHAR(100) NULL | `LIMIT_*`만 `"{code}:{grantId}:{YYYY-MM}"`. 취소 시 NULL로 해제 |
+| visible_after | DATETIME(6) UTC | 이 시각 이후에만 목록·개수에 보인다(`SHARED_ACCOUNT_SPEND`·`LIMIT_*`는 +10초, `GRANT_CHANGED`는 즉시) |
+| read_at | DATETIME(6) NULL | |
+| created_at | DATETIME(6) | 엔티티가 직접 채움(디폴트 없음) |
+| deleted_at | DATETIME(6) NULL | |
+
+> **유니크**: `(recipient_person_id, dedupe_key)` — MySQL은 NULL을 모두 다른 값으로 취급하므로
+> dedupe_key가 없는 행(SHARED_ACCOUNT_SPEND·GRANT_CHANGED)은 개수 제한 없이 쌓인다.
+> **지연 보이기**: 행은 즉시 생성하지만 `visible_after` 이전엔 어떤 조회 API에도 나타나지 않는다 —
+> 그 사이 원인 거래가 삭제(실행 취소)되면 알림을 soft-delete하고 dedupe_key를 비운다(N8). 이미 보인 뒤의
+> 삭제는 되돌리지 않는다(원안의 "보이는 시점 재계산"은 스케줄러가 필요해 단순화했다).
+> **알림이 저장을 막지 않는다**: `TransactionService`/`AccountGrantService`는 저장 뒤 도메인 이벤트만
+> 발행하고, `NotificationListener`가 `AFTER_COMMIT` + `REQUIRES_NEW`에서 알림을 만든다 — 실패해도 거래·
+> 공유 저장은 그대로 커밋된다.
+> **받는 사람 자격(N9)**: 같은 가족 alive 멤버십 + `UserAccount`가 있으면 `ACTIVE`(계정 없으면 안 만든다).
+> 작성자 본인에게는 보내지 않는다.
 
 ---
 
@@ -430,6 +467,7 @@
 | Photo | (family_id, taken_at) | 앨범·타임라인 정렬 |
 | Photo | (photo_hash) | 중복 검출 |
 | Tag | (family_id, name) | 태그 검색 (V1.5) |
+| Notification | (family_id, recipient_person_id, read_at, visible_after) | 목록·개수(S5, V12) |
 | * 전체 | deleted_at | Soft Delete 필터 |
 
 ---

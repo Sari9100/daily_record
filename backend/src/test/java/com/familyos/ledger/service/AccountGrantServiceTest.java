@@ -15,6 +15,9 @@ import com.familyos.ledger.entity.AccountGrant;
 import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.entity.AssetType;
 import com.familyos.ledger.repository.AccountGrantRepository;
+import com.familyos.person.entity.Family;
+import com.familyos.person.entity.FamilyMembership;
+import com.familyos.person.entity.Person;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.PersonSettingRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -26,6 +29,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -56,6 +60,7 @@ class AccountGrantServiceTest {
     @Mock PersonSettingRepository settingRepository;
     @Mock SoftDeleteSupport softDeleteSupport;
     @Mock LedgerLimitService limitService;
+    @Mock org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     LedgerAccessPolicy policy;
     AccountService accountService;
@@ -65,11 +70,32 @@ class AccountGrantServiceTest {
     void setUp() {
         policy = new LedgerAccessPolicy(membershipRepository, settingRepository, grantRepository);
         accountService = new AccountService(accountRepository, grantRepository, membershipRepository, policy, softDeleteSupport);
-        grantService = new AccountGrantService(accountService, grantRepository, membershipRepository, policy, softDeleteSupport, limitService);
+        grantService = new AccountGrantService(accountService, grantRepository, membershipRepository, policy, softDeleteSupport, limitService, eventPublisher);
 
         FamilyContext.set(new AuthUser(OWNER, 1L, FAMILY_ID, FamilyRole.PARENT));
         lenient().when(grantRepository.findByFamilyIdAndGranteePersonId(FAMILY_ID, OWNER)).thenReturn(List.of());
-        lenient().when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID)).thenReturn(List.of());
+        // [S5] viewer()가 viewerFor()에 위임하면서 isParent가 AuthUser 클레임이 아니라 이 멤버십 목록에서
+        // 계산된다(LedgerAccessPolicy.viewerFor) — 비어 있으면 OWNER도 isParent=false가 되어 버린다.
+        lenient().when(membershipRepository.findAliveByFamilyIdFetchPerson(FAMILY_ID)).thenReturn(fullMembership());
+    }
+
+    private static Person person(Long id) {
+        Person p = new Person("사람" + id, null, null);
+        ReflectionTestUtils.setField(p, "id", id);
+        return p;
+    }
+
+    private static FamilyMembership membership(Family family, Long personId, FamilyRole role) {
+        return new FamilyMembership(family, person(personId), role, Instant.now());
+    }
+
+    private static List<FamilyMembership> fullMembership() {
+        Family family = new Family("가족");
+        ReflectionTestUtils.setField(family, "id", FAMILY_ID);
+        return List.of(
+                membership(family, OWNER, FamilyRole.PARENT),
+                membership(family, OTHER_PARENT, FamilyRole.PARENT),
+                membership(family, CHILD, FamilyRole.CHILD));
     }
 
     @AfterEach

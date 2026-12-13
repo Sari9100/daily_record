@@ -1,3 +1,4 @@
+import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -21,11 +22,14 @@ export function AppHeader({
   onSearch,
   links,
   showAvatar = true,
+  actions,
 }: {
   title: string;
   onSearch?: () => void;
   links?: ScreenHeaderLink[];
   showAvatar?: boolean;
+  /** [S5 N17] 검색 아이콘 왼쪽에 놓는 추가 액션(알림 벨 등). 지금은 홈만 넘긴다. */
+  actions?: ReactNode;
 }) {
   const theme = useTheme();
   const breakpoint = useBreakpoint();
@@ -39,6 +43,7 @@ export function AppHeader({
         {title}
       </Text>
       <View style={styles.right}>
+        {actions}
         {onSearch && (
           <Pressable onPress={onSearch} hitSlop={8} accessibilityLabel="검색" style={styles.iconBtn}>
             <Ionicons name="search" size={20} color={theme.text} />

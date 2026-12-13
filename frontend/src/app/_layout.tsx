@@ -111,6 +111,7 @@ function AuthGate() {
       <Stack.Screen name="family" options={{ headerShown: true, title: '가족·구성원' }} />
       <Stack.Screen name="integrations" options={{ headerShown: true, title: '외부연동' }} />
       <Stack.Screen name="settings" options={{ headerShown: true, title: '개인 설정' }} />
+      <Stack.Screen name="notifications" options={{ headerShown: true, title: '알림' }} />
       <Stack.Screen name="change-password" options={{ headerShown: true, title: '비밀번호 변경' }} />
     </Stack>
   );

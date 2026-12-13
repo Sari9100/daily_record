@@ -1,14 +1,21 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
-import { Button, Card, SegmentedControl, Toggle, type SegmentOption } from '@/components/ui';
+import { Button, Card, SegmentedControl, TextField, Toggle, type SegmentOption } from '@/components/ui';
 import { TxRow } from '@/components/ledger/TxRow';
 import { MemberPalette, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
-import { useSettings, useUpdateSettings, useUpdateMemberColor, type DetailLevel, type ViewMode } from '@/api/settings';
+import {
+  useSettings,
+  useUpdateSettings,
+  useUpdateMemberColor,
+  useUpdateNotificationSettings,
+  type DetailLevel,
+  type ViewMode,
+} from '@/api/settings';
 import { useAccounts, useTransactions } from '@/api/ledger';
 import { useFamilyMembers } from '@/api/schedule';
 import { useAuthStore } from '@/store/auth';
@@ -110,6 +117,7 @@ export default function SettingsScreen() {
         )}
 
         <MemberColorSection />
+        <NotificationSection />
         <ShareLedgerSection />
       </View>
     </SafeAreaView>
@@ -171,6 +179,51 @@ function MemberColorSection() {
           {colorMut.error instanceof Error ? colorMut.error.message : '색 변경에 실패했습니다.'}
         </Text>
       )}
+    </SettingRow>
+  );
+}
+
+/** [S5 N13] 공유 계좌 사용 알림 토글 + 금액 하한(비우면 모두 알림). */
+function NotificationSection() {
+  const theme = useTheme();
+  const settingsQ = useSettings();
+  const updateMut = useUpdateNotificationSettings();
+  const [minAmountText, setMinAmountText] = useState('');
+  const seededRef = useRef(false);
+
+  useEffect(() => {
+    if (!seededRef.current && settingsQ.data) {
+      setMinAmountText(settingsQ.data.notifyMinAmount != null ? String(settingsQ.data.notifyMinAmount) : '');
+      seededRef.current = true;
+    }
+  }, [settingsQ.data]);
+
+  const notifyOn = settingsQ.data?.notifySharedSpend ?? true;
+
+  const toggle = (next: boolean) => {
+    updateMut.mutate({ notifySharedSpend: next, notifyMinAmount: minAmountText === '' ? null : Number(minAmountText) });
+  };
+
+  const changeMinAmount = (text: string) => {
+    const digits = text.replace(/[^0-9]/g, '');
+    setMinAmountText(digits);
+    updateMut.mutate({ notifySharedSpend: notifyOn, notifyMinAmount: digits === '' ? null : Number(digits) });
+  };
+
+  return (
+    <SettingRow label="알림" help="공유받은 계좌로 가족이 지출하면 알려줘요. 하한을 두면 작은 지출은 알리지 않아요(한도 경고는 항상 와요).">
+      <View style={styles.toggleRow}>
+        <Text style={[styles.label, { color: theme.text }]}>공유 계좌 사용 알림</Text>
+        <Toggle value={notifyOn} onValueChange={toggle} disabled={settingsQ.isLoading || updateMut.isPending} />
+      </View>
+      <TextField
+        label="N원 이상만 알림(비우면 모두)"
+        value={minAmountText}
+        onChangeText={changeMinAmount}
+        keyboardType="number-pad"
+        placeholder="예: 5000"
+        editable={notifyOn}
+      />
     </SettingRow>
   );
 }

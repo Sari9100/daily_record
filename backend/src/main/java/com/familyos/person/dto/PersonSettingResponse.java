@@ -14,6 +14,8 @@ public record PersonSettingResponse(
         ViewMode diaryDefaultView,
         boolean shareLedgerWithParents,
         @Nullable MemberColor memberColor,
-        StatsBasis statsDefaultBasis
+        StatsBasis statsDefaultBasis,
+        boolean notifySharedSpend,
+        @Nullable Long notifyMinAmount
 ) {
 }

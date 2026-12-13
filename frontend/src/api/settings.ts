@@ -16,6 +16,10 @@ export type PersonSetting = {
   memberColor: MemberColor | null;
   /** 통계 기본 기준(S4). 응답은 항상 해석된 값(저장값 없으면 역할 기본값 — 서버가 계산). */
   statsDefaultBasis: StatsBasis;
+  /** [S5] 공유 계좌 사용 알림(SHARED_ACCOUNT_SPEND) 수신 여부. */
+  notifySharedSpend: boolean;
+  /** [S5] 위 알림의 금액 하한(원). null = 하한 없음(모두 알림). */
+  notifyMinAmount: number | null;
 };
 
 const DEFAULT_SETTINGS: PersonSetting = {
@@ -26,6 +30,8 @@ const DEFAULT_SETTINGS: PersonSetting = {
   shareLedgerWithParents: true,
   memberColor: null,
   statsDefaultBasis: 'ACCOUNT_OWNER',
+  notifySharedSpend: true,
+  notifyMinAmount: null,
 };
 
 export function useSettings() {
@@ -64,6 +70,21 @@ export function useUpdateSettings() {
  * null=기본값(자동 배정)으로 초기화. 다른 구성원이 쓰는 색을 고르면 422 `MEMBER_COLOR_TAKEN`
  * (axios 인터셉터가 `error.message`를 서버 한국어 메시지로 바꿔준다).
  */
+/** [S5 N13] 알림 수신 설정, `PUT /me/settings/notifications`. 전체 교체 — notifyMinAmount=null 은 하한 없음. */
+export function useUpdateNotificationSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { notifySharedSpend: boolean; notifyMinAmount: number | null }) => {
+      const res = await api.put<ApiResponse<PersonSetting>>('/me/settings/notifications', body);
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '알림 설정 저장에 실패했습니다.');
+      return res.data.data;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(['settings'], data);
+    },
+  });
+}
+
 export function useUpdateMemberColor() {
   const qc = useQueryClient();
   return useMutation({

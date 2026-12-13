@@ -82,6 +82,7 @@ class TransactionServiceTest {
     @Mock LedgerAccessPolicy policy;
     @Mock TransactionQueryMapper queryMapper;
     @Mock LedgerLimitService limitService;
+    @Mock org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     TransactionService service;
 
@@ -93,7 +94,7 @@ class TransactionServiceTest {
     void setUp() {
         service = new TransactionService(transactionRepository, accountRepository, categoryRepository,
                 collectionRepository, membershipRepository, tagRepository, transactionTagRepository,
-                visibilityGuard, softDeleteSupport, policy, queryMapper, limitService);
+                visibilityGuard, softDeleteSupport, policy, queryMapper, limitService, eventPublisher);
         FamilyContext.set(new AuthUser(ME, 10L, FAMILY_ID, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(DEFAULT_VIEWER);
     }

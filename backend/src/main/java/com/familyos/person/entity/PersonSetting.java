@@ -50,6 +50,14 @@ public class PersonSetting extends BaseEntity {
     @Column(name = "stats_default_basis")
     private @Nullable StatsBasis statsDefaultBasis;
 
+    /** [S5, V12] 공유 계좌 사용 알림(SHARED_ACCOUNT_SPEND) 수신 여부. 기본 켜짐(DB 디폴트 1). */
+    @Column(name = "notify_shared_spend", nullable = false)
+    private boolean notifySharedSpend = true;
+
+    /** [S5, V12] 위 알림의 금액 하한(원) — null이면 하한 없음(모두 알림). LIMIT_* 경고는 이 설정과 무관(N7). */
+    @Column(name = "notify_min_amount")
+    private @Nullable Long notifyMinAmount;
+
     protected PersonSetting() {
     }
 
@@ -116,5 +124,19 @@ public class PersonSetting extends BaseEntity {
 
     public void changeStatsDefaultBasis(@Nullable StatsBasis statsDefaultBasis) {
         this.statsDefaultBasis = statsDefaultBasis;
+    }
+
+    public boolean isNotifySharedSpend() {
+        return notifySharedSpend;
+    }
+
+    public @Nullable Long getNotifyMinAmount() {
+        return notifyMinAmount;
+    }
+
+    /** [S5 N13] PUT /me/settings/notifications — 전체 교체. */
+    public void changeNotificationSettings(boolean notifySharedSpend, @Nullable Long notifyMinAmount) {
+        this.notifySharedSpend = notifySharedSpend;
+        this.notifyMinAmount = notifyMinAmount;
     }
 }

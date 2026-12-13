@@ -11,6 +11,7 @@ import { useQuickAddStore } from '@/store/quickAdd';
 import { useProfileMenuStore } from '@/store/profileMenu';
 import { MemberAvatar } from '@/components/ui/MemberAvatar';
 import { OfflineBanner } from '@/components/ui/OfflineBanner';
+import { NotificationBell } from '@/components/notification/NotificationBell';
 import { QuickAddSheet } from '@/components/QuickAddSheet';
 import { EventCreateSheet } from '@/components/EventCreateSheet';
 import { ProfileMenu } from '@/components/ProfileMenu';
@@ -138,6 +139,10 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
           styles.rail,
           { width: isWide ? 214 : 72, backgroundColor: theme.surface, borderRightColor: theme.grid },
         ]}>
+        {/* [S5 N17] 사이드바·레일 위쪽 벨 — 어느 탭에서든 보인다(모바일 하단 탭에는 두지 않음). */}
+        <View style={styles.bellWrap}>
+          <NotificationBell />
+        </View>
         {isWide ? (
           <Pressable
             accessibilityRole="button"
@@ -195,6 +200,7 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   rail: { height: '100%', borderRightWidth: 1, alignItems: 'stretch', paddingVertical: Spacing.three, gap: Spacing.two },
+  bellWrap: { alignItems: 'center' },
   railItems: { flex: 1, gap: Spacing.one },
   railFooter: { alignItems: 'center', paddingVertical: Spacing.two },
   newButton: {

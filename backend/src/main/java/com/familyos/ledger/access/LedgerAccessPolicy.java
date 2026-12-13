@@ -51,12 +51,31 @@ public class LedgerAccessPolicy {
         this.grantRepository = grantRepository;
     }
 
-    /** 현재 요청 사용자(FamilyContext)의 ViewerContext. 가족 구성원 1회 조회 + 자녀 공개설정(R3) + 내 grant(S3) 조회. */
+    /**
+     * 현재 요청 사용자(FamilyContext)의 ViewerContext. 가족 구성원 1회 조회 + 자녀 공개설정(R3) + 내 grant(S3) 조회.
+     *
+     * <p>{@code isParent}만은 {@link #viewerFor}의 멤버십 스캔 결과가 아니라 {@link AuthUser#isParent()}
+     * (JWT 클레임)를 그대로 쓴다 — 기존 동작을 한 글자도 바꾸지 않기 위해서다(N6 "동작 같음"). 로그인
+     * 중 역할이 바뀌면 새 토큰을 받기 전까지는 이 값이 기준이라는 뜻이고, 이는 S5 이전부터 있던 동작이다.
+     */
     public ViewerContext viewer() {
         AuthUser user = FamilyContext.require();
+        ViewerContext v = viewerFor(user.familyId(), user.personId());
+        return new ViewerContext(v.personId(), v.familyId(), user.isParent(),
+                v.parentPersonIds(), v.childPersonIds(), v.openChildIds(), v.grantsByAccount());
+    }
+
+    /**
+     * [S5, architecture/35 N6] 임의 personId 기준 ViewerContext. {@code FamilyContext}(요청 스레드) 밖 —
+     * 예: 알림 리스너가 "받는 사람" 시점으로 {@code TransactionQueryMapper.findVisibleRow}를 호출할 때 —
+     * 에서도 같은 마스킹·열람 판정을 쓸 수 있게 한다. {@code personId}에는 AuthUser가 없으므로 여기서는
+     * {@code isParent}도 멤버십 스캔(해당 personId가 PARENT 역할 집합에 있는지)으로 판정한다 —
+     * {@link #viewer()}는 그 결과에서 {@code isParent}만 AuthUser 클레임으로 바꿔치기해 돌려준다.
+     */
+    public ViewerContext viewerFor(Long familyId, Long personId) {
         Set<Long> parents = new HashSet<>();
         Set<Long> children = new HashSet<>();
-        for (FamilyMembership m : membershipRepository.findAliveByFamilyIdFetchPerson(user.familyId())) {
+        for (FamilyMembership m : membershipRepository.findAliveByFamilyIdFetchPerson(familyId)) {
             Long pid = m.getPerson().getId();
             if (m.getRole() == FamilyRole.PARENT) {
                 parents.add(pid);
@@ -72,11 +91,12 @@ public class LedgerAccessPolicy {
         Set<Long> open = children.stream().filter(c -> !closed.contains(c)).collect(Collectors.toSet());
 
         Map<Long, ViewerContext.GrantView> grants = new HashMap<>();
-        for (AccountGrant g : grantRepository.findByFamilyIdAndGranteePersonId(user.familyId(), user.personId())) {
+        for (AccountGrant g : grantRepository.findByFamilyIdAndGranteePersonId(familyId, personId)) {
             grants.put(g.getAccountId(), new ViewerContext.GrantView(g.isCanSpend(), g.isCanViewAll()));
         }
 
-        return new ViewerContext(user.personId(), user.familyId(), user.isParent(),
+        boolean isParent = parents.contains(personId);
+        return new ViewerContext(personId, familyId, isParent,
                 Set.copyOf(parents), Set.copyOf(children), Set.copyOf(open), Map.copyOf(grants));
     }
 

@@ -47,7 +47,8 @@ public class PersonSettingService {
         return existing
                 .map(s -> toResponse(s, basis))
                 .orElseGet(() -> new PersonSettingResponse(
-                        DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, true, null, basis));
+                        DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, true, null, basis,
+                        true, null));
     }
 
     @Transactional
@@ -151,6 +152,19 @@ public class PersonSettingService {
                 setting.getDiaryDefaultView(),
                 setting.isShareLedgerWithParents(),
                 setting.getMemberColor(),
-                resolvedBasis);
+                resolvedBasis,
+                setting.isNotifySharedSpend(),
+                setting.getNotifyMinAmount());
+    }
+
+    /** [S5 N13] PUT /api/v1/me/settings/notifications — 전체 교체(null = 하한 없음). */
+    @Transactional
+    public PersonSettingResponse updateNotificationSettings(boolean notifySharedSpend, @Nullable Long notifyMinAmount) {
+        Long personId = FamilyContext.getPersonId();
+        PersonSetting setting = settingRepository.findByPersonId(personId)
+                .orElseGet(() -> new PersonSetting(personId, DetailLevel.FULL));
+        setting.changeNotificationSettings(notifySharedSpend, notifyMinAmount);
+        settingRepository.save(setting); // upsert
+        return toResponse(setting, resolvedBasisOf(setting.getStatsDefaultBasis(), personId));
     }
 }
