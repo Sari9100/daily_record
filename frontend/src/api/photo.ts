@@ -31,8 +31,10 @@ async function sha256Hex(buf: ArrayBuffer): Promise<string> {
 /**
  * 사진 1장 업로드 (웹). presign → 바이너리 PUT → complete. photoHash 중복 시 업로드 생략.
  * `diaryId`가 null이면 기록 없는 사진(이벤트의 "사진만" 추가, A6·X17)으로 올라간다.
+ * [UX-6c P16] `onProgress`(0~1)는 선택 — 바이너리 PUT의 업로드 진행률(웹 XHR)을 알린다.
+ * 중복이라 PUT을 건너뛰면 바로 1을 넘긴다. 기존 두 인자 호출부는 그대로 동작한다.
  */
-export async function uploadPhoto(file: File, diaryId: number | null): Promise<DiaryPhoto> {
+export async function uploadPhoto(file: File, diaryId: number | null, onProgress?: (ratio: number) => void): Promise<DiaryPhoto> {
   if (Platform.OS !== 'web') {
     throw new Error('사진 업로드는 현재 웹에서만 지원됩니다(앱은 추후).');
   }
@@ -54,7 +56,10 @@ export async function uploadPhoto(file: File, diaryId: number | null): Promise<D
     await api.put(`/photos/${data.photoId}/binary`, buf, {
       headers: { 'Content-Type': 'application/octet-stream' },
       transformRequest: [(d) => d],
+      onUploadProgress: onProgress ? (e) => onProgress(e.total ? e.loaded / e.total : 0) : undefined,
     });
+  } else {
+    onProgress?.(1);
   }
   const completeRes = await api.post<ApiResponse<PhotoResponse>>(`/photos/${data.photoId}/complete`, {
     width: null,

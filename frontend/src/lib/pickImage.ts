@@ -15,3 +15,18 @@ export function pickImageWeb(): Promise<File | null> {
     input.click();
   });
 }
+
+/** [UX-6c P12] 웹 파일 선택기로 이미지 여러 장 한 번에 고르기(새 기록의 "＋ 사진"). 네이티브는 빈 배열. */
+export function pickImagesWeb(): Promise<File[]> {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') {
+    return Promise.resolve([]);
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.multiple = true;
+    input.onchange = () => resolve(input.files ? Array.from(input.files) : []);
+    input.click();
+  });
+}

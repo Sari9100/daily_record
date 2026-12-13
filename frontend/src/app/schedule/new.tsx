@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ScheduleForm } from '@/components/ScheduleForm';
-import { SidePanel } from '@/components/ui';
+import { EntryContainer } from '@/components/ledger/EntryContainer';
 import { useCreateSchedule } from '@/api/schedule';
 import type { Schedule } from '@/domain/schedule';
 
@@ -21,7 +21,7 @@ export default function NewScheduleScreen() {
   }
 
   return (
-    <SidePanel title="일정 추가" onClose={() => router.back()}>
+    <EntryContainer title="새 일정" onClose={() => router.back()}>
       <ScheduleForm
         initial={Object.keys(initial).length > 0 ? initial : undefined}
         submitting={createMut.isPending}
@@ -31,6 +31,6 @@ export default function NewScheduleScreen() {
           router.back();
         }}
       />
-    </SidePanel>
+    </EntryContainer>
   );
 }

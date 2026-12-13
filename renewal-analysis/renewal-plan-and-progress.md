@@ -985,3 +985,87 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   `components/standby/*`·`ScheduleForm.tsx`·`DiaryForm.tsx`·`TransactionEntry.tsx`·
   `app/transaction/new.tsx`·`app/(tabs)/ledger.tsx`·`app/(tabs)/index.tsx`·`app/settings.tsx`·
   `api/*`·`constants/theme.ts`·`lib/*`·`package.json`은 diff 0줄. `npx expo lint`는 실행하지 않았다.
+
+---
+
+## 20. UX-6c (일정 작성 H6·기록 작성 "사진 먼저" H7·입력 화면 공통 틀 — 프론트만)
+
+> 근거: `architecture/34_execution_spec_ux6c_entry_forms.md`. 기준 커밋 `a5f57e0`(UX-6b 배포 시점).
+> 범위: 프론트만. 백엔드 변경 없음. **아직 커밋하지 않음**(사용자 지시 — 보고만).
+
+### 20-1. 무엇을 고쳤나
+- **입력 틀 통일(P1)** — `schedule/new`·`schedule/[id]`가 `SidePanel` 직접 호출 대신
+  `components/ledger/EntryContainer`를 가져다 쓰도록, `diary/new`·`diary/[id]`도 같은 컨테이너
+  안에서 그리도록 바꿨다(보기·편집 모두, P18). `app/_layout.tsx`의 `diary/new`·`diary/[id]`
+  옵션을 `schedule/*`와 같은 `transparentModal`+`slide_from_right`+`headerShown:false`로 맞췄다
+  (diary 두 항목만 — 그 밖 0줄).
+- **`ScheduleForm.tsx` H6 재작성** — 제목 → 유형(SegmentedControl, P4) → 시간 카드(종일 토글+
+  `FormCard`/`FormCardSep`, 웹은 `<input type=date/time>`, P5) → 참여자(`MemberChips`, P6: 초기값
+  `subjects ∪ participants`) → (반복, 기존 값 있을 때만 읽기 전용 줄, P8) → 이벤트(`MoreRow` +
+  `CollectionPicker`) → 공개 범위(`VisibilityChips`, P11) → 더 입력(장소·메모, P10) → 고정 저장
+  (`FormFooter`, P3). **저장 본문에 `participantPersonIds`·`subjectPersonIds`(둘 다 선택한 참여자
+  집합, P6)·`recurrenceRule`(`initial?.recurrenceRule ?? null`, P7)을 항상 포함** — 지금까지
+  편집 저장마다 Hermes/Google이 채운 참여자·반복이 지워지던 결함을 고친다.
+- **`DiaryForm.tsx` H7 모양 재작성** — 제목(선택) → 내용 → (편집만) 날짜 → 공개 범위 →
+  더 입력(이벤트·태그, P10) → 고정 저장. 새 prop 3개 모두 선택: `header`(§2.1), `controlledRecordedOn`·
+  `controlledCollectionId`(아래 20-2 참고) — 안 주면(편집 화면 그대로) 100% 기존 동작.
+- **`components/form/*`**(P19, 신규) — `FieldLabel`·`FormCard`(+`FormCardRow`·`FormCardSep`)·
+  `MoreRow`·`DateInput`·`TimeInput`·`VisibilityChips`·`MemberChips`·`FormFooter`.
+- **`components/diary/NewDiaryPhotos.tsx`**(신규) — 3열 격자 하나가 두 단계를 그린다: `uploadStates`가
+  없으면 고르는 중(✕로 빼기 + "＋ 사진", 최대 30장), 있으면 저장 후 업로드 상태(칸마다 진행률/실패
+  + 다시 시도, 목업 `.ov`/`.prog`). 네이티브는 격자 대신 안내 한 줄(P12).
+- **`lib/exifDate.ts`**(신규, P13) — JPEG APP1(Exif)에서 IFD0 → ExifIFD → `DateTimeOriginal`(0x9003),
+  없으면 IFD0 `DateTime`(0x0132)만 읽어 날짜(YYYY-MM-DD)로 돌려준다. 패키지 없이 직접 파싱
+  (`backend/.../PhotoMetaExtractor.java`를 참고해 "날짜만 필요하니 타임존 변환 없이 문자열의
+  날짜 부분만 쓴다"로 단순화). 처음 128KB만 읽고, 어떤 입력에도 예외를 던지지 않는다.
+- **`lib/pickImage.ts`에 `pickImagesWeb()` 추가**(기존 `pickImageWeb` 본문 diff 0) — 웹 파일
+  선택기로 여러 장, 네이티브는 빈 배열.
+- **`api/photo.ts`의 `uploadPhoto`에 선택 인자 `onProgress?`만 추가**(P16) — 바이너리 PUT의
+  axios `onUploadProgress`에서 호출, 중복이라 PUT을 건너뛰면 바로 1. 기존 두 인자 호출부
+  (`PhotoSection.tsx`의 `uploadPhotoToDiary` 래퍼, `QuickAddSheet.tsx`의 "사진만")는 그대로.
+- **`app/diary/new.tsx` 전면 재작성**(P12~P15 전체 오케스트레이션) — 사진 선택(`pickImagesWeb`+
+  `readExifDate`) → 촬영일/이벤트 제안(P14, 아래 배너) → **저장(①`useCreateDiary`로 글 생성) →
+  업로드(②`uploadPhoto(file, diaryId, onProgress)`를 한 장씩, 진행률을 `NewDiaryPhotos`에 반영)**
+  → 전부 성공하면 토스트 "기록을 저장했어요" + `router.back()`(③), 실패가 남으면 화면 유지 +
+  칸별 다시 시도 + "닫기"(④). 사진이 없으면 ①만 하고 바로 닫는다. **`uploadPhoto(_, null)`은 이
+  화면 어디에도 없다** — 기록 없는 사진을 먼저 올려 두는 방식은 쓰지 않는다(P15 핵심).
+
+### 20-2. 임의로 정한 것
+- **DiaryForm에 `header` 하나가 아니라 선택 prop 3개**(§2.1은 "header만 추가 가능"을 권장).
+  P14(촬영일/이벤트 제안)가 "사진을 고른 뒤 날짜·이벤트를 폼에 되돌려 넣고, 그 현재값을 다시
+  배너 조건 판단에 쓰는" **양방향** 상호작용이 꼭 필요한데, `header: ReactNode`는 정적 트리라
+  이 되돌림 통로가 없다. 그렇다고 통째로 `key`를 바꿔 폼을 리마운트하면 이미 입력한 제목·내용이
+  날아간다. 그래서 `controlledRecordedOn`·`controlledCollectionId`(`{value, onChange}` 쌍) 2개를
+  더 추가해 "주면 그 값을 쓰고 안 주면(편집 화면) 지금처럼 내부 상태"로 만들었다 — 편집 화면은
+  이 두 prop을 아예 안 넘기므로 동작이 100% 그대로다.
+- **새 기록(H7)에는 날짜 입력 필드가 없다.** 목업에도 없고(촬영일로 자동/배너로만 정해짐),
+  편집 화면에는 기존 데이터 보존을 위해 날짜 필드를 보인다(`!controlledRecordedOn`일 때만 렌더).
+- **P14 "b+c 동시" 배너**는 두 제안이 같이 뜨면 문구를 한 버튼 쌍(넣기/아니요)으로 합쳤다(목업처럼).
+  두 제안이 서로 다른 시점에 뜨는 드문 경우(예: 사진을 나눠서 두 번 추가)는 배너 두 개가 아니라
+  그 때 살아있는 제안만 한 번에 하나씩 보인다 — 완전히 동시에 발생하는 흔한 경로만 목업과 맞췄다.
+- **삭제 버튼 위치**(§2.2 "실행 세션이 고른다") — 저장 버튼 왼쪽의 텍스트 버튼으로 뒀다
+  (`FormFooter`).
+- **스크롤 밖 고정 저장**은 `position:absolute`(목업 `.fab-bottom`) 대신 `ScrollView(flex:1)` +
+  고정 높이 `FormFooter`를 형제로 두는 flex 레이아웃으로 구현 — 키보드 회피·패딩 계산 없이
+  항상 화면 하단에 붙고, 시각적으로는 "스크롤 밖 고정"과 동일하다.
+
+### 20-3. 검증
+- `npx tsc --noEmit`: 클린(에러 0).
+- ① `ScheduleForm.tsx`의 `build()`가 `allDay`/시각 분기 **이전에** `participantPersonIds`·
+  `subjectPersonIds`·`recurrenceRule`을 베이스 객체에 넣어 모든 저장 경로에서 항상 포함.
+- ② `api/photo.ts` diff가 선택 인자·`onUploadProgress`·중복 시 `onProgress?.(1)` 세 줄뿐 — 기존
+  두 인자 호출부(`PhotoSection`→`uploadPhotoToDiary`, `QuickAddSheet`의 "사진만") grep 확인.
+- ③ `lib/pickImage.ts` diff가 `pickImagesWeb` 추가뿐 — 기존 `pickImageWeb` 본문 0줄.
+- ④ `app/_layout.tsx` diff가 `diary/new`·`diary/[id]` 옵션 2곳뿐.
+- ⑤ `/schedule/new?date=`·`?collectionId=`, `/diary/new?date=`·`?collectionId=`가 각각
+  `initial.startedAt`/`recordedOn`·`collectionId`로 들어감(둘 다 유지).
+- ⑥ `app/diary/new.tsx`의 `handleSubmit`이 `createMut.mutateAsync` 뒤에만 `uploadAll`을 부르고,
+  `uploadPhoto(_, null)` 호출은 전체 파일에 0건(grep 확인).
+- ⑦ `lib/exifDate.ts`의 `readExifDate`가 `looksLikeJpeg` 실패 시 바로 null, 전체가 `try/catch`로
+  감싸여 어떤 예외도 바깥으로 안 나간다.
+- 허용 파일(§3) 밖 변경 없음 — `git status` 기준 수정 파일은 §3 "수정"·"재작성" 목록과 정확히
+  일치(`api/*`는 `photo.ts`만), 금지 목록(`backend/**`·`components/ui/*`·`components/ledger/*`
+  (`EntryContainer` 포함)·`components/calendar/*`·`components/event/*`·`components/home/*`·
+  `components/standby/*`·`PhotoSection.tsx`·`DiaryDetail.tsx`·`CollectionPicker.tsx`·
+  `TagPicker.tsx`·`ChipGroup.tsx`·`QuickAddSheet.tsx`·`app/transaction/*`·`app/(tabs)/*`·
+  `constants/*`·`store/*`·`package.json`)는 diff 0줄. `npx expo lint`는 실행하지 않았다.

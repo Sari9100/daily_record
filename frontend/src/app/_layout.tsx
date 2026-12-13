@@ -100,11 +100,11 @@ function AuthGate() {
       />
       <Stack.Screen
         name="diary/new"
-        options={{ presentation: 'modal', headerShown: true, title: '기록 작성' }}
+        options={{ presentation: 'transparentModal', animation: 'slide_from_right', headerShown: false }}
       />
       <Stack.Screen
         name="diary/[id]"
-        options={{ presentation: 'modal', headerShown: true, title: '기록 편집' }}
+        options={{ presentation: 'transparentModal', animation: 'slide_from_right', headerShown: false }}
       />
       <Stack.Screen name="collections" options={{ headerShown: true, title: '이벤트' }} />
       <Stack.Screen name="collection/[id]" options={{ headerShown: true, title: '이벤트 요약' }} />
