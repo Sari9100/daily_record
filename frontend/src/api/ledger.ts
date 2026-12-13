@@ -81,6 +81,23 @@ export function useStatistics(params: StatisticsParams) {
   });
 }
 
+export type DayExpense = { date: string; expense: number };
+
+/** [R-b V8, UX-6a §1] `GET /transactions/statistics/daily`(최대 62일) — 지출이 있는 날만. */
+async function fetchDailyExpense(from: string, to: string, basis?: StatsBasis): Promise<DayExpense[]> {
+  const res = await api.get<ApiResponse<DayExpense[]>>('/transactions/statistics/daily', { params: { from, to, basis } });
+  return res.data.data ?? [];
+}
+
+/** `from`/`to` 는 로컬 날짜(YYYY-MM-DD). `enabled`가 false면 조회하지 않는다(설정 도착 전 등, Y1). */
+export function useDailyExpense(from: string, to: string, basis: StatsBasis | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['dailyExpense', from, to, basis],
+    queryFn: () => fetchDailyExpense(from, to, basis),
+    enabled,
+  });
+}
+
 async function fetchAccounts(): Promise<Account[]> {
   const res = await api.get<ApiResponse<Account[]>>('/accounts');
   return res.data.data ?? [];
@@ -119,6 +136,7 @@ export function useCreateTransaction() {
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
       qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
+      qc.invalidateQueries({ queryKey: ['dailyExpense'] }); // [UX-6a]
       invalidateCollections(qc); // [UX-5 §1.3]
     },
   });
@@ -142,6 +160,7 @@ export function useUpdateTransaction(id: number) {
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
       qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
+      qc.invalidateQueries({ queryKey: ['dailyExpense'] }); // [UX-6a]
       invalidateCollections(qc); // [UX-5 §1.3]
     },
   });
@@ -157,6 +176,7 @@ export function useDeleteTransaction() {
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
       qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
+      qc.invalidateQueries({ queryKey: ['dailyExpense'] }); // [UX-6a]
       invalidateCollections(qc); // [UX-5 §1.3]
     },
   });
@@ -235,7 +255,8 @@ export function useSetAccountGrant() {
 
 // ---- [S7] 월 한도(architecture/28) ----
 
-async function fetchAccountLimits(accountId: number, month: string): Promise<GrantUsage[]> {
+/** export: UX-6a 홈의 `useQueries` 묶음 조회가 같은 쿼리키·함수를 재사용한다(캐시·무효화 공유). */
+export async function fetchAccountLimits(accountId: number, month: string): Promise<GrantUsage[]> {
   const res = await api.get<ApiResponse<GrantUsage[]>>(`/accounts/${accountId}/limits`, { params: { month } });
   return res.data.data ?? [];
 }

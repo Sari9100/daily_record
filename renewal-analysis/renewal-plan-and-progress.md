@@ -827,3 +827,71 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
 ### 17-4. 이번에 하지 않은 것 (스펙 표 그대로)
 💬 코멘트 배지·탭(UX-9), 🔔 알림 벨(S5 전), 이벤트 검색, 실제 커버 사진(색 그라데이션으로 대체),
 "더 입력"의 커버 사진·공개 범위, 가져오기의 항목별 선택(묶음 단위 체크만).
+
+---
+
+## 18. UX-6a 완료 (2026-12, 홈 요약 카드·로딩 스켈레톤·빈 상태 — 프론트만)
+
+> 근거: `architecture/32_execution_spec_ux6a_home.md`. 기준 커밋 `439dfe2`(UX-5 배포 시점).
+> 범위: 프론트만. 백엔드 변경 없음.
+
+### 18-0. UX-6 분할(분석 세션 결정, 2026-12-13)
+화면 9개를 한 번에 하면 재검증이 어려워 셋으로 나눴다.
+
+| 단계 | 화면 | 상태 |
+|---|---|---|
+| UX-6a | B1(홈 요약 카드)·H1(로딩 스켈레톤)·H2(빈 상태)·G3(홈 데스크톱) | ✅ 이번 완료 |
+| UX-6b | C·G4 캘린더 통합(달력/피드/사진, 레이어·구성원 칩, 날짜 시트·패널, 이벤트 막대) | 다음 단계 |
+| UX-6c | H6 일정 작성, H7 기록 작성(사진 먼저) | 다음 단계 |
+
+홈의 "이번 달 날짜별 타임라인 목록"(UX-5까지 `app/(tabs)/index.tsx`가 보여주던 것)은 이번에
+**요약 카드로 완전히 대체**돼 사라졌다 — UX-6b가 캘린더 탭의 [피드]로 다시 살릴 때까지, 같은 내용은
+가계부 내역·캘린더 일정/기록 세그먼트로 본다.
+
+### 18-1. 무엇을 고쳤나
+- **데이터**(§1) — `api/ledger.ts`에 `useDailyExpense(from, to, basis, enabled)`(R-b V8
+  `/transactions/statistics/daily`) 추가, 거래 생성·수정·삭제 무효화 묶음에 `['dailyExpense']`
+  추가, `fetchAccountLimits`를 export해 홈의 `useQueries` 묶음 조회가 S7 기존 키
+  (`['accountLimits', id, month]`)를 그대로 공유하게 했다.
+- **부품**(신규 `components/home/`) — `HeroCard`(Y1~Y4, 이번 달 지출 히어로 + 둘째 줄 + 가족 공용
+  줄), `useHomeLimits`(Y5·Y6 — 소유 계좌 중 한도 있는 계좌·공유받은 계좌마다 limits 조회를
+  `useQueries`로 묶는 훅), `LimitBanners`(Y5-a, 80%↑ 경고 배너 최대 2개), `SharedLimitCards`(Y6,
+  `LimitMeter` 재사용), `TodayCard`(Y7, 오늘 일정 + 오늘 지출), `OngoingEvents`(Y8, UX-5 `EventCard`
+  재사용), `LastYearCard`(Y10), `RecentPhotosCard`(Y11), `HomeEmpty`(Y13), `SkeletonBlock`(Y12),
+  `CardError`(Y14), `CardHeading`·`useMonthlyStats`(공용 보조).
+- **S4 N1 재발 방지(Y1)** — `api/ledger.ts`의 `useStatistics`는 `enabled`를 받지 않아(§1 범위 밖)
+  `components/home/useMonthlyStats.ts`가 같은 쿼리키(`['statistics', params]`, 가계부와 캐시
+  공유)로 `enabled: basis != null`을 추가해 직접 조회한다 — 설정 도착 전 레거시 요청이 나가지
+  않는다. `HeroCard`와 홈의 H2 판정(Y13)이 이 훅을 같이 쓴다.
+- **`app/(tabs)/index.tsx` 재작성**(얇게) — 레이아웃(Y15, 데스크톱 2단·최대폭 1080)·앱바 제목
+  "안녕하세요/안녕, {이름}"(Y16)·당겨서 새로고침(Y17, 홈이 쓰는 쿼리키 전부 무효화)·H2 판정
+  (Y13, 이번 달 통계·이벤트 목록·오늘 일정 세 조회가 모두 `isSuccess`인 뒤에만)만 맡고, 각 카드는
+  스스로 쿼리한다(독립 로딩·오류, Y12·Y14).
+- **`app/(tabs)/ledger.tsx` §2.3만** — `?seg=stats` 쿼리로 초기 세그먼트를 STATS로(`calendar.tsx`의
+  `view` 쿼리 → `segment` 렌더 중 보정과 같은 패턴). 그 밖 변경 없음.
+- **`components/event/EventCard.tsx`** — `hideExpense?: boolean`(기본 false, 지금 동작 유지) 1개
+  prop만 추가(Y9, 자녀 뷰어 홈 카드에서 지출 숫자를 뺀다).
+
+### 18-2. 실행 세션이 고른 것
+- **이벤트 커버 태그 "진행 중 · D+n"(Y8 설명 중)** — `EventCard`에 허용된 prop이 `hideExpense` 1개
+  뿐이라(§3), 커버 배지에 "진행 중 · " 접두사를 더하는 두 번째 prop은 추가하지 않았다. 홈 카드는
+  어차피 ONGOING만 보여주므로 기존 "D+n"/"오늘 시작" 표기만으로도 의미는 통한다.
+- **"가족 공용" 줄 조건** — Y3 표는 `familyAccountSpending > 0`만 적지만, `StatisticsView.tsx`의
+  같은 줄은 `basis === 'ACCOUNT_OWNER'`도 같이 본다(ACTOR 기준에서는 그 숫자가 의미 없음) — 가계부
+  쪽과 똑같이 `basis === 'ACCOUNT_OWNER' && familyAccountSpending > 0`로 묶었다(Y2와 같은 게이트).
+
+### 18-3. 검증
+- `npx tsc --noEmit`: 클린(에러 0).
+- Y1: `useMonthlyStats.ts:21`, `api/ledger.ts`의 `useDailyExpense` 모두 `enabled` 파라미터로
+  설정 도착 전엔 쏘지 않음.
+- Y5: `useHomeLimits.ts:44`의 쿼리키가 `api/ledger.ts`의 기존 `useAccountLimits` 쿼리키와 동일.
+- Y9: `LimitBanners.tsx:39` CHILD면 null, `OngoingEvents.tsx:33` CHILD면 `hideExpense` true.
+  `HeroCard`의 둘째·공용 줄도 `basis` 뿐 아니라 역할을 직접 확인(리뷰어 지적 반영 — 자녀가 설정에서
+  기준을 ACCOUNT_OWNER로 바꿔도 두 줄이 보이지 않게).
+- Y13: `index.tsx`의 `allLoaded`가 통계·오늘 타임라인·이벤트 목록 세 쿼리의 `isSuccess` 전부.
+- §2.3: `ledger.tsx` diff가 `seg` 쿼리 읽기·초기값·렌더 중 보정 블록뿐(그 외 0줄).
+- 허용 파일(§3) 밖 변경 없음 — 수정 파일은 `api/ledger.ts`·`app/(tabs)/index.tsx`·
+  `app/(tabs)/ledger.tsx`(seg만)·`components/event/EventCard.tsx`(prop 1개) + 신규
+  `components/home/*` 뿐. `backend/**`·`components/ui/*`·`components/calendar/*`·
+  `components/ledger/*`·`screens/*`·`constants/theme.ts`·`lib/*`·`package.json`은 diff 0줄.
+  `npx expo lint`는 실행하지 않았다.

@@ -9,14 +9,31 @@ import { formatWon } from '@/lib/amount';
 import { EventCover } from './EventCover';
 import { formatDday, formatEventPeriod } from './format';
 
-/** 큰 카드(`.ev-card`, §2.1) — 진행 중 묶음에 쓴다. 넓은 화면은 커버를 왼쪽에 가로 배치(G2). */
-export function EventCard({ collection, selected = false, onPress }: { collection: Collection; selected?: boolean; onPress: () => void }) {
+/**
+ * 큰 카드(`.ev-card`, §2.1) — 진행 중 묶음에 쓴다. 넓은 화면은 커버를 왼쪽에 가로 배치(G2).
+ * `hideExpense`(UX-6a Y9) — 자녀 뷰어의 홈 카드에서 지출 숫자를 뺀다. 기본값은 지금 동작(보임).
+ */
+export function EventCard({
+  collection,
+  selected = false,
+  hideExpense = false,
+  onPress,
+}: {
+  collection: Collection;
+  selected?: boolean;
+  hideExpense?: boolean;
+  onPress: () => void;
+}) {
   const theme = useTheme();
   const breakpoint = useBreakpoint();
   const horizontal = breakpoint === 'desktop' || breakpoint === 'wide';
   const dday = formatDday(collection.status, collection.startedAt);
   const period = formatEventPeriod(collection.startedAt, collection.endedAt);
-  const metaLine = [period, `지출 ${formatWon(collection.visibleExpense)}원`, collection.photoCount > 0 ? `사진 ${collection.photoCount}장` : null]
+  const metaLine = [
+    period,
+    hideExpense ? null : `지출 ${formatWon(collection.visibleExpense)}원`,
+    collection.photoCount > 0 ? `사진 ${collection.photoCount}장` : null,
+  ]
     .filter(Boolean)
     .join(' · ');
 

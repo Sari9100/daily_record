@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { addMonths, endOfMonth, format, isToday, isYesterday, parse, parseISO, startOfMonth, subMonths } from 'date-fns';
 import { ko } from 'date-fns/locale';
@@ -99,7 +99,15 @@ export default function LedgerScreen() {
   const breakpoint = useBreakpoint();
   const isDesktopLike = breakpoint === 'desktop' || breakpoint === 'wide';
 
-  const [segment, setSegment] = useState<Segment>('HISTORY');
+  // [UX-6a §2.3] 홈의 "가족 공용 ›" 링크(`/ledger?seg=stats`)가 [통계] 세그먼트를 바로 연다.
+  // `view` 쿼리 → `segment` 동기화와 같은 렌더 중 보정 패턴(`calendar.tsx`).
+  const { seg } = useLocalSearchParams<{ seg?: string }>();
+  const [segment, setSegment] = useState<Segment>(seg === 'stats' ? 'STATS' : 'HISTORY');
+  const [syncedSeg, setSyncedSeg] = useState(seg);
+  if (seg !== syncedSeg) {
+    setSyncedSeg(seg);
+    if (seg === 'stats') setSegment('STATS');
+  }
   const [viewMode, setViewMode] = useViewMode('ledger');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [month, setMonth] = useState(new Date());
