@@ -9,6 +9,8 @@ export type TimelineParams = {
   from?: string;
   /** 기간 끝 YYYY-MM-DD */
   to?: string;
+  /** [R-b §3.1] 이 값이 있으면 date·from·to 는 없어도 된다(그 이벤트에 연결된 전부). */
+  collectionId?: number;
 };
 
 export async function fetchTimeline(params: TimelineParams): Promise<TimelineResponse> {

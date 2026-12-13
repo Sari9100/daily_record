@@ -28,8 +28,11 @@ async function sha256Hex(buf: ArrayBuffer): Promise<string> {
     .join('');
 }
 
-/** 사진 1장을 일기에 첨부 (웹). presign → 바이너리 PUT → complete. photoHash 중복 시 업로드 생략. */
-export async function uploadPhotoToDiary(file: File, diaryId: number): Promise<DiaryPhoto> {
+/**
+ * 사진 1장 업로드 (웹). presign → 바이너리 PUT → complete. photoHash 중복 시 업로드 생략.
+ * `diaryId`가 null이면 기록 없는 사진(이벤트의 "사진만" 추가, A6·X17)으로 올라간다.
+ */
+export async function uploadPhoto(file: File, diaryId: number | null): Promise<DiaryPhoto> {
   if (Platform.OS !== 'web') {
     throw new Error('사진 업로드는 현재 웹에서만 지원됩니다(앱은 추후).');
   }
@@ -60,6 +63,11 @@ export async function uploadPhotoToDiary(file: File, diaryId: number): Promise<D
   const p = completeRes.data.data;
   if (!p) throw new Error('사진 확정에 실패했습니다.');
   return { id: p.id, url: p.url, width: p.width, height: p.height, takenAt: p.takenAt };
+}
+
+/** 기존 호출부(`PhotoSection.tsx`) 호환용 얇은 래퍼. */
+export function uploadPhotoToDiary(file: File, diaryId: number): Promise<DiaryPhoto> {
+  return uploadPhoto(file, diaryId);
 }
 
 export function useDeletePhoto() {

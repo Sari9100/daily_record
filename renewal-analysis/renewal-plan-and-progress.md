@@ -747,3 +747,83 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   `HttpServletRequest` 빈을 못 찾아 컨텍스트 로딩에 실패한다 — 이전 세션들이 문서화한 `TelegramActorResolver`
   선행 결함과 같은 계열(원인이 `integration/**` 안에 있어 이 작업 범위에서 손대지 않는다)이며, 클래스별로
   `--tests`를 지정해 실행하면(이번 작업도 그렇게 검증했다) 영향이 없다.
+
+---
+
+## 17. UX-5 완료 (2026-12, 이벤트 목록·상세 타임라인·만들기+가져오기·"이 이벤트에 추가" — 프론트만)
+
+> 근거: `architecture/31_execution_spec_ux5_events.md`. 기준 커밋 `27c0118`(R-b 배포 시점).
+> 범위: 프론트만. 백엔드·마이그레이션 변경 없음(R-b API로 충분).
+
+### 17-1. 무엇을 고쳤나
+- **데이터**(§1) — `domain/collection.ts`에 `status`·`memberIds`·`guestNames`·`visibleExpense`·
+  `photoCount`·후보/연결 타입 추가. `api/collection.ts`를 `useCollections(filters?)`(무인자 호출
+  유지)·`useCollection(id)`·`useCollectionCandidates`·`useLinkCollectionItems`·무효화 헬퍼
+  `invalidateCollections`로 재작성. `api/timeline.ts`에 `collectionId` 파라미터, `api/photo.ts`의
+  `uploadPhotoToDiary`를 `uploadPhoto(file, diaryId: number|null)`로 일반화(기존 함수는 얇은
+  래퍼로 호출부 무변경). 거래·일정·기록의 생성·수정·삭제(`api/ledger.ts`·`api/schedule.ts`·
+  `api/diary.ts`)와 가계부 일괄 이벤트 연결 성공 시 `invalidateCollections`를 추가로 호출(§1.3).
+  `api/schedule.ts`·`api/diary.ts`에 단건 GET 훅(`useSchedule`·`useDiary`, R-b 신규 엔드포인트)을
+  추가하고 `app/schedule/[id].tsx`·`app/diary/[id].tsx`가 캐시 대신 이것을 쓴다(화면 모양은 그대로,
+  이벤트 타임라인에서 캐시 없이 처음 열어도 동작).
+- **부품**(신규 `components/event/`) — `EventCover`(id%6 그라데이션, 웹은 `backgroundImage` 1곳
+  분기), `EventCard`(큰 카드, 데스크톱은 가로 배치)·`EventMiniCard`(작은 카드, 모바일 2열/데스크톱
+  3열), `EventTimeline`(탭 필터가 같은 타임라인 응답을 거르고, 같은 날 연속 PHOTO를 "사진 n장"
+  묶음으로 합친다. 사진 탭은 PHOTO + 사진이 붙은 DIARY 항목도 포함), `format.ts`(기간·만 단위
+  축약·D-day).
+- **상세**(`EventDetailBody` + `app/collection/[id].tsx`) — 커버·제목·기간·태그·참여자(+게스트
+  칩) → 숫자 카드 4개(일정=summary, 지출/사진=단건 `visibleExpense`/`photoCount`, 글=summary) →
+  안내 줄 → 탭(타임라인/일정/가계부/사진/글) → 타임라인 → "＋ 이 이벤트에 추가". ⋯ 메뉴(수정·기록
+  가져오기·삭제)는 본문이 `forwardRef`로 `openMenu()`를 노출해 호스트(모바일 앱바 `headerRight`,
+  데스크톱 패널 머리줄)가 트리거만 그린다 — 메뉴·시트 로직은 한 곳. 모바일 앱바 제목은
+  `app/_layout.tsx`를 건드리지 않고 화면 안의 `<Stack.Screen options={{title:'이벤트', headerRight}}/>`
+  로 덮어썼다(X21).
+- **만들기·수정**(`EventForm` 공용 폼) — 제목→기간→참여자(가족 전부 기본 선택, X10)+게스트 칩
+  (X11, 30자·공백 거부)→(만들기만) `CandidateImportCard`(X12·X13: 92일 초과 안내, 500개 캡 안내,
+  0건 안내, 묶음 3개 체크)→"더 입력"(설명·태그)→버튼. 날짜는 `ScheduleForm.toIso`와 같은 방식으로
+  기기 로컬 자정/23:59:59 를 `toISOString()`(X15). 수정 PUT은 7필드 항상 전송(X16). 만들기 성공
+  후 연결이 실패하면 이벤트는 유지하고 토스트로만 안내(X14, 부분 연결 없음 — V7 전체 롤백).
+  `EventCreateSheet`는 이 폼(만들기 모드)으로 교체 — 저장 후 항상 `/collection/[id]`로 이동한다.
+- **목록**(`EventsScreen` 재작성) — 상태별 묶음(진행 중=큰 카드 각각, 다가오는/지난/날짜 미정=작은
+  카드 격자, 빈 묶음은 숨김) + 필터 칩(연도·태그·구성원, "전체"로 해제. 연도 목록은 필터 없는
+  목록에서 뽑음). 데스크톱(1024+)은 목록 + 오른쪽 패널 2단, 패널 본문은 `key={selectedId}`로
+  매번 새로 마운트(X19, UX-3 B1 교훈)하고 목록이 바뀌어 선택이 사라지면 해제한다.
+- **＋ 시트**(`QuickAddSheet`·`store/quickAdd.ts`) — `open()` 시그니처는 그대로 두고(= `AppTabBar`가
+  `onPress={openQuickAdd}`로 이벤트 객체를 넘겨도 안전), `collectionId: null`로 열도록 바꿈.
+  새 `openForCollection(id)`를 추가해 이벤트 상세의 "＋ 이 이벤트에 추가"가 쓴다. 시트는 문맥을
+  스토어 `collectionId` → 경로(`/collection/:id`) 순으로 정해(X20) 모바일·데스크톱 모두 같은 문맥을
+  얻는다. 이벤트 문맥에서는 "사진만" 타일(웹만, X17)이 추가돼 `diaryId: null`로 업로드 후
+  `/collections/{id}/items`로 연결하고, `takenAt`이 없으면 토스트로 안내(N2).
+
+### 17-2. 실행 세션이 고른 것(스펙에 여지가 있던 부분)
+- **거래 금액 부호** — `TimelineItem`에 거래유형(EXPENSE/INCOME/TRANSFER)이 없어(R-b API 그대로)
+  수입/지출을 구분할 수 없다. 기존 홈 타임라인(`app/(tabs)/index.tsx`)도 부호 없이 그대로 숫자만
+  보여주던 것과 같은 한계 — 이벤트 타임라인은 목업처럼 `-` 접두사(지출 색)로만 표시한다. 백엔드
+  변경 금지 범위라 이번엔 손대지 않음.
+- **데스크톱에서 "이벤트 탭 링크"로 만들었을 때** — 스펙은 "데스크톱은 이벤트 탭에서 그 이벤트
+  선택"이라 하지만 `EventCreateSheet`(전역 싱글톤)는 `EventsScreen`의 로컬 `selectedId`를 모른다.
+  허용 파일에 두 화면을 잇는 새 스토어가 없어, 만들기는 항상 `/collection/[id]`로 push한다(다른
+  화면에서 만들 때와 동일) — 상세는 똑같이 보이고, 뒤로 가면 2단 목록으로 돌아온다.
+- **"＋ 이 이벤트에 추가" 버튼 위치** — 목업은 모바일에서 화면 아래 고정이지만, `EventDetailBody`가
+  모바일·데스크톱 공용 본문이라 양쪽 다 타임라인 끝(스크롤 안)에 인라인으로 두었다.
+- **사진 탭 중복 노출** — 백엔드가 기록에 붙은 사진을 PHOTO 행(촬영일)과 DIARY 행(기록일) 양쪽에
+  의도적으로 중복 노출하므로(R-a.2), 사진 탭은 PHOTO 타입 + 사진이 있는 DIARY 항목을 그대로 둔다
+  (완전한 중복 제거는 하지 않음 — 스펙 X7 "PHOTO(+기록 사진 썸네일)" 그대로).
+
+### 17-3. 검증
+- `npx tsc --noEmit`: 클린(에러 0).
+- X15: `grep -rn "T00:00:00Z\|T23:59:59Z" frontend/src` 0건.
+- X16: `EventForm.submit`의 `CollectionCreate` 바디에 7필드(name/description/startedAt/endedAt/
+  tagIds/memberIds/guestNames) 항상 포함.
+- X19: `screens/EventsScreen.tsx`의 데스크톱 패널에 `key={selectedId}`, 목록 변경 시 선택 해제 effect.
+- X20: `store/quickAdd.ts`의 `open`은 인자 없음 그대로 + `collectionId: null`, `openForCollection`
+  신설. `QuickAddSheet`의 문맥 결정이 스토어 → 경로 순.
+- §1.3: `api/ledger.ts`·`api/schedule.ts`·`api/diary.ts`에 `invalidateCollections` 호출 확인.
+- 허용 파일(§3) 밖 변경 없음 — `git status` 기준 수정 파일은 §3 "수정" 목록과 정확히 일치, 금지
+  목록(`backend/**`·`components/ui/*`·`components/calendar/*`·`CollectionPicker.tsx`·
+  `ScheduleForm.tsx`·`DiaryForm.tsx`·`TransactionEntry.tsx`·`lib/visibleTo.ts`·`lib/confirm.ts`·
+  `constants/theme.ts`·`package.json`)는 diff 0줄. `npx expo lint`는 실행하지 않았다.
+
+### 17-4. 이번에 하지 않은 것 (스펙 표 그대로)
+💬 코멘트 배지·탭(UX-9), 🔔 알림 벨(S5 전), 이벤트 검색, 실제 커버 사진(색 그라데이션으로 대체),
+"더 입력"의 커버 사진·공개 범위, 가져오기의 항목별 선택(묶음 단위 체크만).

@@ -1,0 +1,279 @@
+import { forwardRef, useImperativeHandle, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useRouter } from 'expo-router';
+import { AxiosError } from 'axios';
+import { Ionicons } from '@expo/vector-icons';
+import { format, parseISO } from 'date-fns';
+
+import { BottomSheetModal, Button, EmptyState, ListRow, MemberAvatar } from '@/components/ui';
+import { Radius, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { useCollection, useCollectionSummary, useDeleteCollection, useLinkCollectionItems } from '@/api/collection';
+import { useTimeline } from '@/api/timeline';
+import { useTransactions } from '@/api/ledger';
+import { useQuickAddStore } from '@/store/quickAdd';
+import { useToastStore } from '@/store/toast';
+import { confirmAsync } from '@/lib/confirm';
+import type { TimelineItem } from '@/domain/types';
+import { CandidateImportCard, type CandidateSelection } from './CandidateImportCard';
+import { EventCover } from './EventCover';
+import { EventForm } from './EventForm';
+import { EventTimeline, type EventTimelineFilter, type TransactionMeta } from './EventTimeline';
+import { formatEventPeriod, formatWonShort } from './format';
+
+export type EventDetailBodyHandle = { openMenu: () => void };
+
+const TABS: { value: EventTimelineFilter; label: string }[] = [
+  { value: 'ALL', label: '타임라인' },
+  { value: 'SCHEDULE', label: '일정' },
+  { value: 'TRANSACTION', label: '가계부' },
+  { value: 'PHOTO', label: '사진' },
+  { value: 'DIARY', label: '글' },
+];
+
+const EMPTY_SELECTION: CandidateSelection = { transactionIds: [], diaryIds: [], photoIds: [], count: 0 };
+
+function StatCard({ label, value }: { label: string; value: string }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.statCard, { backgroundColor: theme.surface, borderColor: theme.ring }]}>
+      <Text style={[styles.statLabel, { color: theme.textSecondary }]}>{label}</Text>
+      <Text style={[styles.statValue, { color: theme.text }]}>{value}</Text>
+    </View>
+  );
+}
+
+/**
+ * 이벤트 상세 본문(§2.3). `app/collection/[id].tsx`(모바일 전체 화면)와 이벤트 탭 데스크톱 2단 패널이
+ * 같이 쓴다. ⋯ 메뉴의 트리거(버튼)는 호스트의 외부 헤더에 있으므로, `ref.openMenu()`로 열어준다(X21).
+ */
+export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; onClose: () => void }>(
+  function EventDetailBody({ id, onClose }, ref) {
+    const theme = useTheme();
+    const router = useRouter();
+    const { height } = useWindowDimensions();
+    const openForCollection = useQuickAddStore((s) => s.openForCollection);
+    const showToast = useToastStore((s) => s.showToast);
+
+    const collectionQ = useCollection(id);
+    const summaryQ = useCollectionSummary(id);
+    const timelineQ = useTimeline(useMemo(() => ({ collectionId: id }), [id]));
+    // [problems/27 B1] 타임라인 응답에는 거래유형이 없다 — 옛 상세 화면이 쓰던 조회로 유형·제목을 보강한다.
+    const transactionsQ = useTransactions(useMemo(() => ({ collectionId: id, page: 0, size: 200 }), [id]));
+    const deleteMut = useDeleteCollection();
+    const linkMut = useLinkCollectionItems();
+
+    const transactionMeta = useMemo(() => {
+      const map = new Map<number, TransactionMeta>();
+      for (const t of transactionsQ.data?.content ?? []) {
+        if (!t.transactionType) continue; // 마스킹 행 — 유형을 알 수 없다.
+        map.set(t.id, { type: t.transactionType, label: t.memo || t.category?.name || null });
+      }
+      return map;
+    }, [transactionsQ.data]);
+
+    const [tab, setTab] = useState<EventTimelineFilter>('ALL');
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [editOpen, setEditOpen] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
+    const [importSelection, setImportSelection] = useState<CandidateSelection>(EMPTY_SELECTION);
+
+    useImperativeHandle(ref, () => ({ openMenu: () => setMenuOpen(true) }));
+
+    const openItem = (item: TimelineItem) => {
+      if (item.type === 'TRANSACTION') router.push({ pathname: '/transaction/[id]', params: { id: item.id } });
+      else if (item.type === 'SCHEDULE') router.push({ pathname: '/schedule/[id]', params: { id: item.id } });
+      else if (item.type === 'DIARY') router.push({ pathname: '/diary/[id]', params: { id: item.id } });
+    };
+
+    if (collectionQ.isLoading && !collectionQ.data) {
+      return (
+        <View style={styles.center}>
+          <ActivityIndicator />
+        </View>
+      );
+    }
+
+    if (!collectionQ.data) {
+      const status = collectionQ.error instanceof AxiosError ? collectionQ.error.response?.status : undefined;
+      return <EmptyState text={status === 404 ? '이벤트를 찾을 수 없어요.' : '이벤트를 불러오지 못했습니다.'} />;
+    }
+
+    const collection = collectionQ.data;
+    const summary = summaryQ.data;
+    const days = timelineQ.data?.days ?? [];
+    const period = formatEventPeriod(collection.startedAt, collection.endedAt);
+    const headLine = [period, collection.tags.length > 0 ? collection.tags.map((t) => `#${t}`).join(' ') : null]
+      .filter(Boolean)
+      .join(' · ');
+
+    // X18: 사진 탭에서 단건 photoCount(= collection.photoCount) 가 보이는 PHOTO 항목 수보다 크면 안내.
+    const visiblePhotoCount = days.reduce((sum, d) => sum + d.items.filter((i) => i.type === 'PHOTO').length, 0);
+    const hiddenPhotoCount = Math.max(0, collection.photoCount - visiblePhotoCount);
+
+    const importFrom = collection.startedAt ? format(parseISO(collection.startedAt), 'yyyy-MM-dd') : null;
+    const importTo = collection.endedAt ? format(parseISO(collection.endedAt), 'yyyy-MM-dd') : importFrom;
+
+    const remove = async () => {
+      setMenuOpen(false);
+      if (await confirmAsync(`'${collection.name}' 이벤트를 삭제할까요? (연결된 항목은 유지됩니다)`)) {
+        await deleteMut.mutateAsync(collection.id);
+        onClose();
+      }
+    };
+
+    const runImport = async () => {
+      try {
+        await linkMut.mutateAsync({
+          id: collection.id,
+          body: {
+            transactionIds: importSelection.transactionIds,
+            diaryIds: importSelection.diaryIds,
+            photoIds: importSelection.photoIds,
+          },
+        });
+        setImportOpen(false);
+        showToast({ message: `${importSelection.count}개를 가져왔어요.` });
+      } catch (e) {
+        showToast({ message: e instanceof Error ? e.message : '가져오기에 실패했습니다.' });
+      }
+    };
+
+    return (
+      <>
+        <ScrollView contentContainerStyle={styles.container}>
+          <EventCover id={collection.id} height={150} radius={Radius.lg} />
+          <Text style={[styles.title, { color: theme.text }]}>{collection.name}</Text>
+          {headLine && <Text style={[styles.sub, { color: theme.textSecondary }]}>{headLine}</Text>}
+
+          {(collection.memberIds.length > 0 || collection.guestNames.length > 0) && (
+            <View style={styles.avatarRow}>
+              {collection.memberIds.map((pid) => (
+                <MemberAvatar key={pid} personId={pid} size="sm" />
+              ))}
+              {collection.guestNames.map((g) => (
+                <View key={g} style={[styles.guestChip, { backgroundColor: theme.grid }]}>
+                  <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{g}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          <View style={styles.statRow}>
+            <StatCard label="일정" value={summary ? String(summary.scheduleCount) : '-'} />
+            <StatCard label="지출" value={formatWonShort(collection.visibleExpense)} />
+            <StatCard label="사진" value={String(collection.photoCount)} />
+            <StatCard label="글" value={summary ? String(summary.diaryCount) : '-'} />
+          </View>
+          <Text style={[styles.noteLine, { color: theme.textSecondary }]}>ⓘ 내가 볼 수 있는 지출만 합산돼요.</Text>
+
+          <View style={[styles.tabs, { borderBottomColor: theme.grid }]}>
+            {TABS.map((t) => {
+              const active = tab === t.value;
+              return (
+                <Pressable key={t.value} onPress={() => setTab(t.value)} style={styles.tabItem}>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      { color: active ? theme.text : theme.textSecondary, fontWeight: active ? '700' : '400' },
+                      active && { borderBottomColor: theme.primary, borderBottomWidth: 2 },
+                    ]}>
+                    {t.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {timelineQ.isLoading ? (
+            <ActivityIndicator style={styles.timelineLoading} />
+          ) : days.length === 0 ? (
+            <View style={styles.emptyTimeline}>
+              <Text style={{ color: theme.textSecondary, fontSize: 14, textAlign: 'center' }}>아직 연결된 기록이 없어요.</Text>
+              {collection.startedAt && (
+                <Button label="기록 가져오기" variant="outline" size="sm" onPress={() => setImportOpen(true)} style={styles.emptyImportBtn} />
+              )}
+            </View>
+          ) : (
+            <EventTimeline days={days} filter={tab} onOpenItem={openItem} transactionMeta={transactionMeta} />
+          )}
+
+          {tab === 'PHOTO' && hiddenPhotoCount > 0 && (
+            <Text style={[styles.noteLine, { color: theme.textSecondary }]}>촬영 시각이 없는 사진 {hiddenPhotoCount}장은 여기에 보이지 않아요.</Text>
+          )}
+
+          <Button label="＋ 이 이벤트에 추가" onPress={() => openForCollection(collection.id)} style={styles.addButton} />
+        </ScrollView>
+
+        <BottomSheetModal visible={menuOpen} onClose={() => setMenuOpen(false)} title="이벤트">
+          <ListRow
+            title="수정"
+            leading={<Ionicons name="pencil-outline" size={18} color={theme.textSecondary} />}
+            onPress={() => {
+              setMenuOpen(false);
+              setEditOpen(true);
+            }}
+          />
+          <ListRow
+            title="기록 가져오기"
+            subtitle={!collection.startedAt ? '기간을 먼저 정하세요' : undefined}
+            leading={<Ionicons name="download-outline" size={18} color={collection.startedAt ? theme.textSecondary : theme.textMuted} />}
+            disabled={!collection.startedAt}
+            onPress={() => {
+              setMenuOpen(false);
+              setImportOpen(true);
+            }}
+          />
+          <ListRow title="삭제" leading={<Ionicons name="trash-outline" size={18} color={theme.danger} />} onPress={remove} />
+        </BottomSheetModal>
+
+        <BottomSheetModal visible={editOpen} onClose={() => setEditOpen(false)} title="이벤트 수정">
+          <ScrollView style={{ maxHeight: height * 0.7 }} keyboardShouldPersistTaps="handled">
+            {editOpen && (
+              <EventForm mode="edit" initial={collection} onCancel={() => setEditOpen(false)} onSaved={() => setEditOpen(false)} />
+            )}
+          </ScrollView>
+        </BottomSheetModal>
+
+        <BottomSheetModal visible={importOpen} onClose={() => setImportOpen(false)} title="기록 가져오기">
+          <ScrollView style={{ maxHeight: height * 0.7 }} keyboardShouldPersistTaps="handled">
+            {importOpen && (
+              <>
+                <CandidateImportCard from={importFrom} to={importTo} onSelectionChange={setImportSelection} />
+                <Button
+                  label={importSelection.count > 0 ? `${importSelection.count}개 가져오기` : '가져오기'}
+                  onPress={runImport}
+                  disabled={importSelection.count === 0 || linkMut.isPending}
+                  loading={linkMut.isPending}
+                  style={styles.importButton}
+                />
+              </>
+            )}
+          </ScrollView>
+        </BottomSheetModal>
+      </>
+    );
+  },
+);
+
+const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 60 },
+  container: { padding: Spacing.three, gap: Spacing.two },
+  title: { fontSize: 24, fontWeight: '700', marginTop: Spacing.two },
+  sub: { fontSize: 13 },
+  avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: Spacing.two, flexWrap: 'wrap' },
+  guestChip: { paddingHorizontal: 8, height: 22, borderRadius: 11, justifyContent: 'center' },
+  statRow: { flexDirection: 'row', gap: 6, marginTop: Spacing.three },
+  statCard: { flex: 1, borderWidth: 1, borderRadius: Radius.md, padding: 8, alignItems: 'center', gap: 2 },
+  statLabel: { fontSize: 11 },
+  statValue: { fontSize: 16, fontWeight: '700' },
+  noteLine: { fontSize: 12, marginTop: 6 },
+  tabs: { flexDirection: 'row', gap: 18, marginTop: Spacing.three, borderBottomWidth: 1 },
+  tabItem: { paddingVertical: 8 },
+  tabLabel: { fontSize: 14 },
+  timelineLoading: { marginTop: Spacing.four },
+  emptyTimeline: { alignItems: 'center', paddingVertical: Spacing.four, gap: Spacing.two },
+  emptyImportBtn: { marginTop: Spacing.one },
+  addButton: { marginTop: Spacing.four },
+  importButton: { marginTop: Spacing.three },
+});

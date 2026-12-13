@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { invalidateCollections } from './collection';
 import type { ApiResponse, PageResponse } from '@/domain/types';
 import type {
   Account,
@@ -118,6 +119,7 @@ export function useCreateTransaction() {
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
       qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
+      invalidateCollections(qc); // [UX-5 §1.3]
     },
   });
 }
@@ -140,6 +142,7 @@ export function useUpdateTransaction(id: number) {
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
       qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
+      invalidateCollections(qc); // [UX-5 §1.3]
     },
   });
 }
@@ -154,6 +157,7 @@ export function useDeleteTransaction() {
       qc.invalidateQueries({ queryKey: ['timeline'] });
       qc.invalidateQueries({ queryKey: ['accountLimits'] }); // [S7]
       qc.invalidateQueries({ queryKey: ['accountSpending'] }); // [UX-4]
+      invalidateCollections(qc); // [UX-5 §1.3]
     },
   });
 }
@@ -170,7 +174,7 @@ export function useLinkTransactionsToCollection() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['transactions'] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
-      qc.invalidateQueries({ queryKey: ['collection-summary'] });
+      invalidateCollections(qc); // [UX-5 §1.3] — collection-summary 포함
     },
   });
 }

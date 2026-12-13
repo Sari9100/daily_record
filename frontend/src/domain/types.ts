@@ -89,6 +89,8 @@ export type TimelineItem = {
   photoCount?: number | null;
   /** DIARY 항목의 사진 최대 4장(촬영일 오름차순, null은 뒤). 그 외 null. */
   photos?: { id: number; url: string; takenAt: string | null }[] | null;
+  /** [R-b V9] 작성자 Person.id. 거래·기록 행 옆 아바타에 쓴다. */
+  createdBy?: number | null;
 };
 
 export type TimelineDay = {

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { invalidateCollections } from './collection';
 import type { ApiResponse } from '@/domain/types';
 import type { FamilyMember, Schedule, ScheduleCreate, ScheduleType } from '@/domain/schedule';
 
@@ -32,7 +33,7 @@ export function useSchedules(
   });
 }
 
-/** 단건 GET 엔드포인트가 없어 목록 캐시에서 일정을 찾아 편집 prefill. */
+/** 목록 캐시에서 일정을 찾아 편집 prefill(단건 GET 도착 전 초기값으로도 쓴다). */
 export function useCachedSchedule(id: number): Schedule | undefined {
   const qc = useQueryClient();
   const queries = qc.getQueriesData<Schedule[]>({ queryKey: ['schedules'] });
@@ -43,9 +44,27 @@ export function useCachedSchedule(id: number): Schedule | undefined {
   return undefined;
 }
 
+/** [R-b, §2.8] 단건 — `GET /schedules/{id}`. 목록 캐시에 없어도(이벤트 타임라인에서 처음 열 때) 동작한다. */
+export function useSchedule(id: number) {
+  const cached = useCachedSchedule(id);
+  return useQuery({
+    queryKey: ['schedule', id],
+    queryFn: async () => {
+      const res = await api.get<ApiResponse<Schedule>>(`/schedules/${id}`);
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '일정을 불러오지 못했습니다.');
+      return res.data.data;
+    },
+    initialData: cached,
+    enabled: Number.isFinite(id),
+    retry: false,
+  });
+}
+
 function invalidate(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['schedules'] });
+  qc.invalidateQueries({ queryKey: ['schedule'] });
   qc.invalidateQueries({ queryKey: ['timeline'] });
+  invalidateCollections(qc); // [UX-5 §1.3]
 }
 
 export function useCreateSchedule() {

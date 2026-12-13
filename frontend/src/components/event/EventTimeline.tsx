@@ -1,0 +1,197 @@
+import { Fragment } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { format, parse } from 'date-fns';
+import { ko } from 'date-fns/locale';
+
+import { MemberAvatar } from '@/components/ui';
+import { Radius, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { mediaUrl } from '@/domain/config';
+import type { TransactionType } from '@/domain/ledger';
+import type { TimelineDay, TimelineItem, TimelineItemType } from '@/domain/types';
+import { formatWon } from '@/lib/amount';
+
+export type EventTimelineFilter = 'ALL' | TimelineItemType;
+
+/**
+ * [problems/27 B1] 타임라인 응답(`TimelineItem`)에는 거래유형이 없다(백엔드 `TimelineRow`에 없음) —
+ * 호출부가 이벤트에 연결된 거래 목록(`useTransactions`)을 따로 조회해 id → 유형·제목(메모/카테고리)을
+ * 맞춰 넘긴다. 맵에 없는 id(드묾 — 타임라인엔 마스킹 행이 없다)는 유형을 모르는 것으로 처리한다.
+ */
+export type TransactionMeta = { type: TransactionType; label: string | null };
+
+type Row = { kind: 'ITEM'; item: TimelineItem } | { kind: 'PHOTO_GROUP'; items: TimelineItem[] };
+
+const ICON: Record<TimelineItemType, keyof typeof Ionicons.glyphMap> = {
+  SCHEDULE: 'calendar-outline',
+  TRANSACTION: 'cash-outline',
+  DIARY: 'document-text-outline',
+  PHOTO: 'image-outline',
+};
+
+function dayLabel(dateKey: string): string {
+  const d = parse(dateKey, 'yyyy-MM-dd', new Date());
+  return format(d, 'M월 d일 (E)', { locale: ko });
+}
+
+/**
+ * X7 탭 필터 + X8 같은 날 연속 PHOTO 묶기. 사진 탭은 PHOTO 타입 + 사진이 붙은 DIARY 항목도 포함한다
+ * (백엔드가 기록에 붙은 사진을 DIARY 항목의 썸네일로도 중복 노출하는 것과 같은 설계, R-a.2).
+ */
+function buildRows(items: TimelineItem[], filter: EventTimelineFilter): Row[] {
+  const filtered =
+    filter === 'ALL'
+      ? items
+      : filter === 'PHOTO'
+        ? items.filter((i) => i.type === 'PHOTO' || (i.type === 'DIARY' && (i.photoCount ?? 0) > 0))
+        : items.filter((i) => i.type === filter);
+
+  const rows: Row[] = [];
+  for (const item of filtered) {
+    if (item.type === 'PHOTO') {
+      const last = rows[rows.length - 1];
+      if (last?.kind === 'PHOTO_GROUP') {
+        last.items.push(item);
+        continue;
+      }
+      rows.push({ kind: 'PHOTO_GROUP', items: [item] });
+      continue;
+    }
+    rows.push({ kind: 'ITEM', item });
+  }
+  return rows;
+}
+
+function PhotoThumbs({ urls }: { urls: string[] }) {
+  const theme = useTheme();
+  return (
+    <View style={styles.photoRow}>
+      {urls.slice(0, 4).map((url, i) => (
+        <Image key={i} source={{ uri: mediaUrl(url) }} style={[styles.photoThumb, { backgroundColor: theme.grid }]} resizeMode="cover" />
+      ))}
+    </View>
+  );
+}
+
+/** [B1] 지출→'-'+danger, 수입→'+'+success, 이체·유형 모름→부호 없이 textSecondary. */
+function amountStyle(meta: TransactionMeta | undefined, theme: ReturnType<typeof useTheme>): { prefix: string; color: string } {
+  if (meta?.type === 'EXPENSE') return { prefix: '-', color: theme.danger };
+  if (meta?.type === 'INCOME') return { prefix: '+', color: theme.success };
+  return { prefix: '', color: theme.textSecondary };
+}
+
+function ItemRow({ item, onPress, transactionMeta }: { item: TimelineItem; onPress: () => void; transactionMeta: Map<number, TransactionMeta> }) {
+  const theme = useTheme();
+  const pressable = item.type !== 'PHOTO';
+  const diaryPhotoUrls = item.type === 'DIARY' ? (item.photos ?? []).map((p) => p.url) : [];
+  const meta = item.type === 'TRANSACTION' ? transactionMeta.get(item.id) : undefined;
+  const amount = item.type === 'TRANSACTION' && item.amount != null ? amountStyle(meta, theme) : null;
+
+  const title =
+    item.type === 'DIARY'
+      ? `"${item.title ?? '비공개'}"`
+      : item.type === 'TRANSACTION'
+        ? item.title ?? meta?.label ?? '거래' // [B1] 타임라인엔 마스킹 행이 없다 — null은 "메모 없음"일 뿐.
+        : item.title ?? '(비공개)';
+
+  const content = (
+    <View style={styles.row}>
+      <Text style={[styles.time, { color: theme.textSecondary }]}>{item.time ?? ''}</Text>
+      <View style={[styles.kindBox, { backgroundColor: theme.grid }]}>
+        <Ionicons name={ICON[item.type]} size={14} color={theme.textSecondary} />
+      </View>
+      <View style={styles.grow}>
+        <View style={styles.titleLine}>
+          <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
+            {title}
+          </Text>
+          {(item.type === 'TRANSACTION' || item.type === 'DIARY') && item.createdBy != null && (
+            <MemberAvatar personId={item.createdBy} size="sm" />
+          )}
+        </View>
+        {diaryPhotoUrls.length > 0 && <PhotoThumbs urls={diaryPhotoUrls} />}
+      </View>
+      {amount && (
+        <Text style={[styles.amount, { color: amount.color }]}>
+          {amount.prefix}
+          {formatWon(item.amount as number)}
+        </Text>
+      )}
+    </View>
+  );
+
+  if (!pressable) return content;
+  return <Pressable onPress={onPress}>{content}</Pressable>;
+}
+
+function PhotoGroupRow({ items }: { items: TimelineItem[] }) {
+  const theme = useTheme();
+  const urls = items.map((i) => i.thumbnailUrl).filter((u): u is string => !!u);
+  return (
+    <View style={styles.row}>
+      <Text style={styles.time} />
+      <View style={[styles.kindBox, { backgroundColor: theme.grid }]}>
+        <Ionicons name={ICON.PHOTO} size={14} color={theme.textSecondary} />
+      </View>
+      <View style={styles.grow}>
+        <Text style={[styles.title, { color: theme.textSecondary }]}>사진 {items.length}장</Text>
+        <PhotoThumbs urls={urls} />
+      </View>
+    </View>
+  );
+}
+
+/** X7·X8 — 날짜별 통합 타임라인(오래된 순, 서버 응답 순서 그대로). */
+export function EventTimeline({
+  days,
+  filter,
+  onOpenItem,
+  transactionMeta,
+}: {
+  days: TimelineDay[];
+  filter: EventTimelineFilter;
+  onOpenItem: (item: TimelineItem) => void;
+  /** [B1] id → 거래유형·제목 보강(§2.3 EventDetailBody가 `useTransactions`로 만든다). */
+  transactionMeta: Map<number, TransactionMeta>;
+}) {
+  const theme = useTheme();
+  const visibleDays = days
+    .map((d) => ({ date: d.date, rows: buildRows(d.items, filter) }))
+    .filter((d) => d.rows.length > 0);
+
+  return (
+    <View>
+      {visibleDays.map((d) => (
+        <Fragment key={d.date}>
+          <Text style={[styles.dayHeader, { color: theme.text }]}>{dayLabel(d.date)}</Text>
+          {d.rows.map((row, i) =>
+            row.kind === 'PHOTO_GROUP' ? (
+              <PhotoGroupRow key={`photo-${i}`} items={row.items} />
+            ) : (
+              <ItemRow
+                key={`${row.item.type}-${row.item.id}`}
+                item={row.item}
+                onPress={() => onOpenItem(row.item)}
+                transactionMeta={transactionMeta}
+              />
+            ),
+          )}
+        </Fragment>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  dayHeader: { fontSize: 13, fontWeight: '700', marginTop: Spacing.four, marginBottom: 6 },
+  row: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingVertical: 7 },
+  time: { width: 42, fontSize: 12, paddingTop: 2 },
+  kindBox: { width: 26, height: 26, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },
+  grow: { flex: 1, minWidth: 0, gap: 4 },
+  titleLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  title: { flex: 1, fontSize: 15 },
+  amount: { fontSize: 14, fontWeight: '700' },
+  photoRow: { flexDirection: 'row', gap: 6 },
+  photoThumb: { width: 44, height: 44, borderRadius: Radius.sm },
+});

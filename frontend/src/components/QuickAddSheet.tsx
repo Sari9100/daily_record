@@ -1,22 +1,29 @@
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 
+import { formatEventPeriod } from '@/components/event/format';
 import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useQuickAddStore } from '@/store/quickAdd';
 import { useEventCreateStore } from '@/store/eventCreate';
-import { useCachedCollection } from '@/api/collection';
+import { useToastStore } from '@/store/toast';
+import { useCollection, useLinkCollectionItems } from '@/api/collection';
+import { uploadPhoto } from '@/api/photo';
+import { pickImageWeb } from '@/lib/pickImage';
 import { getLastQuickAdd, setLastQuickAdd, type QuickAddKind } from '@/lib/prefs';
 
-type Tile = { key: QuickAddKind; label: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap };
+type TileKey = QuickAddKind | 'PHOTO_ONLY';
+type Tile = { key: TileKey; label: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap };
 
 const EXPENSE: Tile = { key: 'EXPENSE', label: '지출', subtitle: '금액 · 계좌', icon: 'cash-outline' };
 const SCHEDULE: Tile = { key: 'SCHEDULE', label: '일정', subtitle: '날짜 · 참여자', icon: 'calendar-outline' };
 const DIARY: Tile = { key: 'DIARY', label: '기록', subtitle: '사진 · 글', icon: 'image-outline' };
 const EVENT: Tile = { key: 'EVENT', label: '이벤트', subtitle: '여행·행사 묶기', icon: 'sparkles-outline' };
+/** [X17] 웹에서만 — 이벤트 문맥 타일 줄 끝에만 붙는다(§2.6). */
+const PHOTO_ONLY: Tile = { key: 'PHOTO_ONLY', label: '사진만', subtitle: '갤러리에서 고르기', icon: 'images-outline' };
 
 const ROUTE: Record<'EXPENSE' | 'SCHEDULE' | 'DIARY', string> = {
   EXPENSE: '/transaction/new',
@@ -24,14 +31,16 @@ const ROUTE: Record<'EXPENSE' | 'SCHEDULE' | 'DIARY', string> = {
   DIARY: '/diary/new',
 };
 
-type Context = { title: string; tiles: Tile[]; collectionId?: number };
+type Context = { title: string; tiles: Tile[] };
 
-/** 현재 위치에 따라 맨 앞 타일을 정한다(13번 §5.3, 18번 §2.5). */
-function resolveContext(pathname: string, view: string | undefined): Context {
-  const collectionMatch = pathname.match(/^\/collection\/(\d+)/);
-  if (collectionMatch) {
-    // 이벤트 상세: 지출·일정·기록(이벤트 타일 없음), ?collectionId= 자동 채움.
-    return { title: '이 이벤트에 추가', tiles: [EXPENSE, SCHEDULE, DIARY], collectionId: Number(collectionMatch[1]) };
+/**
+ * 현재 위치에 따라 맨 앞 타일을 정한다(13번 §5.3, 18번 §2.5). `collectionId`가 있으면(§2.6, X20)
+ * 이벤트 문맥 전용 타일 줄 — "이벤트 만들기" 타일 없음, 웹은 "사진만"(X17)이 줄 끝에 붙는다.
+ */
+function resolveContext(pathname: string, view: string | undefined, collectionId: number | null): Context {
+  if (collectionId != null) {
+    const tiles = Platform.OS === 'web' ? [EXPENSE, SCHEDULE, DIARY, PHOTO_ONLY] : [EXPENSE, SCHEDULE, DIARY];
+    return { title: '이 이벤트에 추가', tiles };
   }
   if (pathname.startsWith('/ledger')) {
     return { title: '빠른 추가', tiles: [EXPENSE, SCHEDULE, DIARY, EVENT] };
@@ -49,29 +58,64 @@ function resolveContext(pathname: string, view: string | undefined): Context {
   return { title: '빠른 추가', tiles };
 }
 
-/** ＋ 빠른 추가 시트(A5·A6, 18번 §2.5). 셸에 한 번만 렌더한다. */
+/** ＋ 빠른 추가 시트(A5·A6, 18번 §2.5, UX-5 X20). 셸에 한 번만 렌더한다. */
 export function QuickAddSheet() {
   const theme = useTheme();
   const router = useRouter();
   const pathname = usePathname();
   const params = useGlobalSearchParams<{ view?: string }>();
   const visible = useQuickAddStore((s) => s.visible);
+  const storeCollectionId = useQuickAddStore((s) => s.collectionId);
   const close = useQuickAddStore((s) => s.close);
   const openEventCreate = useEventCreateStore((s) => s.open);
+  const showToast = useToastStore((s) => s.showToast);
+  const linkMut = useLinkCollectionItems();
 
-  const { title, tiles, collectionId } = useMemo(
-    () => resolveContext(pathname, params.view),
-    [pathname, params.view],
+  // X20: 문맥 우선순위 — 스토어 collectionId(이벤트 상세의 "＋ 이 이벤트에 추가") → 경로(`/collection/:id`,
+  // 모바일·태블릿 전체화면). 데스크톱 2단은 경로가 `/events`라 스토어가 있어야만 문맥을 알 수 있다.
+  const pathMatch = pathname.match(/^\/collection\/(\d+)/);
+  const collectionId = storeCollectionId ?? (pathMatch ? Number(pathMatch[1]) : null);
+  const collectionQ = useCollection(collectionId ?? -1);
+
+  const { title, tiles } = useMemo(
+    () => resolveContext(pathname, params.view, collectionId),
+    [pathname, params.view, collectionId],
   );
-  const collection = useCachedCollection(collectionId ?? -1);
-  const heading = collectionId != null ? `${collection?.name ?? '이벤트'}에 추가` : title;
+
+  const eventPeriod = collectionQ.data ? formatEventPeriod(collectionQ.data.startedAt, collectionQ.data.endedAt) : null;
+  const heading = collectionId != null ? `${collectionQ.data?.name ?? '이벤트'}에 추가` : title;
+  const guidance =
+    collectionId != null
+      ? `이벤트가 자동으로 연결돼요.${eventPeriod ? ` 날짜는 ${eventPeriod} 안에서 골라요.` : ''}`
+      : '무엇을 추가할까요?';
+
+  const pickPhotoOnly = async () => {
+    if (collectionId == null) return;
+    const file = await pickImageWeb();
+    if (!file) return;
+    close();
+    try {
+      const photo = await uploadPhoto(file, null);
+      await linkMut.mutateAsync({ id: collectionId, body: { photoIds: [photo.id] } });
+      if (!photo.takenAt) {
+        showToast({ message: '촬영 시각이 없는 사진이라 타임라인에는 보이지 않아요.' });
+      }
+    } catch (e) {
+      showToast({ message: e instanceof Error ? e.message : '사진 업로드에 실패했습니다.' });
+    }
+  };
 
   const handlePress = (tile: Tile) => {
-    close();
     if (tile.key === 'EVENT') {
+      close();
       openEventCreate();
       return;
     }
+    if (tile.key === 'PHOTO_ONLY') {
+      void pickPhotoOnly();
+      return;
+    }
+    close();
     setLastQuickAdd(tile.key);
     const base = ROUTE[tile.key];
     const target = collectionId != null ? `${base}?collectionId=${collectionId}` : base;
@@ -82,7 +126,7 @@ export function QuickAddSheet() {
   // (여기서 조기에 return null 하면 애니메이션 없이 즉시 사라진다).
   return (
     <BottomSheetModal visible={visible} onClose={close} title={heading}>
-      <Text style={[styles.subtitle, { color: theme.textSecondary }]}>무엇을 추가할까요?</Text>
+      <Text style={[styles.subtitle, { color: theme.textSecondary }]}>{guidance}</Text>
       <View style={styles.grid}>
         {tiles.map((tile, i) => {
           const hot = i === 0;

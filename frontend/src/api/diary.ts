@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
+import { invalidateCollections } from './collection';
 import type { ApiResponse } from '@/domain/types';
 import type { Diary, DiaryCreate } from '@/domain/diary';
 
@@ -37,9 +38,27 @@ export function useCachedDiary(id: number): Diary | undefined {
   return undefined;
 }
 
+/** [R-b, §2.8] 단건 — `GET /diaries/{id}`. 목록 캐시에 없어도(이벤트 타임라인에서 처음 열 때) 동작한다. */
+export function useDiary(id: number) {
+  const cached = useCachedDiary(id);
+  return useQuery({
+    queryKey: ['diary', id],
+    queryFn: async () => {
+      const res = await api.get<ApiResponse<Diary>>(`/diaries/${id}`);
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '기록을 불러오지 못했습니다.');
+      return res.data.data;
+    },
+    initialData: cached,
+    enabled: Number.isFinite(id),
+    retry: false,
+  });
+}
+
 function invalidate(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['diaries'] });
+  qc.invalidateQueries({ queryKey: ['diary'] });
   qc.invalidateQueries({ queryKey: ['timeline'] });
+  invalidateCollections(qc); // [UX-5 §1.3]
 }
 
 export function useCreateDiary() {
