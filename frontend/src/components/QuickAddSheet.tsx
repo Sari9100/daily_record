@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
+import { usePathname, useRouter } from 'expo-router';
+import { format, parse } from 'date-fns';
+import { ko } from 'date-fns/locale';
 
 import { formatEventPeriod } from '@/components/event/format';
 import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
@@ -34,10 +36,14 @@ const ROUTE: Record<'EXPENSE' | 'SCHEDULE' | 'DIARY', string> = {
 type Context = { title: string; tiles: Tile[] };
 
 /**
- * 현재 위치에 따라 맨 앞 타일을 정한다(13번 §5.3, 18번 §2.5). `collectionId`가 있으면(§2.6, X20)
- * 이벤트 문맥 전용 타일 줄 — "이벤트 만들기" 타일 없음, 웹은 "사진만"(X17)이 줄 끝에 붙는다.
+ * 현재 위치에 따라 맨 앞 타일을 정한다(13번 §5.3, 18번 §2.5). 날짜 문맥(`dateCtx`, UX-6b Z12)이
+ * 이벤트 문맥(`collectionId`, X20)보다 우선 — 캘린더 날짜 섹션/패널의 "＋ 추가"가 연다. 둘 다 없고
+ * `/calendar` 경로이면(Z17) 세그먼트와 무관하게 항상 [일정][기록][지출][이벤트] 순이다.
  */
-function resolveContext(pathname: string, view: string | undefined, collectionId: number | null): Context {
+function resolveContext(pathname: string, collectionId: number | null, dateCtx: string | null): Context {
+  if (dateCtx != null) {
+    return { title: '이 날짜에 추가', tiles: [EXPENSE, SCHEDULE, DIARY] };
+  }
   if (collectionId != null) {
     const tiles = Platform.OS === 'web' ? [EXPENSE, SCHEDULE, DIARY, PHOTO_ONLY] : [EXPENSE, SCHEDULE, DIARY];
     return { title: '이 이벤트에 추가', tiles };
@@ -46,9 +52,7 @@ function resolveContext(pathname: string, view: string | undefined, collectionId
     return { title: '빠른 추가', tiles: [EXPENSE, SCHEDULE, DIARY, EVENT] };
   }
   if (pathname.startsWith('/calendar')) {
-    return view === 'diary'
-      ? { title: '빠른 추가', tiles: [DIARY, SCHEDULE, EXPENSE, EVENT] }
-      : { title: '빠른 추가', tiles: [SCHEDULE, DIARY, EXPENSE, EVENT] };
+    return { title: '빠른 추가', tiles: [SCHEDULE, DIARY, EXPENSE, EVENT] };
   }
   // 홈·그 외: 마지막으로 쓴 항목이 맨 앞.
   const base = [EXPENSE, SCHEDULE, DIARY, EVENT];
@@ -63,9 +67,9 @@ export function QuickAddSheet() {
   const theme = useTheme();
   const router = useRouter();
   const pathname = usePathname();
-  const params = useGlobalSearchParams<{ view?: string }>();
   const visible = useQuickAddStore((s) => s.visible);
   const storeCollectionId = useQuickAddStore((s) => s.collectionId);
+  const dateCtx = useQuickAddStore((s) => s.date);
   const close = useQuickAddStore((s) => s.close);
   const openEventCreate = useEventCreateStore((s) => s.open);
   const showToast = useToastStore((s) => s.showToast);
@@ -73,17 +77,19 @@ export function QuickAddSheet() {
 
   // X20: 문맥 우선순위 — 스토어 collectionId(이벤트 상세의 "＋ 이 이벤트에 추가") → 경로(`/collection/:id`,
   // 모바일·태블릿 전체화면). 데스크톱 2단은 경로가 `/events`라 스토어가 있어야만 문맥을 알 수 있다.
+  // Z12: 날짜 문맥은 스토어(`openForDate`)에만 있다 — `/calendar`는 선택한 날짜를 경로에 싣지 않는다.
   const pathMatch = pathname.match(/^\/collection\/(\d+)/);
-  const collectionId = storeCollectionId ?? (pathMatch ? Number(pathMatch[1]) : null);
+  const collectionId = dateCtx == null ? (storeCollectionId ?? (pathMatch ? Number(pathMatch[1]) : null)) : null;
   const collectionQ = useCollection(collectionId ?? -1);
 
   const { title, tiles } = useMemo(
-    () => resolveContext(pathname, params.view, collectionId),
-    [pathname, params.view, collectionId],
+    () => resolveContext(pathname, collectionId, dateCtx),
+    [pathname, collectionId, dateCtx],
   );
 
   const eventPeriod = collectionQ.data ? formatEventPeriod(collectionQ.data.startedAt, collectionQ.data.endedAt) : null;
-  const heading = collectionId != null ? `${collectionQ.data?.name ?? '이벤트'}에 추가` : title;
+  const dateLabel = dateCtx ? format(parse(dateCtx, 'yyyy-MM-dd', new Date()), 'M월 d일 (E)', { locale: ko }) : null;
+  const heading = dateCtx != null ? `${dateLabel}에 추가` : collectionId != null ? `${collectionQ.data?.name ?? '이벤트'}에 추가` : title;
   const guidance =
     collectionId != null
       ? `이벤트가 자동으로 연결돼요.${eventPeriod ? ` 날짜는 ${eventPeriod} 안에서 골라요.` : ''}`
@@ -118,7 +124,8 @@ export function QuickAddSheet() {
     close();
     setLastQuickAdd(tile.key);
     const base = ROUTE[tile.key];
-    const target = collectionId != null ? `${base}?collectionId=${collectionId}` : base;
+    const target =
+      dateCtx != null ? `${base}?date=${dateCtx}` : collectionId != null ? `${base}?collectionId=${collectionId}` : base;
     router.push(target as never);
   };
 

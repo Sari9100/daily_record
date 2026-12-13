@@ -18,8 +18,17 @@ const MAX_DOTS = 3;
 const MAX_BAR_LANES = 2;
 
 export type DayMarker = { color: string };
-/** 시작일~종료일에 걸친 항목(다일 일정, 묶음 기간) — 주(week) 안에서 이어지는 막대로 그려진다. */
-export type MonthBar = { id: string; label: string; color: string; startDate: string; endDate: string };
+/**
+ * 시작일~종료일에 걸친 항목(다일 일정, 묶음 기간) — 주(week) 안에서 이어지는 막대로 그려진다.
+ * `color`가 문자열이면 지금처럼 그 배경 + 흰 글자. `{ bg, fg }`를 주면 배경·글자색을 각각 지정한다(UX-6b Z7).
+ */
+export type MonthBar = {
+  id: string;
+  label: string;
+  color: string | { bg: string; fg: string };
+  startDate: string;
+  endDate: string;
+};
 
 type PlacedBar = MonthBar & { startCol: number; span: number; lane: number };
 
@@ -34,12 +43,15 @@ export function MonthGrid({
   bars = [],
   selectedDate,
   onSelectDate,
+  onPressBar,
 }: {
   month: Date;
   markersByDate: Record<string, DayMarker[]>;
   bars?: MonthBar[];
   selectedDate: string | null;
   onSelectDate: (date: string) => void;
+  /** 막대를 누를 수 있게 한다(UX-6b Z7). 안 주면 지금처럼 막대는 누를 수 없다. */
+  onPressBar?: (id: string) => void;
 }) {
   const theme = useTheme();
   const gridStart = startOfWeek(startOfMonth(month));
@@ -99,14 +111,18 @@ export function MonthGrid({
                   if (!bar) return <View key={colIdx} style={styles.barCell} />;
                   const isStart = colIdx === bar.startCol;
                   const isEnd = colIdx === bar.startCol + bar.span - 1;
+                  const bg = typeof bar.color === 'string' ? bar.color : bar.color.bg;
+                  const fg = typeof bar.color === 'string' ? '#fff' : bar.color.fg;
                   return (
-                    <View
+                    <Pressable
                       key={colIdx}
+                      disabled={!onPressBar}
+                      onPress={() => onPressBar?.(bar.id)}
                       style={[
                         styles.barCell,
                         styles.barFill,
                         {
-                          backgroundColor: bar.color,
+                          backgroundColor: bg,
                           borderTopLeftRadius: isStart ? Radius.sm / 2 : 0,
                           borderBottomLeftRadius: isStart ? Radius.sm / 2 : 0,
                           borderTopRightRadius: isEnd ? Radius.sm / 2 : 0,
@@ -114,11 +130,11 @@ export function MonthGrid({
                         },
                       ]}>
                       {isStart && (
-                        <Text numberOfLines={1} style={styles.barLabel}>
+                        <Text numberOfLines={1} style={[styles.barLabel, { color: fg }]}>
                           {bar.label}
                         </Text>
                       )}
-                    </View>
+                    </Pressable>
                   );
                 })}
               </View>

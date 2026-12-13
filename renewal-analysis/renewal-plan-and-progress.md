@@ -895,3 +895,93 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   `components/home/*` 뿐. `backend/**`·`components/ui/*`·`components/calendar/*`·
   `components/ledger/*`·`screens/*`·`constants/theme.ts`·`lib/*`·`package.json`은 diff 0줄.
   `npx expo lint`는 실행하지 않았다.
+
+---
+
+## 19. UX-6b 완료 (2026-12, 캘린더 통합 — 달력·피드·사진, 레이어·구성원 칩, 날짜 시트·패널 — 프론트만)
+
+> 근거: `architecture/33_execution_spec_ux6b_calendar.md`. 기준 커밋 `f19f82b`(UX-6a 배포 시점).
+> 범위: 프론트만. 백엔드 변경 없음.
+
+### 19-1. 무엇을 고쳤나
+- **데이터**(신규 `components/calendar/useCalendarMonth.ts`) — 한 달 그리드 범위(그 달 1일이 든
+  주의 일요일 ~ 말일이 든 주의 토요일)로 `useSchedules`·`useTransactions`(size 200, 마스킹 제외)·
+  `useTimeline`(DIARY·PHOTO만)·`useCollections`을 모아 `Map<date, DayBucket>` + 이벤트 막대
+  목록으로 정리한다. 레이어(일정/기록/지출) 필터는 일정·거래·기록 버킷에만 적용하고, 사진 버킷
+  (PHOTO + DIARY의 photos 병합, Z14)과 이벤트 버킷은 레이어와 무관하게 항상 채운다 — 구성원 필터
+  (첫 subject→participant, createdBy)만 공통 적용.
+- **부품**(신규 `components/calendar/`) — `DayItemRow`(Z8, 시트·패널·피드 공통 — 일정은 할 일 체크
+  `useToggleDone`+구성원 아바타+동기화 태그, 거래는 메모→카테고리→"거래"+유형별 부호·색+작성자
+  아바타, 기록은 따옴표 제목+사진 3장), `LayerChips`·`MemberChips`, `DaySection`(모바일, 모달
+  아닌 `surface` 카드) / `DayPanel`(데스크톱, 종류별 묶음), `BigMonthGrid`(데스크톱 큰 칸 — 칩
+  최대 3개+"+n", 지출 합계), `CalendarFeed`(Z13, 기본 오름차순 + 200건 초과 안내), `CalendarPhotos`
+  (Z14, 날짜 머리 격자).
+- **`MonthGrid.tsx`에 선택 prop 2개만** — `onPressBar?`(막대 누르기, 안 주면 기존처럼 비활성)와
+  `MonthBar.color`가 `string | {bg,fg}`를 받을 수 있게(문자열만 주면 기존처럼 흰 글자) — 가계부·
+  StandBy 위젯 호출부는 새 prop을 안 쓰므로 모양·동작 그대로. **`MonthNav.tsx`는 건드리지
+  않았다** — "오늘" 링크는 `calendar.tsx`가 `ledger.tsx`의 자체 월 줄과 같은 방식으로 직접 그렸다
+  (기존 `CalendarWidget`도 `MonthNav`의 `right` 슬롯으로 같은 걸 하고 있어 그 패턴을 따랐을 뿐,
+  공용 부품을 바꿀 필요가 없었다).
+- **`app/(tabs)/calendar.tsx` 재작성** — 세그먼트 [달력][피드][사진](Z18, 데스크톱은 앱바 줄
+  오른쪽 폭 240·모바일은 아래), `?view=` 호환(Z15 — `schedule`/`diary`→달력, 없으면 설정
+  `scheduleDefaultView`로 1회 보정, `calendar.tsx`의 기존 `view` 동기화와 같은 렌더 중 보정
+  패턴), 레이어 기본값(Z5, 모바일 지출 off·데스크톱 전부 on), 날짜 선택 기본값=오늘·월 변경 시
+  해제(Z9), 검색(Z16, `useSchedules({q})`+`useDiaries({q})` 합침, 고르면 그 날짜의 달력으로).
+- **`store/quickAdd.ts`에 `openForDate(date)` 신설**(Z12) — `openForCollection`과 같은 방식,
+  `open()`은 `collectionId`·`date` 둘 다 비운다. **`QuickAddSheet.tsx`**: 문맥 우선순위를 날짜 →
+  이벤트 → 경로 순으로 확장, 날짜 문맥 타일은 `[지출][일정][기록]`(이벤트 만들기 없음) +
+  `?date=`를 붙여 라우팅. 캘린더 문맥(날짜 선택 안 한 상태)의 타일 순서는 `view` 분기 없이 항상
+  `[일정][기록][지출][이벤트]`(Z17).
+- **`app/schedule/new.tsx`·`app/diary/new.tsx`에 `?date` 지원**(§2.3, `app/transaction/new.tsx`는
+  이미 지원) — 폼 파일은 건드리지 않고 `initial`에 `{allDay:false, startedAt: 그 날짜 09:00
+  로컬 ISO}` / `{recordedOn: date}`만 얹는다.
+- **삭제** `screens/ScheduleScreen.tsx`, `screens/DiaryScreen.tsx` — 참조 0건 확인 후 삭제
+  (`/schedule`·`/diary` 단건 라우트는 그대로 둠, 이 둘은 캘린더 탭 전용 세그먼트 화면이었다).
+
+### 19-2. 실행 세션이 고른 것
+- **다일(여러 날) 일반 일정의 막대** — 옛 화면은 종일·다일 일정을 초록 막대로 그렸지만, 스펙의
+  "막대" 결정(Z7)은 **이벤트 전용**으로 재정의됐다(목업에도 일정 막대가 없다). 그래서 다일 일정은
+  이제 막대가 아니라 걸친 날짜마다 각각 하나의 항목으로 버킷에 들어간다(모바일 점·칩·목록 모두
+  동일) — 단순화지만 스펙 문구("시작일이 있는 이벤트") 그대로 따른 것이다.
+  (후속에서 다일 일정도 막대가 필요하면 X 추가 바람)
+- **기록(DIARY) 행에 아바타 없음** — Z8 문구를 그대로 따름("기록: '"제목"' + 사진 n장 + 썸네일 3장",
+  아바타 언급 없음). UX-5 `EventTimeline`의 기록 행은 작성자 아바타를 보여줬지만 그건 다른 화면
+  (이벤트 상세)의 결정이고 이번 스펙은 명시적으로 다르게 적었다.
+- **데스크톱 패널의 거래 묶음 머리** — 지출이 하나도 없고 TRANSFER만 있는 날은 "지출" 머리를
+  한 번만 쓰고 그 아래 이체 행을 둔다(합계는 지출만 계산하므로 머리에 숫자를 안 붙임) — 드문
+  경우라 스펙에 없어 자연스럽게 처리.
+
+### 19-2b. 리뷰어 지적 반영(FAIL 1·CONCERN 1)
+- **FAIL — 모바일 달력에 점이 전혀 안 보임.** `calendar.tsx`가 `MonthGrid`에 `markersByDate={{}}`를
+  하드코딩한 채 두고, `useCalendarMonth`가 점 맵을 만드는 코드 자체를 빼먹었다(Z3·Z4, §5 사용자
+  확인 2번 항목). `useCalendarMonth.ts`에 `markersByDate`를 추가해(버킷의 schedules/diaries/
+  transactions로부터 일정=`scheduleColor`·기록=accent·지출=danger 점을 만든다) `calendar.tsx`가
+  `cal.markersByDate`를 넘기도록 고쳤다.
+- **CONCERN — 데스크톱 칩의 구성원 색 없음 폴백이 accent가 아니라 textMuted였다**(Z3 "없으면
+  accent" 위반). `useCalendarMonth.ts`에 `scheduleColor(s)`를 export해(일정 색 규칙을 한 곳에만
+  두어 모바일 점·데스크톱 칩이 항상 같은 색을 쓰게) `BigMonthGrid`가 자체 `memberColor`(폴백
+  `textMuted`) 대신 이 함수를 prop으로 받아 쓰도록 고쳤다.
+- 곁들여 `calendar.tsx`의 `selectedDate` 초기값 조건이 `isSameMonth(new Date(), new Date())`로
+  항상 참인 동어반복이었던 것을 `isSameMonth(month, new Date())`로 바로잡았다(결과는 같지만
+  스펙 조건을 실제로 코드에 반영).
+- 수정 후 `npx tsc --noEmit` 재확인: 클린.
+
+### 19-3. 검증
+- `npx tsc --noEmit`: 클린(에러 0). `CalendarPhotos.tsx`의 계산된 퍼센트 너비는 `DimensionValue`로
+  캐스팅(리터럴이 아니라 `string`으로 추론돼 그대로면 타입 에러).
+- `MonthGrid` 기존 호출부(`components/standby/CalendarWidget.tsx`, 가계부 캘린더 보기) diff 0줄
+  — 새 prop 미지정 시 지금 모양 그대로.
+- 마스킹 거래 제외: `useCalendarMonth.ts`의 거래 버킷 생성에서 `if (t.masked) continue`.
+- 데스크톱 패널 `key={selectedDate}`: `app/(tabs)/calendar.tsx`의 `<DayPanel key={selectedDate} .../>`.
+- `quickAdd.open` 시그니처 무변경(인자 없음) + `openForDate`·`openForCollection` 공존, `open()`이
+  `collectionId`·`date` 둘 다 비움.
+- `?view=schedule|diary` 호환: `segmentFromView`가 둘 다 `'calendar'`로 매핑.
+- `grep -rn "ScheduleScreen\b|DiaryScreen\b" src` → 0건(새 생성자 이름과 겹치는 `NewScheduleScreen`
+  등은 별개 함수, 무관).
+- 허용 파일(§3) 밖 변경 없음 — 수정 파일은 `app/(tabs)/calendar.tsx`(재작성)·`app/schedule/new.tsx`·
+  `app/diary/new.tsx`·`components/QuickAddSheet.tsx`·`store/quickAdd.ts`·
+  `components/calendar/MonthGrid.tsx`(prop 2개) + 신규 `components/calendar/*` 8개 파일, 삭제 2개.
+  `backend/**`·`components/ui/*`·`components/ledger/*`·`components/event/*`·`components/home/*`·
+  `components/standby/*`·`ScheduleForm.tsx`·`DiaryForm.tsx`·`TransactionEntry.tsx`·
+  `app/transaction/new.tsx`·`app/(tabs)/ledger.tsx`·`app/(tabs)/index.tsx`·`app/settings.tsx`·
+  `api/*`·`constants/theme.ts`·`lib/*`·`package.json`은 diff 0줄. `npx expo lint`는 실행하지 않았다.
