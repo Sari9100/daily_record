@@ -280,16 +280,18 @@ public class TransactionHistoryService {
         Map<Long, String> names = rows.stream().map(LedgerHistoryRow::changedByPersonId)
                 .filter(Objects::nonNull).distinct()
                 .collect(Collectors.toMap(id -> id, id -> personRepository.findById(id).map(Person::getName).orElse("가족")));
-        return rows.stream().map(r -> toHistoryResponse(r, names)).toList();
+        return rows.stream().map(r -> toHistoryResponse(r, names, v)).toList();
     }
 
-    private LedgerHistoryResponse toHistoryResponse(LedgerHistoryRow r, Map<Long, String> names) {
+    /** [UX-7 U7] before/after는 단건 이력과 같은 {@link #readJsonMasked}로 계좌 이름을 가린 뒤 담는다. */
+    private LedgerHistoryResponse toHistoryResponse(LedgerHistoryRow r, Map<Long, String> names, ViewerContext v) {
         LedgerHistoryResponse.ChangedByRef ref = r.changedByPersonId() == null ? null
                 : new LedgerHistoryResponse.ChangedByRef(r.changedByPersonId(), names.getOrDefault(r.changedByPersonId(), "가족"));
         List<String> fields = r.changedFields() == null || r.changedFields().isBlank()
                 ? List.of() : List.of(r.changedFields().split(","));
         LedgerHistoryResponse.Summary summary = new LedgerHistoryResponse.Summary(r.memo(), r.categoryName(), r.amount(), r.occurredAt());
         return new LedgerHistoryResponse(r.historyId(), r.transactionId(), r.action().name(), ref,
-                r.changedAt(), fields, summary, r.canRestore());
+                r.changedAt(), fields, summary, r.canRestore(),
+                readJsonMasked(r.beforeJson(), v.familyId(), v), readJsonMasked(r.afterJson(), v.familyId(), v));
     }
 }

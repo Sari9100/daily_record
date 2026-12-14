@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { invalidateCollections } from './collection';
 import type { ApiResponse, PageResponse } from '@/domain/types';
@@ -334,14 +334,19 @@ export function useTransactionHistory(id: number) {
   });
 }
 
-/** [H15] 변경 내역 목록. cursor(마지막 historyId)로 다음 페이지. */
-export function useLedgerHistory(cursor?: number) {
-  return useQuery({
-    queryKey: ['ledgerHistory', cursor ?? null],
-    queryFn: async () => {
-      const res = await api.get<ApiResponse<LedgerHistoryItem[]>>('/transactions/history', { params: { cursor } });
+const LEDGER_HISTORY_PAGE_SIZE = 30;
+
+/** [H15, UX-7 U14] 변경 내역 목록 — `useInfiniteQuery`로 cursor(마지막 historyId)를 이어 받는다. */
+export function useLedgerHistory() {
+  return useInfiniteQuery({
+    queryKey: ['ledgerHistory'],
+    queryFn: async ({ pageParam }: { pageParam: number | undefined }) => {
+      const res = await api.get<ApiResponse<LedgerHistoryItem[]>>('/transactions/history', { params: { cursor: pageParam } });
       return res.data.data ?? [];
     },
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage.length >= LEDGER_HISTORY_PAGE_SIZE ? lastPage[lastPage.length - 1]?.historyId : undefined,
   });
 }
 

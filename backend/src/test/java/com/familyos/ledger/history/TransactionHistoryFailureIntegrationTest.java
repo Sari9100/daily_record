@@ -114,7 +114,7 @@ class TransactionHistoryFailureIntegrationTest extends AbstractIntegrationTest {
         TransactionResponse created = transactionService.create(createReq);
 
         doThrow(new RuntimeException("알림 생성 실패(테스트)"))
-                .when(notificationService).transactionModifiedByOwner(any(), any(), any(), any(), any(), any(), any(), any());
+                .when(notificationService).transactionModifiedByOwner(any(), any(), any(), any(), any(), any(), any(), any(), any());
         // historyService.record() 의 반환값(changedFields)이 비어 있으면 소유자 알림 이벤트 자체가 발행되지
         // 않으므로, 이 테스트에서는 "금액이 바뀜"을 반환하도록 재정의한다.
         lenient().when(historyService.record(any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of("amount"));

@@ -9,10 +9,12 @@ import com.familyos.ledger.dto.LimitWarning;
 import com.familyos.ledger.dto.TransactionRow;
 import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.AccountGrant;
+import com.familyos.ledger.entity.Category;
 import com.familyos.ledger.entity.Transaction;
 import com.familyos.ledger.mapper.TransactionQueryMapper;
 import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.ledger.repository.AccountRepository;
+import com.familyos.ledger.repository.CategoryRepository;
 import com.familyos.notification.dto.NotificationResponse;
 import com.familyos.notification.entity.Notification;
 import com.familyos.notification.entity.NotificationType;
@@ -59,6 +61,7 @@ public class NotificationService {
     private final PersonRepository personRepository;
     private final AccountRepository accountRepository;
     private final AccountGrantRepository grantRepository;
+    private final CategoryRepository categoryRepository;
     private final LedgerAccessPolicy policy;
     private final TransactionQueryMapper queryMapper;
     private final ObjectMapper objectMapper;
@@ -70,6 +73,7 @@ public class NotificationService {
                                PersonRepository personRepository,
                                AccountRepository accountRepository,
                                AccountGrantRepository grantRepository,
+                               CategoryRepository categoryRepository,
                                LedgerAccessPolicy policy,
                                TransactionQueryMapper queryMapper,
                                ObjectMapper objectMapper) {
@@ -80,6 +84,7 @@ public class NotificationService {
         this.personRepository = personRepository;
         this.accountRepository = accountRepository;
         this.grantRepository = grantRepository;
+        this.categoryRepository = categoryRepository;
         this.policy = policy;
         this.queryMapper = queryMapper;
         this.objectMapper = objectMapper;
@@ -125,19 +130,36 @@ public class NotificationService {
     }
 
     private NotificationResponse toResponse(Notification n) {
-        return NotificationResponse.of(n, extractMessage(n.getPayloadJson()));
+        JsonNode payload = parsePayload(n.getPayloadJson());
+        return NotificationResponse.of(n, textField(payload, "message", ""),
+                longField(payload, "actorPersonId"), stringField(payload, "personName"), stringField(payload, "detail"));
     }
 
-    private String extractMessage(@Nullable String payloadJson) {
+    /** [UX-7 U3] 빈 객체 트리로 통일 — 아래 *Field 헬퍼들이 null 체크를 반복하지 않도록. */
+    private JsonNode parsePayload(@Nullable String payloadJson) {
         if (payloadJson == null) {
-            return "";
+            return objectMapper.createObjectNode();
         }
         try {
-            JsonNode node = objectMapper.readTree(payloadJson).get("message");
-            return node == null || node.isNull() ? "" : node.asString();
+            return objectMapper.readTree(payloadJson);
         } catch (RuntimeException e) {
-            return "";
+            return objectMapper.createObjectNode();
         }
+    }
+
+    private String textField(JsonNode payload, String field, String fallback) {
+        JsonNode v = payload.get(field);
+        return v == null || v.isNull() ? fallback : v.asString();
+    }
+
+    private @Nullable String stringField(JsonNode payload, String field) {
+        JsonNode v = payload.get(field);
+        return v == null || v.isNull() ? null : v.asString();
+    }
+
+    private @Nullable Long longField(JsonNode payload, String field) {
+        JsonNode v = payload.get(field);
+        return v == null || v.isNull() ? null : v.asLong();
     }
 
     // ---- 생성 (리스너 전용) ----
@@ -166,8 +188,11 @@ public class NotificationService {
         long amount = toLong(tx.getAmount());
         String message = writerName + subjectJosa(writerName) + " " + accountName + instrumentalJosa(accountName)
                 + " " + formatAmount(amount) + "원 썼어요";
-        String payload = toPayloadJson(Map.of(
-                "message", message, "personName", writerName, "accountName", accountName, "amount", amount));
+        // [UX-7 U4] 세부 줄 — 메모가 있으면 메모, 없으면 카테고리명, 둘 다 없으면 null(화면이 줄 자체를 생략).
+        String detail = tx.getMemo() != null && !tx.getMemo().isBlank() ? tx.getMemo() : categoryNameOf(familyId, tx.getCategoryId());
+        String payload = toPayloadJson(payload(
+                "message", message, "personName", writerName, "accountName", accountName, "amount", amount,
+                "actorPersonId", writerPersonId, "detail", detail));
         notificationRepository.save(new Notification(familyId, ownerId, NotificationType.SHARED_ACCOUNT_SPEND,
                 tx.getId(), account.getId(), payload, null, Instant.now().plusSeconds(10)));
     }
@@ -195,13 +220,15 @@ public class NotificationService {
         String writerName = nameOf(writerPersonId);
         long used = toLong(w.used());
         boolean exceeded = LimitWarning.LIMIT_EXCEEDED.equals(w.code());
+        // [UX-7 U4] 숫자는 세부 줄로 옮긴다 — 문장 자체에는 퍼센트/금액을 넣지 않는다.
         String message = exceeded
-                ? writerName + "의 " + accountName + " 이번 달 한도를 넘었어요 (" + formatAmount(used) + " / " + formatAmount(w.limit()) + "원)"
-                : writerName + "의 " + accountName + " 사용액이 한도의 80%예요 (" + formatAmount(used) + " / " + formatAmount(w.limit()) + "원)";
+                ? writerName + "의 " + accountName + " 이번 달 한도를 넘었어요"
+                : writerName + "의 " + accountName + " 이번 달 한도가 80%예요";
+        String detail = formatAmount(used) + " / " + formatAmount(w.limit()) + "원";
         NotificationType type = exceeded ? NotificationType.LIMIT_EXCEEDED : NotificationType.LIMIT_NEAR;
         String payload = toPayloadJson(Map.of(
                 "message", message, "personName", writerName, "accountName", accountName,
-                "limit", w.limit(), "used", used));
+                "limit", w.limit(), "used", used, "actorPersonId", writerPersonId, "detail", detail));
         Notification n = new Notification(familyId, ownerId, type, transactionId, w.accountId(),
                 payload, dedupeKey, Instant.now().plusSeconds(10));
         try {
@@ -236,7 +263,8 @@ public class NotificationService {
             message = actorName + subjectJosa(actorName) + " " + accountName + objectJosa(accountName)
                     + " 공유했어요 · " + access + " · " + limitText;
         }
-        String payload = toPayloadJson(Map.of("message", message, "personName", actorName, "accountName", accountName));
+        String payload = toPayloadJson(Map.of(
+                "message", message, "personName", actorName, "accountName", accountName, "actorPersonId", actorPersonId));
         notificationRepository.save(new Notification(familyId, granteePersonId, NotificationType.GRANT_CHANGED,
                 null, accountId, payload, null, Instant.now()));
     }
@@ -249,25 +277,30 @@ public class NotificationService {
     @Transactional
     public void transactionModifiedByOwner(Long familyId, Long transactionId, Long actorPersonId, Long authorPersonId,
                                            TransactionModifiedByOwnerEvent.Kind kind, List<String> changedFields,
-                                           String label, BigDecimal amount) {
+                                           String label, BigDecimal amount, @Nullable BigDecimal previousAmount) {
         if (!eligibleRecipient(familyId, authorPersonId, actorPersonId)) {
             return;
         }
         String actorName = nameOf(actorPersonId);
         NotificationType type;
         String message;
+        String detail = null;
         if (kind == TransactionModifiedByOwnerEvent.Kind.EDITED) {
             type = NotificationType.TX_EDITED_BY_OWNER;
             String fields = changedFields.stream().map(NotificationService::koreanFieldLabel)
                     .filter(s -> !s.isEmpty()).distinct().collect(Collectors.joining("·"));
-            message = actorName + subjectJosa(actorName) + " '" + label + "' 거래의 " + fields
-                    + objectJosa(fields) + " 수정했어요";
+            // [UX-7 U4] "거래의" 삭제.
+            message = actorName + subjectJosa(actorName) + " '" + label + "' " + fields + objectJosa(fields) + " 수정했어요";
+            if (changedFields.contains("amount") && previousAmount != null) {
+                detail = formatAmount(toLong(previousAmount)) + " → " + formatAmount(toLong(amount)) + "원";
+            }
         } else {
             type = NotificationType.TX_DELETED_BY_OWNER;
             message = actorName + subjectJosa(actorName) + " '" + label + " " + formatAmount(toLong(amount))
                     + "원' 거래를 삭제했어요";
         }
-        String payload = toPayloadJson(Map.of("message", message, "personName", actorName));
+        String payload = toPayloadJson(payload("message", message, "personName", actorName,
+                "actorPersonId", actorPersonId, "detail", detail));
         notificationRepository.save(new Notification(familyId, authorPersonId, type, transactionId, null,
                 payload, null, Instant.now()));
     }
@@ -325,6 +358,26 @@ public class NotificationService {
         } catch (RuntimeException e) {
             return "{}";
         }
+    }
+
+    /**
+     * [UX-7 U3] {@code Map.of(...)}는 null 값을 허용하지 않는데, {@code detail} 등 일부 키는 null일 수
+     * 있다 — null인 키는 그냥 맵에서 뺀다(조회 때 키 없음과 명시적 null은 같은 결과라 차이가 없다).
+     */
+    private static Map<String, Object> payload(Object... keyValues) {
+        Map<String, Object> map = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) {
+            Object value = keyValues[i + 1];
+            if (value != null) {
+                map.put((String) keyValues[i], value);
+            }
+        }
+        return map;
+    }
+
+    private @Nullable String categoryNameOf(Long familyId, @Nullable Long categoryId) {
+        return categoryId == null ? null
+                : categoryRepository.findByIdAndFamilyId(categoryId, familyId).map(Category::getName).orElse(null);
     }
 
     private static long toLong(BigDecimal amount) {

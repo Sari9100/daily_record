@@ -15,6 +15,7 @@ import { LayerChips } from '@/components/calendar/LayerChips';
 import { MemberChips } from '@/components/calendar/MemberChips';
 import { MonthGrid } from '@/components/calendar/MonthGrid';
 import { useCalendarMonth, type CalendarLayers } from '@/components/calendar/useCalendarMonth';
+import { NotificationBell } from '@/components/notification/NotificationBell';
 import { Spacing } from '@/constants/theme';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { useTheme } from '@/hooks/use-theme';
@@ -198,6 +199,8 @@ export default function CalendarScreen() {
           <Pressable onPress={() => setSearchOpen(true)} hitSlop={8} accessibilityLabel="검색" style={styles.desktopIconBtn}>
             <Ionicons name="search" size={20} color={theme.text} />
           </Pressable>
+          {/* [UX-7 U1] 데스크톱 전용 머리 줄이라 AppHeader의 벨을 못 받는다 — 🔍 다음에 직접 둔다. */}
+          <NotificationBell />
         </View>
       ) : (
         <>

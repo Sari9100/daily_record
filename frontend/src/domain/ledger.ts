@@ -53,7 +53,7 @@ export type TransactionHistoryItem = {
   after: Record<string, unknown> | null;
 };
 
-/** [S6 H15] `GET /transactions/history` 목록 행. */
+/** [S6 H15, UX-7 U7] `GET /transactions/history` 목록 행. before/after는 UPDATE 행에서만 둘 다 있다. */
 export type LedgerHistoryItem = {
   historyId: number;
   transactionId: number;
@@ -63,6 +63,8 @@ export type LedgerHistoryItem = {
   changedFields: string[];
   summary: { memo: string | null; categoryName: string | null; amount: number; occurredAt: string };
   canRestore: boolean;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
 };
 
 /** [S6 H16] changed_fields 키 → 한국어(소유자 수정에서만 나오는 값만). */

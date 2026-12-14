@@ -19,6 +19,9 @@ public record LedgerHistoryRow(
         @Nullable String categoryName,
         BigDecimal amount,
         Instant occurredAt,
-        boolean canRestore
+        boolean canRestore,
+        /** [UX-7 U7] 이력 1행의 전/후 스냅샷 JSON 원문(before_json/after_json) — 서비스가 계좌 이름을 가린 뒤 응답에 넣는다. */
+        @Nullable String beforeJson,
+        @Nullable String afterJson
 ) {
 }

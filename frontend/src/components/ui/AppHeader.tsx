@@ -8,27 +8,31 @@ import { useTheme } from '@/hooks/use-theme';
 import { useAuthStore } from '@/store/auth';
 import { useProfileMenuStore } from '@/store/profileMenu';
 import { MemberAvatar } from './MemberAvatar';
+import { NotificationBell } from '@/components/notification/NotificationBell';
 
 /** 가계부의 통계/계좌/카테고리 같은 우측 텍스트 링크. 예전 `ScreenHeader`의 타입을 그대로 옮겼다. */
 export type ScreenHeaderLink = { label: string; onPress: () => void };
 
 /**
- * 공통 헤더(18번 §2.3): [제목] ... [검색(있으면)] [아바타(mobile만)].
+ * 공통 헤더(18번 §2.3, UX-7 U1): [제목] ... [actions] [검색(있으면)] [links] [벨] [아바타(mobile만)].
  * `showAvatar`가 true(기본값)여도 mobile 폭이 아니면 그리지 않는다 — 그 외 폭에서는
- * 아바타가 레일/사이드바 하단(`AppTabBar`)에 있다.
+ * 아바타가 레일/사이드바 하단(`AppTabBar`)에 있다. `showBell`도 기본 true — 벨은 전 폭 머리 줄에 하나씩
+ * 있어야 하므로(사이드바·레일 벨은 없앴다, U1) 끄는 화면이 생기기 전까지는 손댈 일이 없는 값이다.
  */
 export function AppHeader({
   title,
   onSearch,
   links,
   showAvatar = true,
+  showBell = true,
   actions,
 }: {
   title: string;
   onSearch?: () => void;
   links?: ScreenHeaderLink[];
   showAvatar?: boolean;
-  /** [S5 N17] 검색 아이콘 왼쪽에 놓는 추가 액션(알림 벨 등). 지금은 홈만 넘긴다. */
+  showBell?: boolean;
+  /** [S5 N17] 검색 아이콘 왼쪽에 놓는 추가 액션(변경 내역 아이콘 등). */
   actions?: ReactNode;
 }) {
   const theme = useTheme();
@@ -58,6 +62,7 @@ export function AppHeader({
             ))}
           </View>
         )}
+        {showBell && <NotificationBell />}
         {avatarVisible && me && (
           <Pressable onPress={openProfileMenu} hitSlop={8} accessibilityLabel="내 메뉴" style={styles.avatarBtn}>
             <MemberAvatar personId={me.personId} size="md" />

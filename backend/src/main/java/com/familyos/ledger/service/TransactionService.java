@@ -351,7 +351,8 @@ public class TransactionService {
         // [H16·H17] 소유자가 실제로 뭔가 바꿨을 때만 작성자에게 알림.
         if (isOwnerEdit && !changedFields.isEmpty()) {
             eventPublisher.publishEvent(new TransactionModifiedByOwnerEvent(familyId, tx.getId(), v.personId(),
-                    tx.getCreatedBy(), TransactionModifiedByOwnerEvent.Kind.EDITED, changedFields, labelOf(after), tx.getAmount()));
+                    tx.getCreatedBy(), TransactionModifiedByOwnerEvent.Kind.EDITED, changedFields, labelOf(after), tx.getAmount(),
+                    before.amount()));
         }
 
         return toResponse(tx, v,
@@ -415,7 +416,8 @@ public class TransactionService {
 
         if (role == LedgerAccessPolicy.EditRole.OWNER) {
             eventPublisher.publishEvent(new TransactionModifiedByOwnerEvent(familyId, id, v.personId(),
-                    tx.getCreatedBy(), TransactionModifiedByOwnerEvent.Kind.DELETED, List.of(), labelOf(before), before.amount()));
+                    tx.getCreatedBy(), TransactionModifiedByOwnerEvent.Kind.DELETED, List.of(), labelOf(before), before.amount(),
+                    null));
         }
     }
 

@@ -447,6 +447,50 @@ class TransactionHistoryIntegrationTest extends AbstractIntegrationTest {
         assertThat(writerView.after().get("targetAccountName").asString()).isEqualTo("계좌");
     }
 
+    // ---- UX-7(architecture/37 §1.3-2): 변경 내역 목록에도 before/after가 있고 같은 계좌 이름 가림을 거친다 ----
+
+    @Test
+    void 변경내역목록의_UPDATE_행에_before_after가_있다() {
+        Long acc = account(owner);
+        grant(acc, writer, true, false, null);
+        actAs(writer);
+        TransactionResponse created = transactionService.create(req(acc, new BigDecimal("1000")));
+
+        actAs(owner);
+        transactionService.update(created.id(), req(acc, new BigDecimal("1500"), created.occurredAt(), null));
+
+        actAs(writer);
+        LedgerHistoryResponse row = historyService.historyList(null, null).stream()
+                .filter(r -> r.transactionId().equals(created.id()) && r.action().equals("UPDATE"))
+                .findFirst().orElseThrow();
+        assertThat(row.before()).isNotNull();
+        assertThat(row.after()).isNotNull();
+        assertThat(row.before().get("amount").asLong()).isEqualTo(1000L);
+        assertThat(row.after().get("amount").asLong()).isEqualTo(1500L);
+    }
+
+    @Test
+    void 변경내역목록도_단건이력과_같은_계좌이름가림을_거친다() {
+        Long accA = accountRepository.saveAndFlush(
+                new Account(familyId, "공용계좌", AssetType.BANK, AccountOwnerType.FAMILY, null, Visibility.PRIVATE)).getId();
+        Long accB = account(writer); // 아빠 개인 계좌 B(엄마는 못 봄)
+
+        actAs(writer);
+        TransactionResponse created = transactionService.create(new TransactionRequest(
+                TransactionType.TRANSFER, new BigDecimal("3000"), "KRW", accA, accB, null, null,
+                Visibility.PRIVATE, Instant.now(), null, null, TransactionSource.MANUAL, null, null));
+        transactionService.update(created.id(), new TransactionRequest(
+                TransactionType.TRANSFER, new BigDecimal("3500"), "KRW", accA, accB, null, null,
+                Visibility.PRIVATE, created.occurredAt(), null, null, TransactionSource.MANUAL, null, null));
+
+        actAs(owner); // A(공용)의 부모 — OWNER. B는 못 봄
+        LedgerHistoryResponse row = historyService.historyList(null, null).stream()
+                .filter(r -> r.transactionId().equals(created.id()) && r.action().equals("UPDATE"))
+                .findFirst().orElseThrow();
+        assertThat(row.after().get("targetAccountId").asLong()).isEqualTo(accB);
+        assertThat(row.after().get("targetAccountName").isNull()).isTrue();
+    }
+
     // ---- 8. 변경 내역 목록: 남이 한 변경 + 내 삭제(30일 안)가 나온다. 실행취소(60초 안)는 빠진다 ----
 
     @Test

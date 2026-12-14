@@ -70,7 +70,9 @@
                  and h.action = 'DELETE'
                  and h.id = (select max(h2.id) from transaction_history h2
                              where h2.family_id = #{familyId} and h2.transaction_id = h.transaction_id and h2.action = 'DELETE')
-               ) as canRestore
+               ) as canRestore,
+               <!-- [UX-7 U7] 전/후 스냅샷 원문 — 서비스가 readJsonMasked로 계좌 이름을 가린 뒤 응답에 넣는다. -->
+               h.before_json as beforeJson, h.after_json as afterJson
         from transaction_history h
         join `transaction` t on t.id = h.transaction_id and t.family_id = h.family_id
         left join account sa on sa.id = t.source_account_id

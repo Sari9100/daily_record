@@ -355,4 +355,64 @@ class NotificationIntegrationTest extends AbstractIntegrationTest {
         assertThat(ownerNotifs).hasSize(1);
         assertThat(ownerNotifs.get(0).getType()).isEqualTo(NotificationType.SHARED_ACCOUNT_SPEND);
     }
+
+    // ---- 10~12. UX-7(architecture/37 §1.3) 알림 응답 3필드(actorPersonId·actorName·detail) ----
+
+    @Test
+    void 공유계좌_지출_알림의_actorPersonId는_쓴사람이고_detail은_메모다() {
+        Long acc = account(owner);
+        grant(acc, writer, true, null);
+        actAs(writer);
+        TransactionRequest req = new TransactionRequest(TransactionType.EXPENSE, new BigDecimal("4500"), "KRW",
+                acc, null, null, null, Visibility.PRIVATE, Instant.now(), "커피", null, TransactionSource.MANUAL, null, null);
+        transactionService.create(req);
+
+        List<Notification> all = notificationsFor(owner);
+        assertThat(all).hasSize(1);
+        makeVisibleNow(all.get(0).getId());
+
+        actAs(owner);
+        NotificationResponse n = notificationService.list(false, null, null).get(0);
+        assertThat(n.actorPersonId()).isEqualTo(writer);
+        assertThat(n.actorName()).isEqualTo("아빠");
+        assertThat(n.detail()).isEqualTo("커피");
+    }
+
+    @Test
+    void 한도80퍼센트_알림은_문장에_금액이_없고_detail에_사용액과_한도가_있다() {
+        Long acc = account(owner);
+        grant(acc, writer, true, 100_000L);
+        actAs(writer);
+        transactionService.create(expenseReq(acc, new BigDecimal("85000")));
+
+        List<Notification> limitNotifs = limitNotifsFor(owner, acc);
+        assertThat(limitNotifs).hasSize(1);
+        makeVisibleNow(limitNotifs.get(0).getId());
+
+        actAs(owner);
+        NotificationResponse n = notificationService.list(false, null, null).stream()
+                .filter(r -> "LIMIT_NEAR".equals(r.type())).findFirst().orElseThrow();
+        assertThat(n.message()).doesNotContain("/").doesNotContain("85,000").doesNotContain("100,000");
+        assertThat(n.detail()).isEqualTo("85,000 / 100,000원");
+        assertThat(n.actorPersonId()).isEqualTo(writer);
+    }
+
+    @Test
+    void 소유자_금액수정_알림은_메시지에_거래의가_없고_detail에_전후_금액이_있다() {
+        Long acc = account(owner);
+        grant(acc, writer, true, null);
+        actAs(writer);
+        TransactionResponse created = transactionService.create(expenseReq(acc, new BigDecimal("1000")));
+
+        actAs(owner);
+        transactionService.update(created.id(), new TransactionRequest(TransactionType.EXPENSE, new BigDecimal("1500"), "KRW",
+                acc, null, null, null, Visibility.PRIVATE, created.occurredAt(), null, null, TransactionSource.MANUAL, null, null));
+
+        actAs(writer);
+        NotificationResponse n = notificationService.list(false, null, null).stream()
+                .filter(r -> "TX_EDITED_BY_OWNER".equals(r.type())).findFirst().orElseThrow();
+        assertThat(n.message()).doesNotContain("거래의");
+        assertThat(n.detail()).isEqualTo("1,000 → 1,500원");
+        assertThat(n.actorPersonId()).isEqualTo(owner);
+    }
 }

@@ -1378,3 +1378,130 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   그대로는 애초에 `transactionService.create`가 422 `ACCOUNT_NOT_USABLE`로 막아 테스트를 만들 수 없었다.
   FAMILY 계좌로 바꾸면 "A가 FAMILY + 엄마가 부모 → 엄마는 OWNER(작성자 아님)"이라는 검증하려는 조건은
   그대로 유지되면서 실제로 거래를 만들 수 있다 — 고치려는 운영 코드(B1)는 이 구성 선택과 무관하다.
+
+---
+
+## 23. UX-7 완료 (2026-12-14, 알림 센터·변경 내역·거래 상세 모양 맞추기)
+
+> 근거: `architecture/37_execution_spec_ux7_notifications_history_detail.md`. 기준 커밋 `9f0f12e`
+> (S6 배포 시점, problems/32 B1·B2 포함). 목업: `개선 검토/mockup/{index.html,desktop.html,style.css}`.
+> 범위: 프론트 위주 + 백엔드 작은 추가 2건(알림 응답 3필드, 변경 내역 목록 before/after). 마이그레이션
+> 없음. 의존성 추가·린트·Expo 개발 서버 실행 금지. **아직 커밋하지 않음**(사용자 지시 — 구현·보고만).
+
+### 23-1. 무엇을 만들었나
+
+- **백엔드 §1.1(U3·U4)** — `NotificationResponse`에 `actorPersonId`·`actorName`·`detail` 추가(payload의
+  `actorPersonId`/`personName`/`detail` 키를 꺼낸다, 기존 행은 키가 없어 전부 null). `NotificationService`:
+  `sharedSpend`는 memo→카테고리명 순으로 `detail` 채움(새 `CategoryRepository` 의존성 추가), `limitWarning`은
+  문장에서 숫자를 빼고 `detail`로(`"used / limit원"`), `grantChanged`는 `actorPersonId`만 추가,
+  `transactionModifiedByOwner`는 "거래의" 삭제 + 금액이 바뀌었을 때만 `detail`("전 → 후원"). `Map.of(...)`가
+  null을 못 받아 새 private `payload(...)` 헬퍼(가변 맵, null 키는 건너뜀)를 추가. `TransactionModifiedByOwnerEvent`에
+  `previousAmount`(nullable) 추가 — `TransactionService.update`의 소유자-수정 발행 지점만 `before.amount()`를
+  넘기고 delete 발행 지점은 null(이벤트 생성자 인자 1개씩, 2곳).
+- **백엔드 §1.2(U7)** — `TransactionRestoreMapper.xml`의 `searchHistory`에 `beforeJson`/`afterJson` select
+  2컬럼 추가. `LedgerHistoryRow`/`LedgerHistoryResponse`에 같은 필드 추가. `TransactionHistoryService.historyList`가
+  기존 private `readJsonMasked`(problems/32 B1)로 두 JSON을 가린 뒤 응답에 넣는다(같은 클래스라 접근 제한자
+  변경 불필요).
+- **백엔드 테스트** — `NotificationIntegrationTest`에 3건(공유지출 actor/detail, 한도80% 문장·detail,
+  소유자수정 detail·"거래의" 없음), `TransactionHistoryIntegrationTest`에 2건(목록 UPDATE 행 before/after,
+  B1과 같은 계좌 이름 가림이 목록에서도 적용). 기존 `TransactionHistoryFailureIntegrationTest`의 mock 스텁
+  호출에 `any()` 1개 추가(이벤트 인자 변경에 따른 연쇄 수정).
+- **프론트 벨(U1)** — `AppHeader`에 `showBell`(기본 true) 추가, 순서 [actions][🔍][links][🔔][아바타].
+  `AppTabBar`의 사이드바·레일 벨(`bellWrap`)과 그 import 제거. 홈의 `actions={...NotificationBell}` 제거
+  (AppHeader가 그림). 가계부·캘린더의 **데스크톱 전용 머리 줄**(AppHeader를 안 쓰는 분기)에는 🔍 다음에
+  `<NotificationBell/>`을 직접 추가.
+- **프론트 알림(U2·U5·U6·U14·U16)** — `domain/notification.ts`에 3필드 추가. `api/notification.ts`의
+  `useNotifications`를 `useInfiniteQuery`로. `NotificationList.tsx` 전면 재작성 — 오늘/어제/이전 날짜 묶음
+  카드, 굵은 이름(actorName이 message 접두사와 일치할 때만), 아바타(actorPersonId 있을 때만), 시각 규칙,
+  `showLinks` prop(화면 true/팝오버 false), 수정 알림도 `/ledger-history`로(U5). `NotificationPopover.tsx`
+  재작성 — 오른쪽 위 고정(top 56·right 24)·폭 410·아래 [모든 알림 보기]·[알림 설정 ⚙] 버튼(둘 다 닫고 이동).
+  `NotificationBell.tsx` 배지를 목업 `.iconbtn .n`(18×18·top2·right0·dangerInk·다크 글자색 보정)에 맞춤.
+- **프론트 변경 내역(U7·U8·U12·U13·U14)** — 신규 `lib/historyFormat.ts`(`actionLabel`·`accountNameOrMasked`·
+  `formatFieldValue`·`timeText`·`actorPrefix`, D2 카드와 F3가 공용). `domain/ledger.ts`의
+  `LedgerHistoryItem`에 `before`/`after` 추가, `api/ledger.ts`의 `useLedgerHistory`를 `useInfiniteQuery`로.
+  `TransactionHistoryList.tsx`를 카드 모양으로 다시 씀(접힘 없이 최신순, 6개 넘으면 5개+[전체 보기], 아이콘
+  CREATE＋/UPDATE✎/DELETE🗑/RESTORE↺, "{내가\|이름가} {동작}" · 시각, 바뀐 필드 최대 3줄+외N개, HERMES
+  CREATE는 "텔레그램으로 입력"). `app/ledger-history.tsx` 재작성 — 안내 한 줄, 최근 30일/이전 묶음 카드,
+  삭제 행 [복원]+"M월 d일까지 복원할 수 있어요", 삭제 행은 못 누름, `useInfiniteQuery`.
+- **프론트 D2(U9·U10·U11·U15·U17)** — `lib/visibleTo.ts`에 `author?` 인자 + `people[]` 결과(기존 호출은
+  `author` 생략 → `me` 기준으로 전과 동일). `components/ui/SegmentedControl.tsx`·
+  `components/ledger/AccountPicker.tsx`·`components/ledger/VisibilitySelector.tsx`에 `locked?` 추가(🔒 +
+  opacity 0.6 + `pointerEvents="none"`, 안 넘기면 기존과 동일 — `VisibilitySelector`는 공개 범위 칩 줄만).
+  `TransactionEntry.tsx`: `ownerEdit`가 `authorPersonId`·`authorRole`·`authorLedgerShared`까지 들고 다니도록
+  확장, 배너에 ✎ + 둘째 문장 굵게(+subjectJosa), 세 컨트롤에 `locked` prop 전달(no-op 콜백 패턴 제거), 잠금
+  안내 한 줄, edit 모드는 "볼 수 있는 사람" 카드(아바타+`people[]`)로 — create 모드는 기존 한 줄 그대로,
+  children(변경 내역 카드)을 버튼 줄 위로, edit 버튼 줄 [삭제][저장] 나란히(라벨도 "저장"으로 통일).
+  `TransactionDetailBody.tsx`: 접힘 토글 제거(카드가 직접 그림), 읽기 전용 안내 "쓴 사람과 계좌 주인만
+  수정할 수 있어요.", "볼 수 있는 사람"을 작성자 기준(자녀면 `ledgerShared`, 본인이면 지금 설정값)으로.
+  `app/transaction/[id].tsx`가 `useTransaction(id)` 캐시를 직접 읽어 제목을 "거래 수정"/"거래"로.
+
+### 23-2. 임의로 정한 것
+
+- **알림 응답 2건 테스트 모두 메시지 문자열을 "그대로"로 간주** — U4 표의 LIMIT_NEAR/EXCEEDED 문장 "80%"는
+  실제 계산된 퍼센트가 아니라 **그 알림이 80%선을 넘었을 때만 발행되는 고정 문구**다(기존 `LimitWarning`
+  코드 자체가 NEAR/EXCEEDED 두 단계뿐이라 "80%"는 상수 취급). 테스트도 이 전제로 고정 문자열을 단언했다.
+- **`payload(...)` 헬퍼 도입 범위** — null이 될 수 있는 `detail`이 있는 메서드(`sharedSpend`,
+  `transactionModifiedByOwner`)에만 새 헬퍼를 쓰고, `detail`이 항상 값이 있거나(`limitWarning`) 항상 없는
+  (`grantChanged`) 메서드는 그대로 `Map.of(...)`를 썼다 — 불필요한 곳까지 바꾸지 않았다.
+- **`ownerEdit`의 `authorPersonId`/`authorRole`은 `familyQ` 로딩 중에도 안전한 값으로 채운다** —
+  `authorPersonId`는 `writer?.personId` 대신 거래 응답 자체의 `t.createdBy`를(항상 있음, family 목록 로딩과
+  무관), `authorRole`은 `writer?.role ?? 'PARENT'`로 기본값(자녀 전용 로직만 영향받고 중립적으로 안전).
+  가족 멤버 목록이 늦게 와도 잠금(`locked=true`) 자체는 바로 적용되고, 이름·공개 설정만 로딩 후 갱신된다.
+- **"볼 수 있는 사람" 카드는 `mode==='edit'`이면 항상(소유자 수정이 아니어도) 뜬다** — 목업 D2 캡션이
+  "권한 투명성을 항상 한 줄로 표시"라고 적어, 작성자 본인 수정에서도 같은 카드를 쓰기로 했다(이 경우
+  `ownerEdit`가 없으므로 `visibleTo`가 자동으로 `me` 기준 — 코드 경로는 그대로, 보여지는 자리만 카드로).
+- **D2 편집 버튼 라벨을 "수정"에서 "저장"으로 통일** — 스펙 §0 표가 "[삭제][저장] 나란히"라고 라벨까지
+  명시했고 목업도 "저장"이라 그대로 따랐다(기능은 바뀌지 않음, create 모드는 원래도 "저장"이라 영향 없음).
+- **`NotificationList`/`TransactionHistoryList`가 `@/components/ui` 배럴을 거치지 않고 개별 파일을
+  직접 import** — `AppHeader.tsx`가 이제 `NotificationBell`을 직접 import하는데, `ui/index.ts` 배럴이
+  `AppHeader`를 내보내므로 `NotificationList.tsx`가 그 배럴에서 `EmptyState`를 가져오면
+  `ui 배럴 → AppHeader → NotificationBell → NotificationPopover → NotificationList → ui 배럴`로 순환
+  import가 생긴다. `EmptyState`·`MemberAvatar`를 각자 파일 경로로 바로 import해 이 고리를 끊었다(§3 허용
+  파일 안에서 import 경로만 바꾼 것 — 새 파일 추가 아님).
+- **`lib/historyFormat.ts`에 `timeText`(U6 규칙)·`actorPrefix`(U6/U12/U13 공용 "내가"/"이름가")도 함께
+  둠** — 스펙 §2 표는 이 파일에 `formatFieldValue`·`accountNameOrMasked`만 명시했지만, U12·U13이 "시각(U6
+  규칙)"을 그대로 재사용하라고 명시해 같은 파일에 모아 D2 카드·F3 화면·알림 목록이 함께 쓰게 했다(새 파일을
+  추가하지 않고 이미 허용된 파일 하나로 합침).
+
+### 23-3. 검증
+
+- `./gradlew test`: 236건 중 3건 실패 — 전부 기존 `GoogleSyncConflictTest`(UX-7과 무관, 이미 알려진 예외).
+- `./gradlew integrationTest`: 89건 중 18건 실패 — 전부 기존 `TransactionQueryMapperIntegrationTest`·
+  `TagRepositoryIntegrationTest`·`MyBatisMapperIntegrationTest`(S5부터 같은, `webEnvironment=NONE` 기존
+  결함). §1.3의 신규 5건(`NotificationIntegrationTest` 3건 + `TransactionHistoryIntegrationTest` 2건)은
+  **전부 통과**.
+- `npx tsc --noEmit`: 클린(에러 0).
+- 자가 확인(§4 ①~⑤, grep/git diff로 직접 재확인):
+  - ① create 모드 `TransactionEntry` — `locked`가 항상 `false`(ownerEdit 없음)라 새 잠금·카드 분기가
+    전부 no-op, "볼 수 있는 사람"도 기존 한 줄 `Text` 그대로. edit 분기 밖 diff 없음(버튼 줄만 `mode` 분기).
+  - ② `visibleTo`를 `author` 없이 부르는 기존 호출(`settings.tsx`)은 `base=me`가 되어 `label`/`reasons`가
+    전과 동일(새 `people` 필드만 추가, 기존 호출부는 이를 읽지 않아 영향 없음).
+  - ③ `AppTabBar.tsx`에 `NotificationBell` import·렌더 모두 제거 확인(grep 0건). 탭 4개(홈·캘린더·가계부·
+    이벤트) 머리 줄에 벨이 하나씩 — 홈/이벤트는 `AppHeader`(기본 `showBell`)가, 가계부·캘린더 데스크톱
+    전용 머리 줄은 직접 추가한 `<NotificationBell/>`이 그린다. 모바일·데스크톱 어느 조합에도 같은 화면에
+    벨이 둘 뜨는 경로 없음(분기가 상호 배타적).
+  - ④ `TransactionService.java` diff = `TransactionModifiedByOwnerEvent` 호출 2곳에 `previousAmount`
+    인자 1개씩 추가(`git diff` 그대로, 그 외 변경 없음).
+  - ⑤ `TransactionRestoreMapper.xml` diff = `searchHistory` select에 `beforeJson`·`afterJson` 2컬럼
+    추가(주석 1줄 포함), WHERE·권한·제외 조건 변경 없음.
+- 허용 파일(§3) 밖 변경 없음 — `git status` 기준 수정 30개·신규 1개(`lib/historyFormat.ts`, §2 표에 명시)가
+  §3 목록과 정확히 일치. 금지 영역(`integration/**`·`LedgerAccessPolicy`·`LedgerLimitService`·
+  `LedgerAccessFragments.xml`·`TransactionQueryMapper.xml`·`TransactionStatisticsMapper.xml`·
+  `db/migration/**`·`build.gradle`·프론트 금지 컴포넌트·`package.json`) 전부 diff 0.
+- 리뷰어 서브에이전트(§6.2 체크리스트 12항목): **10 PASS + 1 CONCERN + 1 FAIL**, 전부 즉시 고쳤다.
+  - **FAIL(7번, 변경 내역 화면)** — `app/ledger-history.tsx`가 백엔드가 이번에 새로 내려주는 `before`/
+    `after`를 전혀 쓰지 않아, UPDATE 행에 목업의 "금액 8,000 → 8,500" 줄이 안 보였다. D2 카드와 똑같은
+    방식(최대 3줄, 넘으면 "외 N개", `lib/historyFormat`의 `formatFieldValue`+구성원 목록)으로 추가했다.
+  - **CONCERN(12번, 다크 모드 하드코딩)** — `NotificationBell.tsx`가 배지 배경을 `theme.dangerInk`로
+    바꾸면서 다크 모드에서 글자색을 `#0b0b0b`/`#fff`로 직접 분기해, 토큰 없는 새 하드코딩 쌍이 생겼다.
+    `theme.dangerInk`는 다크에서 밝은 분홍이라 흰 글자 대비가 깨지는데, 이 문제를 토큰 없이 조건 분기로
+    메운 것이 원인 — 배경을 `theme.danger`(라이트·다크 동일 값, 흰 글자와 항상 대비 충분)로 바꿔 분기
+    자체를 없앴다(기존에도 흰 글자 고정이었으므로 새 하드코딩이 아니다).
+  - 그 외 10항목(금지영역·이벤트인자·매퍼컬럼, 벨 배치·중복없음, 알림3필드·§1.1표·previousAmount, 알림
+    화면 묶음·굵은이름·아바타·시각·링크, 팝오버 위치·폭·버튼, 목록 before/after 가림, D2 배너·locked·카드·
+    버튼, create 모드·visibleTo 불변, useInfiniteQuery 무효화, 조사·historyFormat)는 전부 PASS.
+  - 부가 지적(순환 import 위험 — `NotificationList.tsx`가 `@/components/ui` 배럴을 거치지 않고
+    `EmptyState`/`MemberAvatar`를 개별 경로로 import해 `AppHeader→NotificationBell→...→NotificationList`
+    고리를 끊었음을 확인)은 이미 설계 단계에서 반영돼 있어 고칠 것이 없었다.
+- CONCERN·FAIL 수정 후 재검증: `./gradlew test` 236건 중 3건 실패(동일), `./gradlew integrationTest` 89건
+  중 18건 실패(동일, 신규 5건 전부 통과), `npx tsc --noEmit` 클린. 리그레션 없음.

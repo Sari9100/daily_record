@@ -20,6 +20,8 @@ type UsableKey = 'expense' | 'income' | 'transferSource' | 'transferTarget';
 /**
  * 계좌 선택(UX-2 §3.4). 사용 불가 계좌는 숨기지 않고 `disabled` + 이유(hint)로 보여 준다.
  * 편집 모드는 `keepSourceId`/`keepTargetId`로 기존 거래의 계좌를 활성 유지(S1 keepId 규칙의 일반화).
+ * [UX-7 U11] `locked`가 true면 전체가 눌리지 않고(`pointerEvents="none"`) 흐려지며(0.6), 각 필드
+ * 라벨 앞에 🔒가 붙는다(안 넘기면 지금과 100% 같다).
  */
 export function AccountPicker({
   type,
@@ -30,6 +32,7 @@ export function AccountPicker({
   keepSourceId = null,
   keepTargetId = null,
   mePersonId,
+  locked = false,
 }: {
   type: TransactionType;
   sourceId: number | null;
@@ -39,6 +42,7 @@ export function AccountPicker({
   keepSourceId?: number | null;
   keepTargetId?: number | null;
   mePersonId: number;
+  locked?: boolean;
 }) {
   const theme = useTheme();
   const breakpoint = useBreakpoint();
@@ -121,9 +125,9 @@ export function AccountPicker({
   }
 
   return (
-    <View style={styles.wrap}>
+    <View style={[styles.wrap, locked && styles.locked]} pointerEvents={locked ? 'none' : 'auto'}>
       {showSource && (
-        <Field label={type === 'TRANSFER' ? '출금 계좌' : '결제 계좌'}>
+        <Field label={type === 'TRANSFER' ? '출금 계좌' : '결제 계좌'} locked={locked}>
           <AccountChipRow
             options={sourceOptions}
             value={sourceId}
@@ -149,7 +153,7 @@ export function AccountPicker({
       )}
 
       {showTarget && (
-        <Field label="입금 계좌">
+        <Field label="입금 계좌" locked={locked}>
           <AccountChipRow
             options={targetOptions}
             value={targetId}
@@ -168,11 +172,14 @@ export function AccountPicker({
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, children, locked = false }: { label: string; children: ReactNode; locked?: boolean }) {
   const theme = useTheme();
   return (
     <View style={styles.field}>
-      <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>{label}</Text>
+      <View style={styles.fieldLabelRow}>
+        {locked && <Ionicons name="lock-closed" size={14} color={theme.textSecondary} />}
+        <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>{label}</Text>
+      </View>
       {children}
     </View>
   );
@@ -258,8 +265,10 @@ function AddAccountInline({ mePersonId, onCreated }: { mePersonId: number; onCre
 const styles = StyleSheet.create({
   // 필드 라벨이 각자 marginTop/marginBottom을 갖게 되어(§3 row 4, `.field-label` 패턴) 상위 gap은 제거한다.
   wrap: {},
+  locked: { opacity: 0.6 },
   field: {},
-  fieldLabel: { fontSize: 12, fontWeight: '600', marginTop: 12, marginBottom: 2 },
+  fieldLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, marginBottom: 2 },
+  fieldLabel: { fontSize: 12, fontWeight: '600' },
   muted: { fontSize: 13 },
   swapRow: { alignItems: 'center' },
   swapBtn: {

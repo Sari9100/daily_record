@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 
-import { Banner, Button, SegmentedControl, Toggle, type SegmentOption } from '@/components/ui';
+import { Banner, Button, Card, MemberAvatar, SegmentedControl, Toggle, type SegmentOption } from '@/components/ui';
 import { AccountPicker } from './AccountPicker';
 import { AmountInput } from './AmountInput';
 import { CategoryGrid } from './CategoryGrid';
@@ -24,11 +24,12 @@ import { useAuthStore } from '@/store/auth';
 import { useToastStore } from '@/store/toast';
 import { confirmAsync } from '@/lib/confirm';
 import { formatWon } from '@/lib/amount';
+import { subjectJosa } from '@/lib/josa';
 import { today } from '@/lib/occurredAt';
 import { setLastQuickAdd } from '@/lib/prefs';
 import { visibleTo } from '@/lib/visibleTo';
 import type { Transaction, TransactionCreate, TransactionType } from '@/domain/ledger';
-import type { Visibility } from '@/domain/types';
+import type { FamilyRole, Visibility } from '@/domain/types';
 
 /** [S7 §2.2-3] 저장 뒤 토스트에 붙는 한도 경고 문구. 서버 응답(warnings)이 기준이다. */
 function warningSuffix(tx: Transaction): string {
@@ -86,12 +87,18 @@ export function TransactionEntry({
   /** D-2(UX-3 §4): 있고 모바일이면 유형 세그먼트 줄에 ✕를 그린다(모바일 시트는 자체 머리줄이 없을 수 있어서). */
   onClose?: () => void;
   /**
-   * [S6 H19] 계좌 소유자가 작성자의 거래를 수정할 때만 넘긴다 — 유형·계좌·공개 범위·공유받은 사람에게
-   * 보이기는 서버가 422(OWNER_EDIT_RESTRICTED)로 막으므로, 여기서도 해당 조작을 읽기 전용으로 보이게
-   * 한다(안 넘기면 기존과 100% 동일). 목업 모양(잠금 아이콘 등)은 UX-7에서 맞춘다 — 지금은 선택을
-   * 바꿔도 반영되지 않는 것으로 "잠김"을 표현한다.
+   * [S6 H19, UX-7 U9·U10·U11] 계좌 소유자가 작성자의 거래를 수정할 때만 넘긴다 — 유형·계좌·공개 범위·
+   * 공유받은 사람에게 보이기는 서버가 422(OWNER_EDIT_RESTRICTED)로 막으므로, 여기서도 해당 조작을
+   * `locked` prop으로 잠근다(안 넘기면 기존과 100% 동일). `authorPersonId`·`authorRole`·
+   * `authorLedgerShared`는 "볼 수 있는 사람"을 작성자 기준으로 계산하는 데만 쓴다(U9) — 작성자 본인이
+   * 수정할 때는 이 prop 자체가 없으므로 자연히 `me` 기준으로 계산된다.
    */
-  ownerEdit?: { authorName: string };
+  ownerEdit?: {
+    authorName: string;
+    authorPersonId: number;
+    authorRole: FamilyRole;
+    authorLedgerShared: boolean;
+  };
   /** [S6 H14] 거래 상세의 접힌 [변경 이력 ▸](`TransactionHistoryList`) — edit 모드에서만 호출부가 넘긴다. */
   children?: ReactNode;
 }) {
@@ -237,18 +244,24 @@ export function TransactionEntry({
     setVisibility(v);
   };
 
-  const myShareLedgerWithParents = settingsQ.data?.shareLedgerWithParents ?? false;
+  // [UX-7 U9] 소유자 수정이면 "쓴 사람" 기준 — ownerEdit가 없으면(작성자 본인 수정·신규 입력) 기존처럼 me 기준.
+  const myShareLedgerWithParents = ownerEdit ? ownerEdit.authorLedgerShared : settingsQ.data?.shareLedgerWithParents ?? false;
+  const authorBasis = ownerEdit
+    ? { personId: ownerEdit.authorPersonId, name: ownerEdit.authorName, role: ownerEdit.authorRole }
+    : undefined;
 
   const visibleToResult = useMemo(() => {
-    if (!me) return { label: '나', reasons: [] as string[] };
+    if (!me) return { label: '나', reasons: [] as string[], people: [] as { personId: number | null; text: string }[] };
     return visibleTo({
       me: { personId: me.personId, name: me.name, role: me.role },
+      author: authorBasis,
       members: members.map((m) => ({ personId: m.personId, name: m.name, role: m.role })),
       visibility,
       accounts: selectedAccounts.map((a) => ({ ownerPersonId: a.ownerPersonId, relation: a.relation })),
       myShareLedgerWithParents,
     });
-  }, [me, members, visibility, selectedAccounts, myShareLedgerWithParents]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me, members, visibility, selectedAccounts, myShareLedgerWithParents, ownerEdit]);
 
   const validate = (): string | null => {
     const value = amount ? Number(amount) : 0;
@@ -382,9 +395,15 @@ export function TransactionEntry({
     <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.surface }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         {ownerEdit && (
+          // [UX-7 U10·U15] 목업 배너 — ✎ + 첫 문장 보통 + 둘째 문장(이력·알림) 굵게. "가/이"는 subjectJosa.
           <Banner variant="info">
+            <Text style={styles.bannerIcon}>✎</Text>
             <Text style={[styles.ownerEditText, { color: theme.text }]}>
-              {ownerEdit.authorName}가 쓴 거래를 수정하는 중이에요. 변경 이력이 남고 {ownerEdit.authorName}에게 알림이 가요.
+              {ownerEdit.authorName}
+              {subjectJosa(ownerEdit.authorName)} 쓴 거래를 수정하는 중이에요.{' '}
+              <Text style={styles.bold}>
+                변경 이력이 남고 {ownerEdit.authorName}에게 알림이 가요.
+              </Text>
             </Text>
           </Banner>
         )}
@@ -395,8 +414,8 @@ export function TransactionEntry({
               <Ionicons name="close" size={22} color={theme.text} />
             </Pressable>
           )}
-          <View style={[styles.segTrack, locked && styles.lockedDim]}>
-            <SegmentedControl options={TYPE_OPTIONS} value={type} onChange={locked ? () => {} : changeType} />
+          <View style={styles.segTrack}>
+            <SegmentedControl options={TYPE_OPTIONS} value={type} onChange={changeType} locked={locked} />
           </View>
           {onClose && isMobile && <View style={styles.closeSpacer} />}
         </View>
@@ -414,18 +433,17 @@ export function TransactionEntry({
 
         <DatePill value={occurredAt} onChange={setOccurredAt} />
 
-        <View style={locked && styles.lockedDim}>
-          <AccountPicker
-            type={type}
-            sourceId={sourceId}
-            targetId={targetId}
-            onSourceChange={locked ? () => {} : setSourceId}
-            onTargetChange={locked ? () => {} : setTargetId}
-            keepSourceId={mode === 'edit' ? initial?.sourceId ?? null : null}
-            keepTargetId={mode === 'edit' ? initial?.targetId ?? null : null}
-            mePersonId={me.personId}
-          />
-        </View>
+        <AccountPicker
+          type={type}
+          sourceId={sourceId}
+          targetId={targetId}
+          onSourceChange={setSourceId}
+          onTargetChange={setTargetId}
+          keepSourceId={mode === 'edit' ? initial?.sourceId ?? null : null}
+          keepTargetId={mode === 'edit' ? initial?.targetId ?? null : null}
+          mePersonId={me.personId}
+          locked={locked}
+        />
 
         {showLimitBox && (
           <View style={[styles.limitBox, { backgroundColor: theme.surfaceMuted }]}>
@@ -454,7 +472,7 @@ export function TransactionEntry({
         <VisibilitySelector
           role={me.role}
           visibility={visibility}
-          onChange={locked ? () => {} : changeVisibility}
+          onChange={changeVisibility}
           allFamilyAccounts={allFamilyAccounts}
           memo={memo}
           onMemoChange={setMemo}
@@ -463,7 +481,16 @@ export function TransactionEntry({
           tagIds={selectedTagIds}
           onTagIdsChange={setSelectedTagIds}
           defaultExpanded={mode === 'edit'}
+          locked={locked}
         />
+
+        {locked && (
+          <View style={styles.noteLine}>
+            <Text style={[styles.noteLineText, { color: theme.textSecondary }]}>
+              🔒 유형·계좌·공개 범위는 쓴 사람({ownerEdit?.authorName})만 바꿀 수 있어요.
+            </Text>
+          </View>
+        )}
 
         {/* [UX-4 §2.4, A4] VisibilitySelector는 수정 대상이 아니라서(§3 허용 파일 밖) 바로 다음에 둔다. */}
         {showVisibleToGranteesToggle && (
@@ -488,26 +515,45 @@ export function TransactionEntry({
           </View>
         )}
 
-        <View style={styles.visibleToRow}>
-          <Ionicons name="eye-outline" size={14} color={theme.textSecondary} style={styles.visibleToIcon} />
-          <Text style={[styles.visibleToText, { color: theme.textSecondary }]}>
-            볼 수 있는 사람: {visibleToResult.label}
-            {showVisibleToGranteesToggle && visibleToGrantees && granteeNames ? ` · ${granteeNames}` : ''}
-          </Text>
-        </View>
+        {/* [UX-7 U10] 입력 화면(create)은 모양 그대로 한 줄, edit은 목업 D2의 아바타 카드로 바뀐다. */}
+        {mode === 'edit' ? (
+          <Card title="볼 수 있는 사람">
+            <View style={styles.peopleRow}>
+              <View style={styles.avatarsRow}>
+                {visibleToResult.people
+                  .filter((p) => p.personId != null)
+                  .map((p) => (
+                    <MemberAvatar key={p.personId} personId={p.personId as number} size="sm" />
+                  ))}
+              </View>
+              <Text style={[styles.peopleText, { color: theme.textSecondary }]}>
+                {visibleToResult.people.map((p) => p.text).join(' · ')}
+                {showVisibleToGranteesToggle && visibleToGrantees && granteeNames ? ` · ${granteeNames}` : ''}
+              </Text>
+            </View>
+          </Card>
+        ) : (
+          <View style={styles.visibleToRow}>
+            <Ionicons name="eye-outline" size={14} color={theme.textSecondary} style={styles.visibleToIcon} />
+            <Text style={[styles.visibleToText, { color: theme.textSecondary }]}>
+              볼 수 있는 사람: {visibleToResult.label}
+              {showVisibleToGranteesToggle && visibleToGrantees && granteeNames ? ` · ${granteeNames}` : ''}
+            </Text>
+          </View>
+        )}
+
+        {/* [UX-7 §2] 변경 내역 카드(children, edit 모드에서만 호출부가 넘긴다) — 버튼 줄 위. */}
+        {children}
 
         <View style={styles.actions}>
           {mode === 'create' && (
             <Button label="저장하고 하나 더" variant="outline" onPress={saveAndAddMore} disabled={pending} style={styles.flexBtn} />
           )}
-          <Button label={mode === 'create' ? '저장' : '수정'} onPress={submit} loading={pending} disabled={pending} style={styles.flexBtn} />
+          {mode === 'edit' && onDelete && (
+            <Button label="삭제" variant="danger" onPress={handleDelete} disabled={deleteMut.isPending} style={styles.flexBtn} />
+          )}
+          <Button label="저장" onPress={submit} loading={pending} disabled={pending} style={styles.flexBtn} />
         </View>
-
-        {mode === 'edit' && onDelete && (
-          <Button label="삭제" variant="danger" onPress={handleDelete} disabled={deleteMut.isPending} />
-        )}
-
-        {children}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -516,15 +562,21 @@ export function TransactionEntry({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   container: { padding: Spacing.three, gap: Spacing.three },
-  ownerEditText: { fontSize: 13, lineHeight: 18 },
-  lockedDim: { opacity: 0.5 },
+  bannerIcon: { fontSize: 16 },
+  ownerEditText: { fontSize: 13, lineHeight: 18, flex: 1 },
+  bold: { fontWeight: '700' },
   segRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: Spacing.two },
   segTrack: { width: 220 },
   closeSpacer: { width: 40 },
   errorText: { fontSize: 14, flex: 1 },
+  noteLine: { marginTop: -Spacing.two },
+  noteLineText: { fontSize: 12 },
   visibleToRow: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
   visibleToIcon: { marginTop: 1 },
   visibleToText: { fontSize: 12 },
+  peopleRow: { gap: 8 },
+  avatarsRow: { flexDirection: 'row', gap: 4 },
+  peopleText: { fontSize: 13 },
   actions: { flexDirection: 'row', gap: Spacing.two },
   flexBtn: { flex: 1 },
   limitBox: { borderRadius: Radius.lg, padding: Spacing.three, gap: Spacing.two },

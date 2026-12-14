@@ -327,10 +327,14 @@ Authorization: Bearer {accessToken}
     "changedBy": { "personId": 2, "name": "민준" }, "changedAt": "2026-06-21T02:00:00Z",
     "changedFields": [],
     "summary": { "memo": "마트", "categoryName": "식비", "amount": 52000, "occurredAt": "2026-06-19T08:30:00Z" },
-    "canRestore": true }
+    "canRestore": true, "before": { "amount": 50000, "...": "..." }, "after": null }
 ], "page": 0, "size": 30, "totalElements": 1, "totalPages": 1 } }
 ```
 - `canRestore`는 삭제 후 30일 이내이고 아직 복원되지 않았을 때 true. 복원 화면(`/ledger-history`)에서 이 목록을 쓴다.
+- `before`·`after`(UX-7, architecture/37 U7 추가): 단건 이력과 같은 스냅샷 — UPDATE 행만 둘 다 있고(바뀐 필드
+  "라벨 전 → 후" 줄을 그리는 데 쓴다), CREATE는 `before=null`, DELETE는 `after=null`. 단건 이력과 똑같이 **계좌
+  이름을 지금 보는 사람 기준으로 가린다**(`sourceAccountName`/`targetAccountName`— alive가 아니거나
+  `policy.canSee`가 false면 이름만 `null`, id는 유지).
 
 #### POST /api/v1/transactions/{id}/restore
 - 삭제된 거래를 되살린다(soft delete 해제). 순서: ① 삭제된 행 조회(없으면 404) ② §2-3과 동일한 역할 판정(계좌는
@@ -480,22 +484,43 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
 - `unread`(선택, boolean): true면 미읽음만.
 - `cursor`(선택): 마지막으로 받은 알림의 `id` — 그보다 작은 id부터(id 내림차순, 다음 페이지).
 - `limit`(선택): 기본 20, 최대 50.
-- 응답 item: `{ id, type, message, transactionId, accountId, createdAt, read }`
+- 응답 item: `{ id, type, message, transactionId, accountId, createdAt, read, actorPersonId, actorName, detail }`
   - `type`: `SHARED_ACCOUNT_SPEND | LIMIT_NEAR | LIMIT_EXCEEDED | GRANT_CHANGED | TX_EDITED_BY_OWNER | TX_DELETED_BY_OWNER`
     (뒤 2종은 S6·architecture/36 추가 — 아래 참고)
   - `message`: 서버가 생성 시점에 만들어 저장한 한국어 문장(예: "지아가 신한카드로 4,500원 썼어요")
   - `transactionId`/`accountId`: 있으면 클릭 시 이동 대상(거래 유형은 `/transaction/[id]`, 한도·공유 유형은 가계부 [계좌] 세그먼트)
   - `createdAt`: `visible_after`(실제 생성시각이 아니라 "보이기 시작한 시각")
+  - `actorPersonId`·`actorName`·`detail`(UX-7, architecture/37 U3 추가): 알림을 발생시킨 사람(아래 표의
+    "actor" 열)의 id·이름, 그리고 문장에서 뺀 세부 정보(아래 표). **이 3필드를 추가하기 전에 만들어진 기존
+    알림 행은 payload에 키가 없어 전부 `null`**이다 — 화면은 그때 아바타 없이 문장만 그린다.
+
+#### 유형별 문장·세부·actor (UX-7, architecture/37 §1.1)
+
+| 유형 | message | detail | actor |
+|---|---|---|---|
+| `SHARED_ACCOUNT_SPEND` | "{쓴 사람}가 {계좌}로 14,000원 썼어요" | 거래 `memo`가 있으면 memo, 없으면 카테고리 이름, 둘 다 없으면 `null` | 쓴 사람 |
+| `LIMIT_NEAR` | "{쓴 사람}의 {계좌} 이번 달 한도가 80%예요"(숫자 없음) | "80,000 / 100,000원" | 쓴 사람 |
+| `LIMIT_EXCEEDED` | "{쓴 사람}의 {계좌} 이번 달 한도를 넘었어요"(숫자 없음) | "120,000 / 100,000원" | 쓴 사람 |
+| `GRANT_CHANGED` | 그대로(공유함/해제함) | `null` | 공유를 바꾼 사람 |
+| `TX_EDITED_BY_OWNER` | "{소유자}가 '{label}' {바뀐 필드 한글}을 수정했어요"("거래의"가 빠졌다 — U4) | 금액이 바뀌었으면 "8,000 → 8,500원", 아니면 `null` | 소유자 |
+| `TX_DELETED_BY_OWNER` | 그대로 | `null` | 소유자 |
 
 #### `TX_EDITED_BY_OWNER` · `TX_DELETED_BY_OWNER` (S6, architecture/36 추가)
 - 수신자는 항상 **거래 작성자**. §2-3의 "수정자 역할"이 **OWNER**(작성자 본인이 아닌 계좌 소유자)일 때만 발송 —
   본인이 본인 거래를 수정/삭제할 땐 발송 안 함. `TransactionModifiedByOwnerEvent`를 S5 알림 리스너와는 별도의
   리스너 메서드가 처리(AFTER_COMMIT, 한쪽이 실패해도 다른 알림·커밋에 영향 없음).
-- `TX_EDITED_BY_OWNER` 문장: "{수정한 사람}가 '{메모 또는 카테고리}' 거래의 {바뀐 필드 한글(예: 금액, 메모)}을
-  수정했어요". `transactionId` 포함 → 클릭 시 `/transaction/[id]`.
-- `TX_DELETED_BY_OWNER` 문장: "{삭제한 사람}가 '{메모 또는 카테고리} {금액}원' 거래를 삭제했어요". 그 거래는 이미
-  삭제돼 상세로 못 가므로 `transactionId`가 와도 클릭 시 `/ledger-history`(변경 내역 화면)로 이동.
+- `transactionId` 포함. **클릭 시 이동은 둘 다 `/ledger-history`**(변경 내역 화면) — 수정 알림도 S6 H16(상세
+  이동)에서 UX-7 U5로 바뀌었다. 삭제는 그 거래가 이미 삭제돼 상세로 못 가서, 수정은 상세가 바뀐 값만 보여줘
+  "무엇이 바뀌었는지"가 안 보이기 때문.
 - 복원(`POST /transactions/{id}/restore`)은 알림을 보내지 않는다.
+
+#### 모바일 화면의 링크 문구 (UX-7 U5 — 팝오버는 링크 줄 자체가 없다)
+| type | 링크 문구 | 이동 |
+|---|---|---|
+| `SHARED_ACCOUNT_SPEND` | "보기 ›" | `/transaction/[id]` |
+| `LIMIT_NEAR`·`LIMIT_EXCEEDED` | "한도 보기 ›" | `/ledger?seg=accounts` |
+| `TX_EDITED_BY_OWNER`·`TX_DELETED_BY_OWNER` | "변경 내역 ›" | `/ledger-history` |
+| `GRANT_CHANGED` | "계좌 보기 ›" | `/ledger?seg=accounts` |
 
 #### GET /api/v1/notifications/unread-count
 - 응답 `data`: 미읽음 개수(숫자).

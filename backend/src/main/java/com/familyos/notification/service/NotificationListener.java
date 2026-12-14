@@ -77,7 +77,7 @@ public class NotificationListener {
     public void onTransactionModifiedByOwner(TransactionModifiedByOwnerEvent e) {
         try {
             notificationService.transactionModifiedByOwner(e.familyId(), e.transactionId(), e.actorPersonId(),
-                    e.authorPersonId(), e.kind(), e.changedFields(), e.label(), e.amount());
+                    e.authorPersonId(), e.kind(), e.changedFields(), e.label(), e.amount(), e.previousAmount());
         } catch (Exception ex) {
             log.warn("알림 생성 실패(TransactionModifiedByOwner familyId={}, txId={})", e.familyId(), e.transactionId(), ex);
         }

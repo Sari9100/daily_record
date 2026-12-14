@@ -23,6 +23,7 @@ import {
   type SegmentOption,
 } from '@/components/ui';
 import { MonthGrid } from '@/components/calendar/MonthGrid';
+import { NotificationBell } from '@/components/notification/NotificationBell';
 import { AccountsView } from '@/components/ledger/AccountsView';
 import { StatisticsView } from '@/components/ledger/StatisticsView';
 import { TransactionDetailBody } from '@/components/ledger/TransactionDetailBody';
@@ -530,6 +531,8 @@ export default function LedgerScreen() {
           <Pressable onPress={() => setSearchOpen(true)} hitSlop={8} accessibilityLabel="검색" style={styles.desktopIconBtn}>
             <Ionicons name="search" size={20} color={theme.text} />
           </Pressable>
+          {/* [UX-7 U1] 데스크톱 전용 머리 줄이라 AppHeader의 벨을 못 받는다 — 🔍 다음에 직접 둔다. */}
+          <NotificationBell />
         </View>
       ) : (
         <>

@@ -1,10 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import type { ApiResponse } from '@/domain/types';
 import type { AppNotification } from '@/domain/notification';
 
 const NOTIFICATIONS_KEY = ['notifications'];
 const UNREAD_COUNT_KEY = ['unreadCount'];
+const PAGE_SIZE = 20;
 
 function invalidate(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
@@ -25,14 +26,20 @@ export function useUnreadCount() {
   });
 }
 
-/** [N16] 목록은 열 때 가져오고, [더 보기]는 cursor(마지막 id)로 다음 페이지를 가져온다. */
-export function useNotifications(cursor?: number) {
-  return useQuery({
-    queryKey: [...NOTIFICATIONS_KEY, cursor ?? null],
-    queryFn: async () => {
-      const res = await api.get<ApiResponse<AppNotification[]>>('/notifications', { params: { cursor } });
+/**
+ * [N16, UX-7 U14] 목록 — `useInfiniteQuery`로 cursor(마지막 id)를 이어 받는다. 읽음·복원 뒤 무효화해도
+ * 이미 받은 페이지가 그대로 남아 있어(problems/32 N4와 같은 중복 문제가 없다) [더 보기]를 다시 누를 필요가
+ * 없다.
+ */
+export function useNotifications() {
+  return useInfiniteQuery({
+    queryKey: NOTIFICATIONS_KEY,
+    queryFn: async ({ pageParam }: { pageParam: number | undefined }) => {
+      const res = await api.get<ApiResponse<AppNotification[]>>('/notifications', { params: { cursor: pageParam } });
       return res.data.data ?? [];
     },
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (lastPage) => (lastPage.length >= PAGE_SIZE ? lastPage[lastPage.length - 1]?.id : undefined),
   });
 }
 

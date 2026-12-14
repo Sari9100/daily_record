@@ -1,7 +1,5 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AxiosError } from 'axios';
-import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 import { ko } from 'date-fns/locale';
 
@@ -93,7 +91,8 @@ export function TransactionDetailBody({
 
   // [S6 H2·H6] canEdit = editRole != null(작성자 AUTHOR 또는 계좌 소유자 OWNER). 둘 다 아니면 읽기 전용.
   if (t.editRole == null) {
-    const authorName = familyQ.data?.find((m) => m.personId === t.createdBy)?.name ?? '알 수 없음';
+    const writer = t.createdBy != null ? familyQ.data?.find((m) => m.personId === t.createdBy) : undefined;
+    const authorName = writer?.name ?? '알 수 없음';
 
     // §3.7 한 줄은 "입력값 대신 거래 값"으로 계산 — 거래의 출금·입금 계좌를 내가 보는 Account 목록에서 찾아 relation을 쓴다.
     const txAccounts = (accountsQ.data ?? []).filter(
@@ -102,14 +101,20 @@ export function TransactionDetailBody({
     // 마스킹(위에서 처리)이 아닌 한 이 지점의 transactionType/amount/visibility 는 항상 서버가 채워 준다.
     const type: TransactionType = t.transactionType ?? 'EXPENSE';
     const visibility = t.visibility ?? 'PRIVATE';
-    const writer = t.createdBy != null ? familyQ.data?.find((m) => m.personId === t.createdBy) : undefined;
-    const visibleToResult = me
+    // [UX-7 U9] "볼 수 있는 사람"을 쓴 사람(작성자) 기준으로 — 자녀 자동 열람 여부도 작성자의 값을 쓴다.
+    // 보는 사람이 작성자 본인이면(드문 경우 — 보통 여기는 둘 다 아닌 제3자) 지금 설정값을 그대로 쓴다.
+    const isSelfAuthor = me != null && t.createdBy === me.personId;
+    const myShareLedgerWithParents = isSelfAuthor
+      ? settingsQ.data?.shareLedgerWithParents ?? false
+      : writer?.ledgerShared ?? false;
+    const visibleToResult = me && writer
       ? visibleTo({
           me: { personId: me.personId, name: me.name, role: me.role },
+          author: { personId: writer.personId, name: writer.name, role: writer.role },
           members: (familyQ.data ?? []).map((m) => ({ personId: m.personId, name: m.name, role: m.role })),
           visibility,
           accounts: txAccounts.map((a) => ({ ownerPersonId: a.ownerPersonId, relation: a.relation })),
-          myShareLedgerWithParents: settingsQ.data?.shareLedgerWithParents ?? false,
+          myShareLedgerWithParents,
         })
       : null;
 
@@ -163,7 +168,7 @@ export function TransactionDetailBody({
         )}
 
         <View style={[styles.noticeBox, { backgroundColor: theme.surfaceMuted }]}>
-          <Text style={[styles.noticeText, { color: theme.textSecondary }]}>작성자만 수정할 수 있어요.</Text>
+          <Text style={[styles.noticeText, { color: theme.textSecondary }]}>쓴 사람과 계좌 주인만 수정할 수 있어요.</Text>
         </View>
       </ScrollView>
     );
@@ -186,9 +191,19 @@ export function TransactionDetailBody({
     subjectPersonId: t.subjectPersonId,
   };
 
-  // [S6 H19] 소유자 수정 — 유형·계좌·공개범위·공유토글을 TransactionEntry 가 읽기 전용으로 보인다.
-  const authorName = familyQ.data?.find((m) => m.personId === t.createdBy)?.name ?? '작성자';
-  const ownerEdit = t.editRole === 'OWNER' ? { authorName } : undefined;
+  // [S6 H19, UX-7 U9] 소유자 수정 — 유형·계좌·공개범위·공유토글을 TransactionEntry 가 잠그고, "볼 수
+  // 있는 사람"도 이 작성자 기준으로 계산한다(ownerEdit가 없으면, 즉 작성자 본인 수정이면 TransactionEntry가
+  // 알아서 me 기준으로 계산한다).
+  const writer = familyQ.data?.find((m) => m.personId === t.createdBy);
+  const ownerEdit =
+    t.editRole === 'OWNER'
+      ? {
+          authorName: writer?.name ?? '작성자',
+          authorPersonId: t.createdBy ?? -1,
+          authorRole: writer?.role ?? 'PARENT',
+          authorLedgerShared: writer?.ledgerShared ?? false,
+        }
+      : undefined;
 
   return (
     <TransactionEntry
@@ -203,23 +218,9 @@ export function TransactionDetailBody({
         await deleteMut.mutateAsync(id);
         onClose();
       }}>
-      <HistorySection transactionId={id} />
+      {/* [S6 H14, UX-7 U12] 접힘 토글 제거 — TransactionHistoryList가 자체 카드로 그린다. */}
+      <TransactionHistoryList transactionId={id} />
     </TransactionEntry>
-  );
-}
-
-/** [S6 H14] 접힌 [변경 이력 ▸] — 작성자·소유자만 이 분기(editRole != null)까지 온다. */
-function HistorySection({ transactionId }: { transactionId: number }) {
-  const theme = useTheme();
-  const [open, setOpen] = useState(false);
-  return (
-    <View style={styles.historySection}>
-      <Pressable onPress={() => setOpen((v) => !v)} style={styles.historyToggle} hitSlop={8}>
-        <Text style={[styles.historyToggleText, { color: theme.textSecondary }]}>변경 이력</Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={theme.textSecondary} />
-      </Pressable>
-      {open && <TransactionHistoryList transactionId={transactionId} />}
-    </View>
   );
 }
 
@@ -251,7 +252,4 @@ const styles = StyleSheet.create({
   visibleToText: { fontSize: 13 },
   noticeBox: { borderRadius: Radius.md, padding: Spacing.three, marginTop: Spacing.two },
   noticeText: { fontSize: 14 },
-  historySection: { marginTop: Spacing.two },
-  historyToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: Spacing.two },
-  historyToggleText: { fontSize: 13, fontWeight: '600' },
 });
