@@ -14,7 +14,9 @@ const PAGE_SIZE = 20;
 
 /**
  * [N18] 공용 알림 목록(모바일 화면·태블릿/데스크톱 팝오버가 함께 쓴다). 행 = 읽지 않음 점 + 문장 +
- * "3분 전". 누르면 읽음 처리 후 이동 — 거래 유형은 /transaction/[id], 그 외(한도·공유)는 /ledger?seg=accounts.
+ * "3분 전". 누르면 읽음 처리 후 이동 — 거래 유형(수정 포함)은 /transaction/[id], 삭제(S6 H16,
+ * TX_DELETED_BY_OWNER — 그 거래는 이미 삭제돼 상세로 못 간다)는 /ledger-history, 그 외(한도·공유)는
+ * /ledger?seg=accounts.
  */
 export function NotificationList({ onNavigated }: { onNavigated?: () => void }) {
   const theme = useTheme();
@@ -32,7 +34,9 @@ export function NotificationList({ onNavigated }: { onNavigated?: () => void }) 
   const openItem = async (n: AppNotification) => {
     if (!n.read) await markRead.mutateAsync(n.id);
     onNavigated?.();
-    if (n.transactionId != null) {
+    if (n.type === 'TX_DELETED_BY_OWNER') {
+      router.push('/ledger-history' as never); // [S6 H16] 삭제된 거래라 상세로 못 간다.
+    } else if (n.transactionId != null) {
       router.push({ pathname: '/transaction/[id]', params: { id: n.transactionId } });
     } else {
       router.push('/ledger?seg=accounts');

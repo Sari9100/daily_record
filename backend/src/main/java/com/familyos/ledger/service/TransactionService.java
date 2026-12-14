@@ -10,7 +10,9 @@ import com.familyos.common.security.VisibilityGuard;
 import com.familyos.common.web.PageResponse;
 import com.familyos.collection.repository.CollectionRepository;
 import com.familyos.ledger.access.LedgerAccessPolicy;
+import com.familyos.ledger.access.LedgerRejectReason;
 import com.familyos.ledger.access.ViewerContext;
+import com.familyos.ledger.dto.DeletedTransactionRow;
 import com.familyos.ledger.dto.LimitWarning;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
@@ -21,11 +23,17 @@ import com.familyos.ledger.entity.SettlementStatus;
 import com.familyos.ledger.entity.Transaction;
 import com.familyos.ledger.entity.TransactionSource;
 import com.familyos.ledger.entity.TransactionType;
+import com.familyos.ledger.history.ChangedVia;
+import com.familyos.ledger.history.HistoryAction;
+import com.familyos.ledger.history.TransactionHistoryService;
+import com.familyos.ledger.history.dto.TransactionSnapshot;
 import com.familyos.ledger.mapper.TransactionQueryMapper;
+import com.familyos.ledger.mapper.TransactionRestoreMapper;
 import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.ledger.repository.CategoryRepository;
 import com.familyos.ledger.repository.TransactionRepository;
 import com.familyos.notification.event.TransactionDeletedEvent;
+import com.familyos.notification.event.TransactionModifiedByOwnerEvent;
 import com.familyos.notification.event.TransactionSavedEvent;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.tag.entity.Tag;
@@ -40,6 +48,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -56,17 +65,24 @@ import java.util.stream.Collectors;
  *
  * <p>검증 순서(골든 패스): ① 거래유형-계좌 규칙·visibility(422) → ①-b 계좌 사용 권한
  * (LedgerAccessPolicy, 422 ACCOUNT_NOT_USABLE) → ② 참조 alive(422) →
- * ③ VisibilityGuard(수정/삭제, 404) → ④ 서버 결정값(settlement) → ⑤ 저장/soft-delete.
+ * ③ 수정자 역할(editRole, 404) → ④ 서버 결정값(settlement) → ⑤ 저장/soft-delete.
  *
  * <p>거래 열람(목록·단건)은 S2(architecture/17)부터 {@code TransactionQueryMapper}(MyBatis)로
  * 이관했다 — 권한 규칙은 {@code LedgerAccessFragments} 한 곳. [S3, architecture/25] 마스킹 행은
  * {@code TransactionRow.masked} 로만 식별하고 <b>JPA로 로딩하지 않는다</b>(G4) — 민감 값이 앱
- * 메모리에 올라오지 않는다. 수정·삭제는 여전히 작성자 본인만({@link VisibilityGuard#assertCanEdit}) —
- * 마스킹 거래는 작성자가 아니므로 자동으로 404.
+ * 메모리에 올라오지 않는다.
+ *
+ * <p>[S6, architecture/36] 수정·삭제 권한은 {@code VisibilityGuard.assertCanEdit}(작성자 본인만) 대신
+ * {@link LedgerAccessPolicy#editRole}(AUTHOR 또는 OWNER, H2·H3)을 쓴다. {@code linkToCollection}만
+ * 예전처럼 작성자 전용(H3)이라 {@code VisibilityGuard}를 그대로 쓴다. 모든 생성·수정·삭제·복원·묶음연결은
+ * {@code TransactionHistoryService.record}로 같은 트랜잭션에서 이력을 남긴다(H8) — 이력 기록 실패는
+ * 거래 저장도 롤백한다(알림과 달리 AFTER_COMMIT이 아니다).
  */
 @Service
 @Transactional(readOnly = true)
 public class TransactionService {
+
+    private static final int RESTORE_WINDOW_DAYS = 30;
 
     private final TransactionRepository transactionRepository;
     private final AccountRepository accountRepository;
@@ -79,7 +95,9 @@ public class TransactionService {
     private final SoftDeleteSupport softDeleteSupport;
     private final LedgerAccessPolicy policy;
     private final TransactionQueryMapper queryMapper;
+    private final TransactionRestoreMapper restoreMapper;
     private final LedgerLimitService limitService;
+    private final TransactionHistoryService historyService;
     private final ApplicationEventPublisher eventPublisher;
 
     public TransactionService(TransactionRepository transactionRepository,
@@ -93,7 +111,9 @@ public class TransactionService {
                               SoftDeleteSupport softDeleteSupport,
                               LedgerAccessPolicy policy,
                               TransactionQueryMapper queryMapper,
+                              TransactionRestoreMapper restoreMapper,
                               LedgerLimitService limitService,
+                              TransactionHistoryService historyService,
                               ApplicationEventPublisher eventPublisher) {
         this.transactionRepository = transactionRepository;
         this.accountRepository = accountRepository;
@@ -106,7 +126,9 @@ public class TransactionService {
         this.softDeleteSupport = softDeleteSupport;
         this.policy = policy;
         this.queryMapper = queryMapper;
+        this.restoreMapper = restoreMapper;
         this.limitService = limitService;
+        this.historyService = historyService;
         this.eventPublisher = eventPublisher;
     }
 
@@ -154,7 +176,7 @@ public class TransactionService {
             }
             Transaction t = byId.get(row.id());
             if (t != null) {
-                content.add(toResponse(t, v, accounts, categories, tagNames));
+                content.add(toResponse(t, v, accounts, categories, tagNames, row.modifiedBy()));
             }
         }
         return PageResponse.from(new PageImpl<>(content, PageRequest.of(page, size), total));
@@ -177,7 +199,7 @@ public class TransactionService {
         Transaction tx = transactionRepository.findByIdAndFamilyId(id, v.familyId())
                 .orElseThrow(() -> NotFoundException.of("거래", id));
         return toResponse(tx, v, loadAccounts(v.familyId(), List.of(tx)),
-                loadCategories(v.familyId(), List.of(tx)), loadTagNames(v.familyId(), List.of(tx)));
+                loadCategories(v.familyId(), List.of(tx)), loadTagNames(v.familyId(), List.of(tx)), row.modifiedBy());
     }
 
     /** view 검증. MEMBER 는 부모만, memberId 는 같은 가족 구성원이어야 한다(위반 422). */
@@ -243,23 +265,39 @@ public class TransactionService {
         transactionRepository.flush();
         List<LimitWarning> warnings = limitService.evaluate(tx, v.personId()).map(List::of).orElse(List.of());
 
+        // [S6 H8·H9] 이력 CREATE. source=TELEGRAM 생성만 HERMES.
+        ChangedVia via = tx.getSource() == TransactionSource.TELEGRAM ? ChangedVia.HERMES : ChangedVia.APP;
+        TransactionSnapshot after = historyService.snapshotOf(familyId, tx);
+        historyService.record(familyId, tx.getId(), HistoryAction.CREATE, v.personId(), via, null, after);
+
         eventPublisher.publishEvent(new TransactionSavedEvent(familyId, tx.getId(), v.personId(), true, warnings));
 
         return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
-                loadTagNames(familyId, List.of(tx))).withWarnings(warnings);
+                loadTagNames(familyId, List.of(tx)), null).withWarnings(warnings);
     }
 
     @Transactional
     public TransactionResponse update(Long id, TransactionRequest req) {
-        AuthUser user = FamilyContext.require();
         ViewerContext v = policy.viewer();
         Long familyId = v.familyId();
         Transaction tx = transactionRepository.findByIdAndFamilyId(id, familyId)
                 .orElseThrow(() -> NotFoundException.of("거래", id));
 
-        // ③ 작성자 본인만 수정 (위반 404)
-        visibilityGuard.assertCanEdit(tx, user);
+        // ③ 수정자 역할(H2·H3) — AUTHOR 또는 OWNER, 아니면 404
+        Account existingSrc = accountOrNull(familyId, tx.getSourceAccountId());
+        Account existingTgt = accountOrNull(familyId, tx.getTargetAccountId());
+        LedgerAccessPolicy.EditRole role = policy.editRole(tx.getCreatedBy(),
+                LedgerAccessPolicy.AccountOwnerInfo.of(existingSrc), LedgerAccessPolicy.AccountOwnerInfo.of(existingTgt), v);
+        if (role == null) {
+            throw NotFoundException.of("거래", id);
+        }
+        boolean isOwnerEdit = role == LedgerAccessPolicy.EditRole.OWNER;
+        if (isOwnerEdit) {
+            assertOwnerEditAllowed(tx, req); // [H4] 422 OWNER_EDIT_RESTRICTED
+        }
+
+        TransactionSnapshot before = historyService.snapshotOf(familyId, tx);
 
         // ① 입력 규칙 + ② 참조 alive
         validateVisibility(req.visibility());
@@ -268,20 +306,22 @@ public class TransactionService {
         Set<Long> tagIds = new LinkedHashSet<>(req.tagIdsOrEmpty());
         validateTagsAlive(familyId, tagIds);
 
-        // ①-b 계좌 사용 권한 — 계좌 또는 거래유형이 바뀐 쪽만 재검증(problems/13 O1: 유형만 바꿔도 검증)
+        // ①-b 계좌 사용 권한 — [H4] 소유자 수정은 계좌·유형이 잠겨 있으므로(값 불변) 재검증을 건너뛴다.
         Account src = loadAccountAlive(familyId, req.sourceAccountId());
         Account tgt = loadAccountAlive(familyId, req.targetAccountId());
         boolean typeChanged = req.transactionType() != tx.getTransactionType();
-        if (src != null && (typeChanged || !Objects.equals(req.sourceAccountId(), tx.getSourceAccountId()))) {
-            policy.assertUsable(src, req.transactionType(), true, v);
-        }
-        if (tgt != null && (typeChanged || !Objects.equals(req.targetAccountId(), tx.getTargetAccountId()))) {
-            policy.assertUsable(tgt, req.transactionType(), false, v);
+        if (!isOwnerEdit) {
+            if (src != null && (typeChanged || !Objects.equals(req.sourceAccountId(), tx.getSourceAccountId()))) {
+                policy.assertUsable(src, req.transactionType(), true, v);
+            }
+            if (tgt != null && (typeChanged || !Objects.equals(req.targetAccountId(), tx.getTargetAccountId()))) {
+                policy.assertUsable(tgt, req.transactionType(), false, v);
+            }
         }
         policy.assertVisibilityAllowed(req.visibility(), src, tgt, v);
 
         boolean visibleToGrantees = req.visibleToGranteesOrDefault();
-        if (visibleToGrantees) {
+        if (!isOwnerEdit && visibleToGrantees) {
             policy.assertCanSetVisibleToGrantees(req.transactionType(), src, v);
         }
 
@@ -295,18 +335,34 @@ public class TransactionService {
 
         // [S7] 행이 이미 새 금액으로 바뀐 뒤 flush 하므로, 합계에 기존 금액이 이중으로 들어가지 않는다.
         transactionRepository.flush();
-        List<LimitWarning> warnings = limitService.evaluate(tx, v.personId()).map(List::of).orElse(List.of());
+
+        // [S6 H8] 이력 UPDATE — 바뀐 게 없으면 record()가 알아서 기록하지 않는다.
+        TransactionSnapshot after = historyService.snapshotOf(familyId, tx);
+        List<String> changedFields = historyService.record(
+                familyId, tx.getId(), HistoryAction.UPDATE, v.personId(), ChangedVia.APP, before, after);
+
+        // [H5] 소유자 수정은 한도 판정 제외.
+        List<LimitWarning> warnings = isOwnerEdit
+                ? List.of()
+                : limitService.evaluate(tx, v.personId()).map(List::of).orElse(List.of());
 
         eventPublisher.publishEvent(new TransactionSavedEvent(familyId, tx.getId(), v.personId(), false, warnings));
 
+        // [H16·H17] 소유자가 실제로 뭔가 바꿨을 때만 작성자에게 알림.
+        if (isOwnerEdit && !changedFields.isEmpty()) {
+            eventPublisher.publishEvent(new TransactionModifiedByOwnerEvent(familyId, tx.getId(), v.personId(),
+                    tx.getCreatedBy(), TransactionModifiedByOwnerEvent.Kind.EDITED, changedFields, labelOf(after), tx.getAmount()));
+        }
+
         return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
-                loadTagNames(familyId, List.of(tx))).withWarnings(warnings);
+                loadTagNames(familyId, List.of(tx)), modifiedByOf(tx)).withWarnings(warnings);
     }
 
     /**
-     * 다중선택한 거래를 한 묶음에 일괄 연결(가계부 다중선택 → 묶음 연결). 각 거래는 작성자 본인만(VisibilityGuard).
-     * 다른 필드는 건드리지 않음 — 마스킹된 클라 데이터로 되돌려쓰는 위험을 피하기 위해 서버가 로드한 엔티티만 사용.
+     * 다중선택한 거래를 한 묶음에 일괄 연결(가계부 다중선택 → 묶음 연결). 각 거래는 작성자 본인만(H3,
+     * {@code VisibilityGuard} 그대로). 다른 필드는 건드리지 않음 — 마스킹된 클라 데이터로 되돌려쓰는
+     * 위험을 피하기 위해 서버가 로드한 엔티티만 사용. [S6 H8] 항목마다 이력을 남긴다.
      */
     @Transactional
     public int linkToCollection(List<Long> transactionIds, @Nullable Long collectionId) {
@@ -322,7 +378,10 @@ public class TransactionService {
             Transaction tx = transactionRepository.findByIdAndFamilyId(id, familyId)
                     .orElseThrow(() -> NotFoundException.of("거래", id));
             visibilityGuard.assertCanEdit(tx, user);
+            TransactionSnapshot before = historyService.snapshotOf(familyId, tx);
             tx.changeCollection(collectionId);
+            TransactionSnapshot after = historyService.snapshotOf(familyId, tx);
+            historyService.record(familyId, id, HistoryAction.UPDATE, user.personId(), ChangedVia.APP, before, after);
             updated++;
         }
         return updated;
@@ -330,15 +389,92 @@ public class TransactionService {
 
     @Transactional
     public void delete(Long id) {
-        AuthUser user = FamilyContext.require();
-        Transaction tx = transactionRepository.findByIdAndFamilyId(id, user.familyId())
+        ViewerContext v = policy.viewer();
+        Long familyId = v.familyId();
+        Transaction tx = transactionRepository.findByIdAndFamilyId(id, familyId)
                 .orElseThrow(() -> NotFoundException.of("거래", id));
-        visibilityGuard.assertCanEdit(tx, user); // 작성자 본인만
+
+        Account existingSrc = accountOrNull(familyId, tx.getSourceAccountId());
+        Account existingTgt = accountOrNull(familyId, tx.getTargetAccountId());
+        LedgerAccessPolicy.EditRole role = policy.editRole(tx.getCreatedBy(),
+                LedgerAccessPolicy.AccountOwnerInfo.of(existingSrc), LedgerAccessPolicy.AccountOwnerInfo.of(existingTgt), v);
+        if (role == null) {
+            throw NotFoundException.of("거래", id);
+        }
+
+        TransactionSnapshot before = historyService.snapshotOf(familyId, tx);
+
         // 태그 연결도 함께 soft-delete (Tag 자체는 보존)
-        transactionTagRepository.findByTransactionIdAndFamilyId(id, user.familyId())
+        transactionTagRepository.findByTransactionIdAndFamilyId(id, familyId)
                 .forEach(tt -> softDeleteSupport.softDelete(tt, transactionTagRepository));
         softDeleteSupport.softDelete(tx, transactionRepository);
-        eventPublisher.publishEvent(new TransactionDeletedEvent(user.familyId(), id));
+
+        historyService.record(familyId, id, HistoryAction.DELETE, v.personId(), ChangedVia.APP, before, null);
+
+        eventPublisher.publishEvent(new TransactionDeletedEvent(familyId, id));
+
+        if (role == LedgerAccessPolicy.EditRole.OWNER) {
+            eventPublisher.publishEvent(new TransactionModifiedByOwnerEvent(familyId, id, v.personId(),
+                    tx.getCreatedBy(), TransactionModifiedByOwnerEvent.Kind.DELETED, List.of(), labelOf(before), before.amount()));
+        }
+    }
+
+    /**
+     * [S6 H11] 삭제 복원. 삭제된 행은 {@code @SoftDelete}가 가려 MyBatis({@link TransactionRestoreMapper})로
+     * 직접 조회한다. 순서는 스펙 ①~⑨ 그대로 — 권한(②) → 30일(③) → 참조 alive(④) → 작성자만 계좌
+     * 사용 재검증(⑤) → 복원 UPDATE(⑥) → 태그 복원(⑦) → 이력 RESTORE(⑧) → 단건 GET과 같은 응답(⑨).
+     */
+    @Transactional
+    public TransactionResponse restore(Long id) {
+        ViewerContext v = policy.viewer();
+        Long familyId = v.familyId();
+
+        // ① 삭제된 행 조회
+        DeletedTransactionRow row = restoreMapper.findDeletedTransaction(familyId, id);
+        if (row == null) {
+            throw NotFoundException.of("거래", id);
+        }
+
+        // ② 권한(H2와 같은 규칙, 계좌는 삭제 포함)
+        LedgerAccessPolicy.AccountOwnerInfo src = row.sourceOwnerType() == null ? null
+                : new LedgerAccessPolicy.AccountOwnerInfo(row.sourceOwnerType(), row.sourceOwnerPersonId());
+        LedgerAccessPolicy.AccountOwnerInfo tgt = row.targetOwnerType() == null ? null
+                : new LedgerAccessPolicy.AccountOwnerInfo(row.targetOwnerType(), row.targetOwnerPersonId());
+        LedgerAccessPolicy.EditRole role = policy.editRole(row.createdBy(), src, tgt, v);
+        if (role == null) {
+            throw NotFoundException.of("거래", id);
+        }
+
+        // ③ 30일 기한
+        if (row.deletedAt().isBefore(Instant.now().minus(RESTORE_WINDOW_DAYS, ChronoUnit.DAYS))) {
+            throw BusinessException.withReason(LedgerRejectReason.RESTORE_EXPIRED, "삭제한 지 30일이 지나 복원할 수 없어요.");
+        }
+
+        // ④ 참조 alive 재검증
+        assertReferencesAliveForRestore(familyId, row);
+
+        // ⑤ 복원자가 작성자일 때만 출금 계좌 사용 권한 재검증(소유자 복원은 건너뜀)
+        if (role == LedgerAccessPolicy.EditRole.AUTHOR && row.sourceAccountId() != null) {
+            Account source = accountRepository.findByIdAndFamilyId(row.sourceAccountId(), familyId)
+                    .orElseThrow(() -> NotFoundException.of("거래", id)); // ④에서 이미 alive 확인됨
+            policy.assertUsable(source, row.transactionType(), true, v);
+        }
+
+        // ⑥ 복원 UPDATE
+        restoreMapper.restoreTransaction(familyId, id);
+        // ⑦ 태그 연결 복원(H12) — 원래 삭제 시각(now로 바뀌기 전) 기준 10초 창
+        restoreMapper.restoreTagLinks(familyId, id, row.deletedAt());
+
+        Transaction restored = transactionRepository.findByIdAndFamilyId(id, familyId)
+                .orElseThrow(() -> NotFoundException.of("거래", id));
+
+        // ⑧ 이력 RESTORE(복원은 알림 없음, H16)
+        TransactionSnapshot after = historyService.snapshotOf(familyId, restored);
+        historyService.record(familyId, id, HistoryAction.RESTORE, v.personId(), ChangedVia.APP, null, after);
+
+        // ⑨ 단건 GET과 같은 응답
+        return toResponse(restored, v, loadAccounts(familyId, List.of(restored)),
+                loadCategories(familyId, List.of(restored)), loadTagNames(familyId, List.of(restored)), modifiedByOf(restored));
     }
 
     // ---- 규칙 검증 ----
@@ -441,6 +577,52 @@ public class TransactionService {
                 .orElseThrow(() -> new BusinessException("계좌가 존재하지 않거나 삭제되었습니다: id=" + accountId));
     }
 
+    /** [S6] editRole 판정용 — 계좌가 삭제돼 없어졌으면 null(해당 축으로는 OWNER 판정을 못 한다. alive 검증과 무관). */
+    private @Nullable Account accountOrNull(Long familyId, @Nullable Long accountId) {
+        return accountId == null ? null : accountRepository.findByIdAndFamilyId(accountId, familyId).orElse(null);
+    }
+
+    /** [S6 H4] 소유자 수정은 유형·계좌·공개범위·공유설정·대상인물을 바꿀 수 없다. 위반 422. */
+    private void assertOwnerEditAllowed(Transaction tx, TransactionRequest req) {
+        boolean locked = req.transactionType() != tx.getTransactionType()
+                || !Objects.equals(req.sourceAccountId(), tx.getSourceAccountId())
+                || !Objects.equals(req.targetAccountId(), tx.getTargetAccountId())
+                || req.visibility() != tx.getVisibility()
+                || req.visibleToGranteesOrDefault() != tx.isVisibleToGrantees()
+                || !Objects.equals(req.subjectPersonId(), tx.getSubjectPersonId());
+        if (locked) {
+            throw BusinessException.withReason(LedgerRejectReason.OWNER_EDIT_RESTRICTED,
+                    "계좌 소유자는 유형·계좌·공개 범위·공유 설정·대상 인물을 바꿀 수 없어요.");
+        }
+    }
+
+    /** [S6 H11 ④] 복원 대상의 참조(계좌·카테고리·subject·이벤트)가 모두 alive 인지. 하나라도 지워졌으면 422. */
+    private void assertReferencesAliveForRestore(Long familyId, DeletedTransactionRow row) {
+        boolean dead =
+                (row.sourceAccountId() != null && accountRepository.findByIdAndFamilyId(row.sourceAccountId(), familyId).isEmpty())
+                || (row.targetAccountId() != null && accountRepository.findByIdAndFamilyId(row.targetAccountId(), familyId).isEmpty())
+                || (row.categoryId() != null && categoryRepository.findByIdAndFamilyId(row.categoryId(), familyId).isEmpty())
+                || (row.subjectPersonId() != null && !membershipRepository.existsByFamily_IdAndPerson_Id(familyId, row.subjectPersonId()))
+                || (row.collectionId() != null && collectionRepository.findByIdAndFamilyId(row.collectionId(), familyId).isEmpty());
+        if (dead) {
+            throw BusinessException.withReason(LedgerRejectReason.RESTORE_REFERENCE_GONE,
+                    "연결된 계좌나 카테고리가 삭제돼 복원할 수 없어요.");
+        }
+    }
+
+    /** [S6 H16] 소유자 알림 문장의 대상 표기 — 메모가 있으면 메모, 없으면 카테고리명, 둘 다 없으면 "거래". */
+    private static String labelOf(TransactionSnapshot s) {
+        if (s.memo() != null && !s.memo().isBlank()) {
+            return s.memo();
+        }
+        return s.categoryName() != null ? s.categoryName() : "거래";
+    }
+
+    /** [S6 H7] updated_by가 있고 created_by와 다르면 그 값, 아니면 null. */
+    private static @Nullable Long modifiedByOf(Transaction t) {
+        return t.getUpdatedBy() != null && !t.getUpdatedBy().equals(t.getCreatedBy()) ? t.getUpdatedBy() : null;
+    }
+
     /**
      * settlement_status 서버 결정. MVP(A): 전부 NONE (사용자 결정, docs/02-214).
      * 확장 B 에서 공동(visibility PARENTS/FAMILY)→PENDING 으로 전환할 단일 지점.
@@ -464,18 +646,22 @@ public class TransactionService {
 
     private TransactionResponse toResponse(Transaction t, ViewerContext v,
                                            Map<Long, Account> accounts, Map<Long, Category> categories,
-                                           Map<Long, List<String>> tagNames) {
+                                           Map<Long, List<String>> tagNames, @Nullable Long modifiedBy) {
+        Account src = account(t.getSourceAccountId(), accounts);
+        Account tgt = account(t.getTargetAccountId(), accounts);
+        LedgerAccessPolicy.EditRole role = policy.editRole(t.getCreatedBy(),
+                LedgerAccessPolicy.AccountOwnerInfo.of(src), LedgerAccessPolicy.AccountOwnerInfo.of(tgt), v);
         return new TransactionResponse(
                 t.getId(), t.getTransactionType(), t.getAmount(), t.getCurrency(),
                 categoryRef(t.getCategoryId(), categories),
-                accountRef(account(t.getSourceAccountId(), accounts), v),
-                accountRef(account(t.getTargetAccountId(), accounts), v),
+                accountRef(src, v), accountRef(tgt, v),
                 t.getSubjectPersonId(), t.getVisibility(), t.getSettlementStatus(),
                 t.getOccurredAt(), t.getMemo(), t.getCollectionId(),
                 tagNames.getOrDefault(t.getId(), List.of()),
                 t.getCreatedBy(),
-                v.personId().equals(t.getCreatedBy()),
-                false, t.isVisibleToGrantees(), List.of());
+                role != null,
+                false, t.isVisibleToGrantees(), List.of(),
+                role == null ? null : role.name(), modifiedBy);
     }
 
     private @Nullable Account account(@Nullable Long id, Map<Long, Account> accounts) {

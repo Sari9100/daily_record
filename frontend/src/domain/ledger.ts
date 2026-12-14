@@ -32,6 +32,53 @@ export type Transaction = {
   visibleToGrantees: boolean;
   /** [S7] create/update 응답에만 있다(목록·단건 조회는 []). architecture/28 §1.2. */
   warnings?: LimitWarning[];
+  /** [S6] "AUTHOR"/"OWNER"/null. canEdit = editRole != null(의미 확장, 필드는 유지). */
+  editRole: 'AUTHOR' | 'OWNER' | null;
+  /** [S6] updated_by가 있고 created_by와 다르면 그 값(작성자가 아닌 사람이 마지막으로 고침), 아니면 null. */
+  modifiedBy: number | null;
+};
+
+// ---- [S6, architecture/36] 변경 이력·복원 ----
+
+export type HistoryAction = 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE';
+
+/** [S6 H14] `GET /transactions/{id}/history` 항목. */
+export type TransactionHistoryItem = {
+  action: HistoryAction;
+  changedBy: { personId: number; name: string } | null;
+  changedVia: 'APP' | 'HERMES';
+  changedAt: string;
+  changedFields: string[];
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+};
+
+/** [S6 H15] `GET /transactions/history` 목록 행. */
+export type LedgerHistoryItem = {
+  historyId: number;
+  transactionId: number;
+  action: HistoryAction;
+  changedBy: { personId: number; name: string } | null;
+  changedAt: string;
+  changedFields: string[];
+  summary: { memo: string | null; categoryName: string | null; amount: number; occurredAt: string };
+  canRestore: boolean;
+};
+
+/** [S6 H16] changed_fields 키 → 한국어(소유자 수정에서만 나오는 값만). */
+export const CHANGED_FIELD_LABEL: Record<string, string> = {
+  amount: '금액',
+  categoryId: '카테고리',
+  memo: '메모',
+  occurredAt: '날짜',
+  tagIds: '태그',
+  collectionId: '이벤트',
+  type: '유형',
+  sourceAccountId: '출금 계좌',
+  targetAccountId: '입금 계좌',
+  visibility: '공개 범위',
+  visibleToGrantees: '공유받은 사람에게 보이기',
+  subjectPersonId: '대상 인물',
 };
 
 /** [S7] 공유 계좌 월 한도 경고(architecture/28 Z5) — 저장은 막지 않는다. */

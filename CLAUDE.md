@@ -29,6 +29,10 @@
 - 모든 삭제는 `deleted_at`을 채우는 soft delete. JPA는 Hibernate 7 `@SoftDelete(columnName="deleted_at", strategy=TIMESTAMP)`로 처리.
 - `deleted_by`는 `@SoftDelete`가 자동 관리하지 않으므로 **서비스 계층에서 직접 set 후** soft-delete 호출.
 - 예외: `refresh_token` 테이블만 물리 관리(`revoked` 플래그). BaseEntity 비상속.
+- **BaseEntity 미상속 예외**(soft-delete 관례를 각자 다르게 따름): `refresh_token`(물리 관리, 위 항목),
+  `notification`(S5 — soft-delete하되 `@SoftDelete` 대신 `@SQLRestriction`과 서비스의 직접 set),
+  `transaction_history`(S6 — 추가 전용, 영구 보관이라 삭제 자체가 없음). 셋 다 `created_at`을
+  엔티티가 `Instant.now()`로 직접 채운다(DB 디폴트 없음).
 
 ### 1-2. family_id 멀티테넌트 경계 — 절대 누락 금지
 - 모든 `FamilyScopedEntity` 조회/쓰기는 **반드시 family_id로 격리**된다.

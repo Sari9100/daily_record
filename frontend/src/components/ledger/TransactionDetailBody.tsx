@@ -1,10 +1,13 @@
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AxiosError } from 'axios';
+import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 import { ko } from 'date-fns/locale';
 
 import { EmptyState, MemberAvatar, PermissionBadge } from '@/components/ui';
 import { TransactionEntry, type TransactionInitial } from './TransactionEntry';
+import { TransactionHistoryList } from './TransactionHistoryList';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAccounts, useDeleteTransaction, useTransaction } from '@/api/ledger';
@@ -88,7 +91,8 @@ export function TransactionDetailBody({
     return <EmptyState text="비공개 거래예요. 금액과 내용은 작성자만 볼 수 있어요." />;
   }
 
-  if (t.canEdit === false) {
+  // [S6 H2·H6] canEdit = editRole != null(작성자 AUTHOR 또는 계좌 소유자 OWNER). 둘 다 아니면 읽기 전용.
+  if (t.editRole == null) {
     const authorName = familyQ.data?.find((m) => m.personId === t.createdBy)?.name ?? '알 수 없음';
 
     // §3.7 한 줄은 "입력값 대신 거래 값"으로 계산 — 거래의 출금·입금 계좌를 내가 보는 Account 목록에서 찾아 relation을 쓴다.
@@ -179,12 +183,18 @@ export function TransactionDetailBody({
     collectionId: t.collectionId,
     tags: t.tags ?? undefined,
     visibleToGrantees: t.visibleToGrantees,
+    subjectPersonId: t.subjectPersonId,
   };
+
+  // [S6 H19] 소유자 수정 — 유형·계좌·공개범위·공유토글을 TransactionEntry 가 읽기 전용으로 보인다.
+  const authorName = familyQ.data?.find((m) => m.personId === t.createdBy)?.name ?? '작성자';
+  const ownerEdit = t.editRole === 'OWNER' ? { authorName } : undefined;
 
   return (
     <TransactionEntry
       mode="edit"
       initial={initial}
+      ownerEdit={ownerEdit}
       // keepOpenOnSave(가계부 데스크톱 2단)만 저장 후 선택을 유지한다(§2.6) — 목록 쿼리 무효화·토스트는
       // useUpdateTransaction/TransactionEntry가 이미 처리한다. 그 외(라우트로 들어온 모든 경우)는 그대로
       // 닫는다(기존 동작 그대로 — 홈·이벤트 등 다른 화면에서 이 라우트로 들어와도 동일).
@@ -192,8 +202,24 @@ export function TransactionDetailBody({
       onDelete={async () => {
         await deleteMut.mutateAsync(id);
         onClose();
-      }}
-    />
+      }}>
+      <HistorySection transactionId={id} />
+    </TransactionEntry>
+  );
+}
+
+/** [S6 H14] 접힌 [변경 이력 ▸] — 작성자·소유자만 이 분기(editRole != null)까지 온다. */
+function HistorySection({ transactionId }: { transactionId: number }) {
+  const theme = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.historySection}>
+      <Pressable onPress={() => setOpen((v) => !v)} style={styles.historyToggle} hitSlop={8}>
+        <Text style={[styles.historyToggleText, { color: theme.textSecondary }]}>변경 이력</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={theme.textSecondary} />
+      </Pressable>
+      {open && <TransactionHistoryList transactionId={transactionId} />}
+    </View>
   );
 }
 
@@ -225,4 +251,7 @@ const styles = StyleSheet.create({
   visibleToText: { fontSize: 13 },
   noticeBox: { borderRadius: Radius.md, padding: Spacing.three, marginTop: Spacing.two },
   noticeText: { fontSize: 14 },
+  historySection: { marginTop: Spacing.two },
+  historyToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: Spacing.two },
+  historyToggleText: { fontSize: 13, fontWeight: '600' },
 });

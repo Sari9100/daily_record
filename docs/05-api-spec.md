@@ -57,6 +57,9 @@ Authorization: Bearer {accessToken}
   `VISIBILITY_NOT_ALLOWED`(자녀의 FAMILY 공개 제한 위반, §2-3).
 - 구성원 설정 사유 코드(`person/service/PersonRejectReason`, 2026-12 가계부 재설계 S2 추가): `MEMBER_COLOR_TAKEN`
   (구성원 색이 다른 구성원의 현재 실제 색과 겹침, §4).
+- 가계부 이력·복원 사유 코드(S6, architecture/36 추가): `OWNER_EDIT_RESTRICTED`(소유자(작성자 아님)가 유형·계좌·
+  visibility·visibleToGrantees·subjectPersonId 중 하나라도 바꾸려 함, §2-3) · `RESTORE_EXPIRED`(삭제 후 30일 경과) ·
+  `RESTORE_REFERENCE_GONE`(계좌·카테고리·대상인물·이벤트 중 참조가 더 이상 alive 상태가 아님, 태그는 제외).
 
 ---
 
@@ -215,7 +218,7 @@ Authorization: Bearer {accessToken}
   "subjectPersonId": 1, "visibility": "PARENTS",
   "settlementStatus": "PENDING", "occurredAt": "2026-06-19T08:30:00Z",
   "memo": "마트", "collectionId": null, "tags": ["#장보기"],
-  "createdBy": 1, "canEdit": true,
+  "createdBy": 1, "canEdit": true, "editRole": "AUTHOR", "modifiedBy": null,
   "masked": false, "visibleToGrantees": false }
 ```
 마스킹 행의 예(날짜 외 전부 `null`/기본값):
@@ -224,11 +227,15 @@ Authorization: Bearer {accessToken}
   "category": null, "sourceAccount": null, "targetAccount": null,
   "subjectPersonId": null, "visibility": null, "settlementStatus": null,
   "occurredAt": "2026-06-20T01:00:00Z", "memo": null, "collectionId": null, "tags": null,
-  "createdBy": null, "canEdit": false,
+  "createdBy": null, "canEdit": false, "editRole": null, "modifiedBy": null,
   "masked": true, "visibleToGrantees": false }
 ```
 - `createdBy`(작성자 person id)·`canEdit`(2026-12 S2 추가): `canEdit`은 **작성자 본인에게만 true**(마스킹 행은 항상
   `canEdit:false`). `category.icon`은 `CategoryResponse`와 동일(nullable, 없으면 클라가 유형별 기본 아이콘 사용).
+- `editRole`·`modifiedBy`(S6, architecture/36 추가): `editRole`은 `"AUTHOR"`(작성자 본인) | `"OWNER"`(계좌
+  소유자 — §2-3 PUT/DELETE 참고) | `null`(수정·삭제 불가, 마스킹 행도 항상 `null`). `canEdit`은 `editRole != null`과
+  동치로 유지(필드 삭제 없이 의미만 확장). `modifiedBy`는 작성자가 아닌 사람이 마지막으로 수정한 경우 그 person id,
+  아니면 `null`(마스킹 행은 항상 `null`) — 목록에 "{이름}가 수정" 배지로 표시.
 
 #### GET /api/v1/transactions/{id}  (2026-12 가계부 재설계 S2 추가)
 - 단건 조회. 응답은 목록 item과 동일한 `TransactionResponse`(마스킹 포함).
@@ -266,11 +273,19 @@ Authorization: Bearer {accessToken}
 - 응답: `{ "success": true, "data": 3 }` (실제 갱신된 건수)
 
 #### PUT /api/v1/transactions/{id}  ·  DELETE (soft)
-- author 본인만 수정/삭제
+- (S6, architecture/36 추가) 수정·삭제 권한은 "**수정자 역할**"(`LedgerAccessPolicy.editRole`)로 판정 — author
+  (`createdBy`=본인) **또는** 관련 계좌 소유자(개인계좌=본인 소유, 가족계좌=부모)면 가능. 생성자 조건은 없음(다른
+  권한 판정과 다른 점). 권한 밖이면 **404**(열람 자체도 안 되는 것처럼 숨김).
 - (2026-12 S1 추가) 계좌 사용 권한(`ACCOUNT_NOT_USABLE`) 재검증은 **계좌가 바뀐 쪽만**(과거 거래 유지 원칙) —
   sourceAccountId/targetAccountId가 기존 값과 같으면 재검증하지 않는다
 - (2026-12 S2 추가, problems/13 O1) 단, **거래 유형(transactionType)이 바뀌면 계좌 ID가 그대로여도 재검증한다**
   (계좌 변경 OR 유형 변경 → 재검증). 예: 부모→자녀 계좌 TRANSFER를 같은 계좌의 INCOME으로 바꾸는 시도를 막기 위함
+- (S6 추가) **소유자(작성자 아님)가 수정하는 경우**: `transactionType`·`sourceAccountId`·`targetAccountId`·
+  `visibility`·`visibleToGrantees`·`subjectPersonId` 중 하나라도 기존 값과 다르면 422 `OWNER_EDIT_RESTRICTED` —
+  금액·카테고리·메모·날짜·태그·이벤트연결만 바꿀 수 있다. 이 경우 위 계좌 사용 권한 재검증과 S7 한도 경고 평가는
+  건너뛴다(잠긴 필드라 바뀔 수 없으므로 `warnings: []`).
+- (S6 추가) 모든 수정·삭제는 같은 DB 트랜잭션 안에서 변경 이력을 남긴다(`transaction_history`, §2-4). 소유자가
+  작성자 아닌 거래를 수정/삭제하면 작성자에게 알림이 간다(6-1장 `TX_EDITED_BY_OWNER`/`TX_DELETED_BY_OWNER`).
 
 #### GET /api/v1/transactions/statistics
 쿼리: `?from=...&to=...&groupBy=category&scope=PARENTS`
@@ -280,6 +295,51 @@ Authorization: Bearer {accessToken}
   "byCategory": [ { "categoryId": 3, "name": "식비", "amount": 167000 } ],
   "byMonth": [ { "month": "2026-06", "income": 0, "expense": 520000 } ] }
 ```
+
+## 2-4. 변경 이력·복원 (S6, architecture/36 추가)
+
+거래의 생성·수정·삭제·복원·이벤트연결 변경을 `transaction_history`에 같은 트랜잭션에서 기록한다(DB 설계는
+`02-db-design.md` §3-2 참고). 이름(계좌명·카테고리명·태그명 등)은 변경 당시 스냅샷이라 나중에 이름이 바뀌어도
+과거 이력은 그대로 보인다.
+
+#### GET /api/v1/transactions/{id}/history
+- 단건 거래의 변경 이력(시간순 오름차순). 삭제된 거래도 조회 가능(복원 전 확인용).
+- 권한: author 또는 §2-3의 "수정자 역할"(OWNER) 둘 중 하나만 — 아니면 **404**.
+```json
+{ "success": true, "data": [
+  { "action": "CREATE", "changedBy": { "personId": 1, "name": "사리" }, "changedVia": "APP",
+    "changedAt": "2026-06-19T08:30:00Z", "changedFields": [], "before": null, "after": { "amount": 50000, "...": "..." } },
+  { "action": "UPDATE", "changedBy": { "personId": 2, "name": "민준" }, "changedVia": "APP",
+    "changedAt": "2026-06-20T01:00:00Z", "changedFields": ["amount", "memo"],
+    "before": { "amount": 50000, "memo": "마트" }, "after": { "amount": 52000, "memo": "마트(정정)" } }
+]}
+```
+- 변경 없는 수정 요청(실제로 아무 필드도 안 바뀜)은 이력에 **기록되지 않는다**.
+
+#### GET /api/v1/transactions/history
+쿼리: `?cursor=&limit=30`(기본 30, 최대 50, `historyId` 내림차순/최신순)
+- 두 종류를 함께 보여준다: (a) 내가 작성했거나 소유한 거래를 **남이** 수정/삭제/복원한 이력, (b) 아직 삭제된 지
+  30일 이내인 거래의 최신 삭제 이력(내가 지운 것 포함). 단, **작성자 본인이 생성 후 60초 안에 스스로 지운 경우**는
+  "실행취소"로 보고 제외한다.
+```json
+{ "success": true, "data": { "content": [
+  { "historyId": 101, "transactionId": 10, "action": "DELETE",
+    "changedBy": { "personId": 2, "name": "민준" }, "changedAt": "2026-06-21T02:00:00Z",
+    "changedFields": [],
+    "summary": { "memo": "마트", "categoryName": "식비", "amount": 52000, "occurredAt": "2026-06-19T08:30:00Z" },
+    "canRestore": true }
+], "page": 0, "size": 30, "totalElements": 1, "totalPages": 1 } }
+```
+- `canRestore`는 삭제 후 30일 이내이고 아직 복원되지 않았을 때 true. 복원 화면(`/ledger-history`)에서 이 목록을 쓴다.
+
+#### POST /api/v1/transactions/{id}/restore
+- 삭제된 거래를 되살린다(soft delete 해제). 순서: ① 삭제된 행 조회(없으면 404) ② §2-3과 동일한 역할 판정(계좌는
+  **삭제된 것까지 포함**해 조회, 권한 없으면 404) ③ 삭제 후 30일 초과 시 422 `RESTORE_EXPIRED` ④ 계좌·카테고리·
+  대상인물·이벤트 참조가 더 이상 alive가 아니면 422 `RESTORE_REFERENCE_GONE`(태그는 검사 안 함) ⑤ 작성자 본인이
+  복원할 때만 출금 계좌 사용 권한을 다시 검증(422 `ACCOUNT_NOT_USABLE`, 소유자 복원은 건너뜀) ⑥ 복원 ⑦ 같은
+  `delete()` 호출로 함께 제거됐던 태그 연결만 같이 복원(그 이전 수정으로 이미 뺐던 태그는 복원 안 함) ⑧ 이력 기록
+  (`RESTORE`) ⑨ 단건 조회와 같은 형태로 응답. 복원은 알림을 보내지 않는다.
+- 응답: 복원된 `TransactionResponse`(§2-3 단건 조회와 동일 형태).
 
 ---
 
@@ -421,10 +481,21 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
 - `cursor`(선택): 마지막으로 받은 알림의 `id` — 그보다 작은 id부터(id 내림차순, 다음 페이지).
 - `limit`(선택): 기본 20, 최대 50.
 - 응답 item: `{ id, type, message, transactionId, accountId, createdAt, read }`
-  - `type`: `SHARED_ACCOUNT_SPEND | LIMIT_NEAR | LIMIT_EXCEEDED | GRANT_CHANGED`
+  - `type`: `SHARED_ACCOUNT_SPEND | LIMIT_NEAR | LIMIT_EXCEEDED | GRANT_CHANGED | TX_EDITED_BY_OWNER | TX_DELETED_BY_OWNER`
+    (뒤 2종은 S6·architecture/36 추가 — 아래 참고)
   - `message`: 서버가 생성 시점에 만들어 저장한 한국어 문장(예: "지아가 신한카드로 4,500원 썼어요")
   - `transactionId`/`accountId`: 있으면 클릭 시 이동 대상(거래 유형은 `/transaction/[id]`, 한도·공유 유형은 가계부 [계좌] 세그먼트)
   - `createdAt`: `visible_after`(실제 생성시각이 아니라 "보이기 시작한 시각")
+
+#### `TX_EDITED_BY_OWNER` · `TX_DELETED_BY_OWNER` (S6, architecture/36 추가)
+- 수신자는 항상 **거래 작성자**. §2-3의 "수정자 역할"이 **OWNER**(작성자 본인이 아닌 계좌 소유자)일 때만 발송 —
+  본인이 본인 거래를 수정/삭제할 땐 발송 안 함. `TransactionModifiedByOwnerEvent`를 S5 알림 리스너와는 별도의
+  리스너 메서드가 처리(AFTER_COMMIT, 한쪽이 실패해도 다른 알림·커밋에 영향 없음).
+- `TX_EDITED_BY_OWNER` 문장: "{수정한 사람}가 '{메모 또는 카테고리}' 거래의 {바뀐 필드 한글(예: 금액, 메모)}을
+  수정했어요". `transactionId` 포함 → 클릭 시 `/transaction/[id]`.
+- `TX_DELETED_BY_OWNER` 문장: "{삭제한 사람}가 '{메모 또는 카테고리} {금액}원' 거래를 삭제했어요". 그 거래는 이미
+  삭제돼 상세로 못 가므로 `transactionId`가 와도 클릭 시 `/ledger-history`(변경 내역 화면)로 이동.
+- 복원(`POST /transactions/{id}/restore`)은 알림을 보내지 않는다.
 
 #### GET /api/v1/notifications/unread-count
 - 응답 `data`: 미읽음 개수(숫자).

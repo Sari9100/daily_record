@@ -1210,3 +1210,171 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   `npx tsc --noEmit` 클린. 이번에 바뀐 파일은 정확히 2개
   (`backend/src/main/java/com/familyos/notification/service/NotificationService.java`,
   `frontend/src/app/(tabs)/index.tsx`).
+
+---
+
+## 22. S6 완료 (2026-12-14, 거래 이력·소유자 수정·삭제 복원)
+
+> 근거: `architecture/36_execution_spec_ledger_stage6_history_restore.md`. 기준 커밋 `34c57e3`
+> (S5 problems/31 수정 배포 시점). 범위: 백엔드(V13, `ledger/history` 도메인, 복원, 소유자-수정 잠금,
+> 소유자 알림) + 프론트(변경 내역 화면, 소유자-수정 잠금 UI). 의존성 추가·린트·Expo 개발 서버 실행 금지.
+> **아직 커밋하지 않음**(사용자 지시 — 구현·보고만).
+
+### 22-1. 무엇을 만들었나
+
+- **`V13__transaction_history.sql`** — architecture/15 §6 초안 그대로. `transaction_history` 테이블
+  (BaseEntity 미상속 예외, 영구 보존, 기존 거래 백필 없음).
+- **`com.familyos.ledger.history` 패키지(신규)**:
+  - `HistoryAction`·`ChangedVia` enum, `TransactionHistory` 엔티티(소프트삭제 없음, 영구),
+    `TransactionHistoryRepository`(`findByFamilyIdAndTransactionIdOrderByChangedAtAsc`).
+  - `dto/TransactionSnapshot`·`TransactionHistoryItemResponse`·`LedgerHistoryResponse` — 스냅샷 17필드,
+    이력 응답 DTO(계좌·카테고리·태그 **이름은 변경 당시 스냅샷**).
+  - `TransactionHistoryService` — `snapshotOf`(현재 엔티티→스냅샷) · `record`(diff 계산, 변경 없으면
+    기록 안 함, `changedFields` 반환) · `historyFor`(H14, 단건·삭제거래 포함·권한 판정 404) ·
+    `historyList`(H15, 목록). **로그 호출 0건**(H10, grep으로 확인).
+- **`com.familyos.ledger.dto.DeletedTransactionRow`·`LedgerHistoryRow`** — 복원·이력목록용 MyBatis row
+  (계좌는 **삭제된 것까지 포함**해 조인).
+- **`mapper/TransactionRestoreMapper`(+XML, 신규)** — `findDeletedTransaction`·`restoreTransaction`·
+  `restoreTagLinks`·`searchHistory` 4개 SQL. 전부 `family_id` 직접 명시(H13) +
+  `MyBatisFamilyIdConventionTest`에 등록.
+- **`LedgerAccessPolicy`** — `EditRole`(AUTHOR/OWNER) enum, `AccountOwnerInfo` record(`of(Account)`
+  팩토리 — JPA 로드분과 MyBatis 원시 row 양쪽에서 재사용), `editRole(createdBy, source, target, viewer)`
+  (H2 — **생성자 조건 없음**, author 또는 계좌소유자/가족계좌 부모).
+- **`LedgerRejectReason`** — `OWNER_EDIT_RESTRICTED`·`RESTORE_EXPIRED`·`RESTORE_REFERENCE_GONE` 추가.
+- **`TransactionRow`/`TransactionResponse`** — `modifiedBy`(row)·`editRole`/`modifiedBy`(response) 추가
+  (하위호환 생성자 유지).
+- **`TransactionQueryMapper.xml`** — `searchRows`/`findVisibleRow`에 `modifiedBy` 컬럼 1개 추가(그 외
+  변경 없음).
+- **`TransactionService`** — 생성자에 `TransactionRestoreMapper`·`TransactionHistoryService` 추가.
+  `update`/`delete`가 `visibilityGuard.assertCanEdit` 대신 `policy.editRole(...)` 사용(H3), OWNER 수정 시
+  6개 필드 잠금 검증(H4, 422) + 한도경고·계좌재검증 스킵(H5). `create`/`update`/`delete`가 같은 트랜잭션
+  안에서 `historyService.record(...)` 호출(H8), `create`는 Hermes발 거래만 `changedVia=HERMES`(H9).
+  신규 `restore(id)`(H11, 9단계: 조회→권한→30일창→참조생존→계좌재검증(author만)→복원→태그복원(H12,
+  10초창)→이력기록→단건조회형 응답). OWNER 수정·삭제 시에만 `TransactionModifiedByOwnerEvent` 발행.
+- **`CollectionItemService.linkItems`** — 생성자에 `TransactionHistoryService` 추가, 연결 변경 전후
+  스냅샷으로 `historyService.record(...)` 호출(이벤트연결도 이력에 남음).
+- **`TransactionController`** — `GET /transactions/history`·`GET /transactions/{id}/history`·
+  `POST /transactions/{id}/restore` 3개 엔드포인트 추가.
+- **`NotificationType`** — `TX_EDITED_BY_OWNER`·`TX_DELETED_BY_OWNER` 추가. **`TransactionModifiedByOwnerEvent`**
+  (신규, H17) — S5 리스너와 **텍스트상 분리된** `NotificationListener.onTransactionModifiedByOwner` 전용
+  메서드가 처리(AFTER_COMMIT). `NotificationService.transactionModifiedByOwner(...)` — 수신자=작성자,
+  발신 조건=OWNER가 수정/삭제했을 때만, H16 문장 생성.
+- **프론트**: `domain/ledger.ts`(`editRole`/`modifiedBy`, `HistoryAction`/`TransactionHistoryItem`/
+  `LedgerHistoryItem`/`CHANGED_FIELD_LABEL`), `api/ledger.ts`(`useTransactionHistory`·`useLedgerHistory`·
+  `useRestoreTransaction`), `components/ledger/TransactionHistoryList.tsx`(신규),
+  `app/ledger-history.tsx`(신규 — 변경 내역 화면, 커서 페이지네이션, `[복원]`),
+  `components/ledger/TransactionEntry.tsx`(`ownerEdit?` prop — 잠금 배너 + no-op 콜백으로 유형/계좌/
+  visibility 잠금, `children` 슬롯), `TransactionDetailBody.tsx`(`editRole==null`→404 안내,
+  `ownerEdit` 계산, 변경이력 접이식 섹션), `TxRow.tsx`("{이름}가 수정" 배지), `NotificationList.tsx`
+  (`TX_DELETED_BY_OWNER`→`/ledger-history` 이동), `app/(tabs)/ledger.tsx`(변경내역 아이콘 버튼),
+  `app/_layout.tsx`(`ledger-history` 스택 등록).
+
+### 22-2. 임의로 정한 것
+
+- **update/delete의 계좌 조회는 alive-only, restore만 삭제포함** — H11은 "계좌는 삭제된 것까지 조회"를
+  복원 흐름에서만 명시한다. update/delete는 기존 `accountRepository`(alive-only) 그대로 썼다 — "소유자가
+  나중에 계좌가 삭제된 거래를 수정/삭제하려는" 경우는 §1.4 10건 어디에도 없어 범위 밖으로 판단했다(그
+  계좌가 삭제됐으면 `AccountOwnerInfo.of(null)`이 되어 editRole이 OWNER로 못 잡히므로, 이 경우 author만
+  수정 가능 — 더 보수적인 쪽으로 자연히 수렴해 안전하다).
+- **프론트 소유자-수정 잠금은 `disabled` prop이 아니라 no-op 콜백 주입** — `SegmentedControl`·
+  `AccountPicker`·`VisibilitySelector`가 전부 금지 파일(`components/ui/*`, `components/ledger/*` 중
+  §3 미포함분)이라 내부를 못 고친다. 부모(`TransactionEntry`)가 `onChange`만 `locked ? ()=>{} : 실제핸들러`로
+  바꿔치기했다. `VisibilitySelector`는 visibility 칩과 memo/태그/이벤트연결 콜백을 함께 묶고 있어
+  visibility `onChange`만 무력화하고 나머지는 살려뒀다(잠긴 건 6필드뿐이므로). 시각적 흐림(`opacity:0.5`)은
+  유형 세그먼트·계좌 선택 둘레에만 둘러, `VisibilitySelector` 전체를 흐리면 여전히 편집 가능한
+  memo/태그가 흐려 보이는 모순을 피했다 — 목업 정합은 스펙이 명시한 대로 UX-7로 미룬다.
+  (`Toggle`의 `disabled`는 그 컴포넌트가 공식으로 지원하는 prop이라 그대로 썼다.)
+- **`TransactionEntry.buildBody()`가 `subjectPersonId`를 항상 안 보내는 기존 결함은 그대로 둠** —
+  이번에 코드를 읽다 발견했다(폼이 텔레그램 등 다른 경로로 지정된 subjectPersonId를 앱에서 재수정할 때
+  마다 조용히 null로 되돌릴 수 있다). S6 범위 밖이라 고치지 않고 여기 기록만 남긴다.
+- **CLAUDE.md BaseEntity 미상속 예외 목록에 `notification`도 함께 추가** — S6이 요구한 건
+  `transaction_history` 추가뿐이지만, S5 때 `notification`이 빠져 있던 걸 이번에 같이 채웠다(기회적 수정,
+  해될 것 없음).
+- **`frontend/src/domain/notification.ts`의 `NotificationType` 유니언 확장은 §3 목록엔 없지만 필요한
+  연쇄 변경** — `NotificationList.tsx`에서 `n.type === 'TX_DELETED_BY_OWNER'` 비교가 타입체크를 통과하려면
+  필요했다(S5 선례와 동일한 패턴 — 공유 타입에 새 값을 추가하지 않으면 컴파일이 깨지는 경우).
+- **자가확인②의 "1개 컬럼"을 "하나의 새 컬럼 개념을 두 SELECT에 일관되게"로 해석** — `TransactionQueryMapper.xml`의
+  `searchRows`·`findVisibleRow` 둘 다 목록·단건 조회 양쪽에 쓰이므로, `modifiedBy` 컬럼식을 두 곳 모두에
+  추가했다(한 줄짜리 diff가 아니라 두 SELECT에 똑같은 패턴이 반복됨) — "컬럼 하나"라는 스펙 의도(= 새 개념
+  하나, 기존 로직 안 건드림)는 지켰다고 판단했다.
+- **리뷰어 CONCERN(8번) 수정 — 실행취소 제외를 분기 안이 아니라 WHERE 전체에 거는 top-level `AND NOT`으로
+  뺐다** — 원래 `searchHistory`는 "60초 내 자기 삭제 제외" 조건을 (b)"아직 삭제된 지 30일 이내인 내 거래"
+  분기 안에만 넣어서, (a)"남이 내 거래/내가 소유한 계좌 거래를 바꿈" 분기로는 작성자의 실행취소가 그대로
+  샜다(계좌 소유자가 작성자의 실행취소를 보게 됨). H15 원문("실행 취소는 뺀다")은 "누가 목록을 보든"이라는
+  전제로 읽는 게 맞다고 판단해, 두 분기의 OR보다 먼저 거는 전역 제외로 옮겼다(분기 b 안의 중복 조건은
+  제거). 재현 테스트를 `변경내역목록은_남의변경과_내_삭제를_보여주고_실행취소는_뺀다`에 추가했다(계좌
+  소유자 시점에서도 같은 단언).
+
+### 22-3. 검증
+
+- `./gradlew test`: 236건 중 3건 실패 — 전부 기존 `GoogleSyncConflictTest`(S5·S6와 무관, 스펙 24 O8/C-4
+  처리 예정으로 이미 알려진 예외). S6로 인한 추가 실패 없음.
+- `./gradlew integrationTest`: 83건 중 18건 실패 — 전부 기존 `TransactionQueryMapperIntegrationTest`·
+  `TagRepositoryIntegrationTest`·`MyBatisMapperIntegrationTest`(S5에서 이미 `git stash`로 S6/S5 변경과
+  무관함을 확인한 바로 그 `webEnvironment=NONE`/`TelegramActorResolver` 기존 결함, S6 범위 밖). §1.4의
+  신규 통합테스트 14건(`TransactionHistoryIntegrationTest` 12건 + `TransactionHistoryFailureIntegrationTest`
+  2건)은 **전부 통과**.
+- `npx tsc --noEmit`: 클린(에러 0). 새 라우트 `app/ledger-history.tsx`는 Expo 개발 서버를 켜지 않고
+  problems/31 N3 선례대로 `router.push('/ledger-history' as never)`로 우회(§3이 이번에도 개발 서버 실행을
+  금지).
+- 자가 확인(§4 ①~⑤, 전부 grep/git diff로 직접 재확인):
+  - ① `TransactionService`의 `list`/`get`/`create`/`update`/`linkToCollection`/`delete` 시그니처·반환형
+    모두 기존과 동일(생성자에 `TransactionRestoreMapper`·`TransactionHistoryService`만 추가, `restore`는
+    신규 메서드). `backend/src/main/java/com/familyos/integration/**` diff 0.
+  - ② `TransactionQueryMapper.xml` diff는 `searchRows`/`findVisibleRow`의 `modifiedBy` 컬럼식 추가뿐
+    (22-2 해석 참고), 그 외 변경 없음. `TelegramService.java`(정확한 경로
+    `integration/telegram/service/TelegramService.java`) diff 0. `LedgerAccessFragments.xml`·
+    `TransactionStatisticsMapper.xml`·`build.gradle` diff 0.
+  - ③ `TransactionRestoreMapper.xml`의 4개 SQL 전부 `family_id` 직접 명시 + `MyBatisFamilyIdConventionTest`
+    `KNOWN_MAPPERS`/`@ValueSource`에 등록.
+  - ④ `grep -rn "log\.\|Logger\|System.out\|printStackTrace" ledger/history/` → 0건(H10 — 이력 JSON
+    로그 금지).
+  - ⑤ `LedgerAccessPolicy.editRole`은 `createdBy` 동일성과 `isOwnerOrFamilyParent`만 검사 —
+    기존 `canManage`가 쓰는 `isCreator` 헬퍼를 참조하지 않음(H2 — 생성자 조건 없음 확인).
+- 리뷰어 서브에이전트(§6.2 체크리스트 12항목): **11 PASS + 1 CONCERN**(8번 — `TransactionRestoreMapper.xml`의
+  `searchHistory`에서 "60초 내 자기 실행취소 제외"가 (b)삭제-목록 분기에만 걸려 있고, (a)"남이 내
+  거래를 바꿈" 분기에는 안 걸려 있어서, **계좌 소유자(작성자 아님)가 목록을 볼 때** 작성자의 실행취소
+  DELETE가 그대로 보이는 구멍 발견). CONCERN은 아래 22-2에 기록하고 즉시 고쳤다. 그 외 11항목(금지영역
+  diff 0·`TelegramService`/`TransactionService` 시그니처, editRole AUTHOR/OWNER/null·마스킹 행 제외,
+  소유자-수정 6필드 잠금+한도/계좌재검증 스킵, 같은 트랜잭션 이력기록 6곳+no-op스킵+이름스냅샷+changed_via,
+  이력 로그 금지, 복원 9단계+태그10초창, family_id+컨벤션테스트 등록, 이력조회 권한, 소유자-알림 분리
+  리스너+문구+이동, `TransactionQueryMapper.xml` diff 범위, 프론트 잠금+복원무효화, V13 DDL)은 전부 PASS.
+  부가 지적 2건도 고쳤다: `TransactionHistoryList.tsx`의 `formatFieldValue`가 `type`(거래유형)·
+  `subjectPersonId` 케이스가 없어 작성자 본인의 유형 변경 이력이 "- → -"로 보이던 문제, `ledger-history.tsx`에서
+  만료돼 `canRestore=false`인 DELETE 행을 눌러도 여전히 `/transaction/[id]`(이미 삭제된 거래라 404)로
+  이동하던 문제(둘 다 `action==='DELETE'`면 상세 이동 자체를 막도록 통일).
+- 허용 파일(§3) 밖 변경 없음 — `git status` 기준 수정 24개·신규 10개 파일이 §3 목록과 정확히 일치
+  (표준 제외 3종 `backend/.gradle` lock·`backend/bin/`·`frontend/eslint.config.js` 제외).
+  CONCERN 수정은 모두 이미 신규 파일로 포함된 `TransactionRestoreMapper.xml`·
+  `TransactionHistoryIntegrationTest.java`·`TransactionHistoryList.tsx`·`ledger-history.tsx` 안에서
+  끝나 §3 파일 목록이 늘지 않았다.
+- CONCERN 수정 후 재검증: `./gradlew test` 236건 중 3건 실패(여전히 `GoogleSyncConflictTest`뿐),
+  `./gradlew integrationTest` 83건 중 18건 실패(여전히 같은 기존 집합뿐, 신규 14건 전부 통과 —
+  8번 구멍을 재현하는 새 단언 포함), `npx tsc --noEmit` 클린. 리그레션 없음.
+
+### 22-4. 1차 재검증(problems/32) B1·B2 수정
+
+- **B1** — `TransactionHistoryService.historyFor`가 이력 스냅샷의 `sourceAccountName`/`targetAccountName`을
+  거래 상세와 같은 기준(`policy.canSee`, alive 여부)으로 가리지 않던 문제. `readJsonMasked`를 추가해
+  before/after JSON을 `ObjectNode`로 파싱한 뒤 각 계좌 id를 다시 조회해 못 보면 이름만 `null`로
+  덮어쓴다(id는 유지). 프론트 `TransactionHistoryList.tsx`에 `accountNameOrMasked`를 추가해 이름이
+  없고 id가 있으면 "볼 수 없는 계좌"로 표시. 재현 테스트 1건 추가(`이력의_계좌이름은_볼_수_없으면_가려지고_볼_수_있으면_보인다`).
+- **B2** — `TransactionEntry.buildBody()`가 소유자 수정(locked) 때 잠긴 6필드를 폼 상태로 보내 저장값과
+  어긋나면 422가 나던 문제(특히 `subjectPersonId`는 폼에 입력 UI 자체가 없어 항상 보내지 않아 매번
+  지워졌다). `locked`면 6필드(유형·출금·입금·공개범위·공유토글·대상인물)를 모두 `initial`(저장된 값)
+  그대로 보내도록 고쳤고, `subjectPersonId`는 locked 여부와 무관하게 항상 `initial?.subjectPersonId ?? null`로
+  보낸다(작성자 본인 수정에서도 조용히 지워지던 기존 결함을 함께 고쳤다). `TransactionInitial`에
+  `subjectPersonId` 추가, `TransactionDetailBody`가 `t.subjectPersonId`를 넘기도록 수정.
+  `domain/ledger.ts`의 `TransactionCreate.subjectPersonId`는 이미 선택 필드로 있어 변경 불필요(확인만).
+- 검증: `./gradlew test` 236건 중 3건 실패(`GoogleSyncConflictTest`뿐), `./gradlew integrationTest`
+  84건 중 18건 실패(기존 집합과 동일 — B1 테스트 1건 추가로 신규 15건 전부 통과), `npx tsc --noEmit` 클린.
+  변경 파일은 모두 기존 §3 목록 안(새 경로 추가 없음): `TransactionHistoryService.java`,
+  `TransactionHistoryIntegrationTest.java`, `TransactionHistoryList.tsx`, `TransactionEntry.tsx`,
+  `TransactionDetailBody.tsx`.
+- **임의 결정** — B1 재현 테스트는 problems/32 문서가 적은 그대로("엄마 PERSON 계좌 A를 아빠에게
+  공유")가 아니라 A를 FAMILY(공용) 계좌로 바꿔 구성했다. `LedgerAccessPolicy.usability`의
+  `transferSource`는 공용 계좌이거나 계좌 소유자 본인일 때만 허용되고 `canSpend` grant만으로는 TRANSFER의
+  출금측이 될 수 없다(06-auth-design §4-5 "TRANSFER | owner, 공용, [L1]" — grantee 없음). 문서가 적은
+  그대로는 애초에 `transactionService.create`가 422 `ACCOUNT_NOT_USABLE`로 막아 테스트를 만들 수 없었다.
+  FAMILY 계좌로 바꾸면 "A가 FAMILY + 엄마가 부모 → 엄마는 OWNER(작성자 아님)"이라는 검증하려는 조건은
+  그대로 유지되면서 실제로 거래를 만들 수 있다 — 고치려는 운영 코드(B1)는 이 구성 선택과 무관하다.

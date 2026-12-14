@@ -519,13 +519,33 @@ export default function LedgerScreen() {
         <View style={styles.desktopHeaderRow}>
           <Text style={[styles.desktopTitle, { color: theme.text }]}>가계부</Text>
           {segmentedControl}
+          {/* [S6 H15] 변경 내역 진입점 — 전용 메뉴 대신 아이콘 하나(항목이 1개뿐이라 메뉴는 과함). */}
+          <Pressable
+            onPress={() => router.push('/ledger-history' as never)}
+            hitSlop={8}
+            accessibilityLabel="변경 내역"
+            style={styles.desktopIconBtn}>
+            <Ionicons name="time-outline" size={20} color={theme.text} />
+          </Pressable>
           <Pressable onPress={() => setSearchOpen(true)} hitSlop={8} accessibilityLabel="검색" style={styles.desktopIconBtn}>
             <Ionicons name="search" size={20} color={theme.text} />
           </Pressable>
         </View>
       ) : (
         <>
-          <AppHeader title="가계부" onSearch={() => setSearchOpen(true)} />
+          <AppHeader
+            title="가계부"
+            onSearch={() => setSearchOpen(true)}
+            actions={
+              <Pressable
+                onPress={() => router.push('/ledger-history' as never)}
+                hitSlop={8}
+                accessibilityLabel="변경 내역"
+                style={styles.desktopIconBtn}>
+                <Ionicons name="time-outline" size={20} color={theme.text} />
+              </Pressable>
+            }
+          />
           <View style={styles.segBox}>{segmentedControl}</View>
         </>
       )}

@@ -91,6 +91,8 @@ export function TxRow({
   const icon = (t.category?.icon as IconName | null) ?? TYPE_ICON[type];
   const writer = t.createdBy != null && t.createdBy !== myPersonId ? members?.find((m) => m.personId === t.createdBy) : undefined;
   const mine = t.createdBy != null && t.createdBy === myPersonId;
+  // [S6 H7] 작성자가 아닌 사람이 마지막으로 고쳤을 때만 — "✎ {이름}가 수정" 배지.
+  const modifier = t.modifiedBy != null ? members?.find((m) => m.personId === t.modifiedBy) : undefined;
 
   const content = (
     <>
@@ -131,6 +133,15 @@ export function TxRow({
             <View style={[styles.tagBox, { backgroundColor: theme.primarySurface }]}>
               <Ionicons name="eye-outline" size={11} color={theme.primaryInk} />
               <Text style={[styles.tagText, { color: theme.primaryInk }]}>공유받은 사람에게도 보임</Text>
+            </View>
+          )}
+          {modifier && (
+            <View style={[styles.tagBox, { backgroundColor: theme.grid }]}>
+              <Ionicons name="pencil-outline" size={11} color={theme.text} />
+              <Text style={[styles.tagText, { color: theme.text }]}>
+                {modifier.name}
+                {subjectJosa(modifier.name)} 수정
+              </Text>
             </View>
           )}
         </View>

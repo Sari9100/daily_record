@@ -68,7 +68,11 @@
     <select id="searchRows" resultType="com.familyos.ledger.dto.TransactionRow">
         select t.id as id, t.occurred_at as occurredAt,
                case when (<include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>)
-                    then 0 else 1 end as masked
+                    then 0 else 1 end as masked,
+               <!-- [S6 H7] 마스킹 행은 null, 그 외엔 updated_by가 created_by와 다를 때만. -->
+               case when (<include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>)
+                    then (case when t.updated_by is not null and t.updated_by &lt;&gt; t.created_by then t.updated_by else null end)
+                    else null end as modifiedBy
         from `transaction` t
         <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
         where <include refid="maskAwareWhere"/>
@@ -86,7 +90,11 @@
     <select id="findVisibleRow" resultType="com.familyos.ledger.dto.TransactionRow">
         select t.id as id, t.occurred_at as occurredAt,
                case when (<include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>)
-                    then 0 else 1 end as masked
+                    then 0 else 1 end as masked,
+               <!-- [S6 H7] 마스킹 행은 null, 그 외엔 updated_by가 created_by와 다를 때만. -->
+               case when (<include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisibleCond"/>)
+                    then (case when t.updated_by is not null and t.updated_by &lt;&gt; t.created_by then t.updated_by else null end)
+                    else null end as modifiedBy
         from `transaction` t
         <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
         where <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txScope"/>

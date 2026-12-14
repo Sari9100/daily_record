@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { AxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
@@ -60,6 +60,10 @@ export type TransactionInitial = {
   tags?: string[];
   /** [UX-4 §2.4, O5] 공유받은 사람에게도 보이기 — 수정 폼은 거래의 저장된 값을 넣는다. */
   visibleToGrantees?: boolean;
+  /** [problems/32 B2] 대상 인물 — 폼엔 입력 UI가 없지만(텔레그램 등 다른 경로로만 채워짐), 수정 저장
+   * 때마다 그대로 돌려보내야 한다. 안 보내면(또는 null로 보내면) 매번 지워진다(기존 결함) + 소유자
+   * 수정은 잠긴 필드라 저장값과 다르면 422. */
+  subjectPersonId?: number | null;
 };
 
 /**
@@ -72,6 +76,8 @@ export function TransactionEntry({
   onSaved,
   onDelete,
   onClose,
+  ownerEdit,
+  children,
 }: {
   mode: 'create' | 'edit';
   initial?: TransactionInitial;
@@ -79,7 +85,17 @@ export function TransactionEntry({
   onDelete?: () => void;
   /** D-2(UX-3 §4): 있고 모바일이면 유형 세그먼트 줄에 ✕를 그린다(모바일 시트는 자체 머리줄이 없을 수 있어서). */
   onClose?: () => void;
+  /**
+   * [S6 H19] 계좌 소유자가 작성자의 거래를 수정할 때만 넘긴다 — 유형·계좌·공개 범위·공유받은 사람에게
+   * 보이기는 서버가 422(OWNER_EDIT_RESTRICTED)로 막으므로, 여기서도 해당 조작을 읽기 전용으로 보이게
+   * 한다(안 넘기면 기존과 100% 동일). 목업 모양(잠금 아이콘 등)은 UX-7에서 맞춘다 — 지금은 선택을
+   * 바꿔도 반영되지 않는 것으로 "잠김"을 표현한다.
+   */
+  ownerEdit?: { authorName: string };
+  /** [S6 H14] 거래 상세의 접힌 [변경 이력 ▸](`TransactionHistoryList`) — edit 모드에서만 호출부가 넘긴다. */
+  children?: ReactNode;
 }) {
+  const locked = !!ownerEdit;
   const theme = useTheme();
   const isMobile = useBreakpoint() === 'mobile';
   const qc = useQueryClient();
@@ -246,21 +262,28 @@ export function TransactionEntry({
     return null;
   };
 
+  // [problems/32 B2] 소유자 수정(locked)은 잠긴 6필드(유형·출금·입금·공개범위·공유토글·대상인물)를
+  // 폼 상태가 아니라 initial(저장된 값) 그대로 보낸다 — 화면은 no-op 콜백으로 잠겨 있어 폼 상태도 보통
+  // 같지만, eligibleVisibleToGrantees처럼 "지금 보는 사람" 기준으로 계산되는 값은 소유자 쪽에서 false로
+  // 어긋날 수 있어 서버가 422(OWNER_EDIT_RESTRICTED)로 막는다 — initial을 신뢰 소스로 삼아 피한다.
   const buildBody = (): TransactionCreate => ({
-    transactionType: type,
+    transactionType: locked ? (initial?.type ?? type) : type,
     amount: amount ? Number(amount) : 0,
     currency: 'KRW',
-    sourceAccountId: type === 'INCOME' ? null : sourceId,
-    targetAccountId: type === 'EXPENSE' ? null : targetId,
+    sourceAccountId: locked ? (initial?.sourceId ?? null) : (type === 'INCOME' ? null : sourceId),
+    targetAccountId: locked ? (initial?.targetId ?? null) : (type === 'EXPENSE' ? null : targetId),
     categoryId: type === 'TRANSFER' ? null : categoryId,
-    visibility,
+    visibility: locked ? (initial?.visibility ?? visibility) : visibility,
     occurredAt,
     memo: memo.trim() ? memo.trim() : null,
     collectionId,
     tagIds: selectedTagIds,
+    // 대상 인물은 이 폼에 입력 UI가 없다(텔레그램 등 다른 경로로만 채워짐) — 항상 initial 그대로
+    // 돌려보낸다. 안 그러면 작성자 본인의 일반 수정마다 조용히 null로 지워진다(기존 결함, 이번에 같이 고침).
+    subjectPersonId: initial?.subjectPersonId ?? null,
     // [UX-4 W5] eligible이면 토글 상태(숨겨져 있어도 원래 값)를, 아니면 항상 false — 필드를 안 보내면
     // 서버가 null로 보지 않고 수정마다 false로 되돌리므로(O5) 매번 명시해서 보낸다.
-    visibleToGrantees: eligibleVisibleToGrantees ? visibleToGrantees : false,
+    visibleToGrantees: locked ? (initial?.visibleToGrantees ?? false) : (eligibleVisibleToGrantees ? visibleToGrantees : false),
   });
 
   /** [S7 §2.2-2] 예상이 한도를 넘으면 저장 전에 한 번 더 확인한다. Z3: 알림 문장 없음. 취소하면 false. */
@@ -358,14 +381,22 @@ export function TransactionEntry({
   return (
     <KeyboardAvoidingView style={[styles.flex, { backgroundColor: theme.surface }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        {ownerEdit && (
+          <Banner variant="info">
+            <Text style={[styles.ownerEditText, { color: theme.text }]}>
+              {ownerEdit.authorName}가 쓴 거래를 수정하는 중이에요. 변경 이력이 남고 {ownerEdit.authorName}에게 알림이 가요.
+            </Text>
+          </Banner>
+        )}
+
         <View style={styles.segRow}>
           {onClose && isMobile && (
             <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="닫기">
               <Ionicons name="close" size={22} color={theme.text} />
             </Pressable>
           )}
-          <View style={styles.segTrack}>
-            <SegmentedControl options={TYPE_OPTIONS} value={type} onChange={changeType} />
+          <View style={[styles.segTrack, locked && styles.lockedDim]}>
+            <SegmentedControl options={TYPE_OPTIONS} value={type} onChange={locked ? () => {} : changeType} />
           </View>
           {onClose && isMobile && <View style={styles.closeSpacer} />}
         </View>
@@ -383,16 +414,18 @@ export function TransactionEntry({
 
         <DatePill value={occurredAt} onChange={setOccurredAt} />
 
-        <AccountPicker
-          type={type}
-          sourceId={sourceId}
-          targetId={targetId}
-          onSourceChange={setSourceId}
-          onTargetChange={setTargetId}
-          keepSourceId={mode === 'edit' ? initial?.sourceId ?? null : null}
-          keepTargetId={mode === 'edit' ? initial?.targetId ?? null : null}
-          mePersonId={me.personId}
-        />
+        <View style={locked && styles.lockedDim}>
+          <AccountPicker
+            type={type}
+            sourceId={sourceId}
+            targetId={targetId}
+            onSourceChange={locked ? () => {} : setSourceId}
+            onTargetChange={locked ? () => {} : setTargetId}
+            keepSourceId={mode === 'edit' ? initial?.sourceId ?? null : null}
+            keepTargetId={mode === 'edit' ? initial?.targetId ?? null : null}
+            mePersonId={me.personId}
+          />
+        </View>
 
         {showLimitBox && (
           <View style={[styles.limitBox, { backgroundColor: theme.surfaceMuted }]}>
@@ -421,7 +454,7 @@ export function TransactionEntry({
         <VisibilitySelector
           role={me.role}
           visibility={visibility}
-          onChange={changeVisibility}
+          onChange={locked ? () => {} : changeVisibility}
           allFamilyAccounts={allFamilyAccounts}
           memo={memo}
           onMemoChange={setMemo}
@@ -445,6 +478,7 @@ export function TransactionEntry({
               <Toggle
                 value={visibleToGrantees}
                 onValueChange={setVisibleToGrantees}
+                disabled={locked}
                 accessibilityLabel="공유받은 사람에게도 보이기"
               />
             </View>
@@ -472,6 +506,8 @@ export function TransactionEntry({
         {mode === 'edit' && onDelete && (
           <Button label="삭제" variant="danger" onPress={handleDelete} disabled={deleteMut.isPending} />
         )}
+
+        {children}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -480,6 +516,8 @@ export function TransactionEntry({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   container: { padding: Spacing.three, gap: Spacing.three },
+  ownerEditText: { fontSize: 13, lineHeight: 18 },
+  lockedDim: { opacity: 0.5 },
   segRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: Spacing.two },
   segTrack: { width: 220 },
   closeSpacer: { width: 40 },

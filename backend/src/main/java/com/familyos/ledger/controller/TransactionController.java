@@ -8,6 +8,9 @@ import com.familyos.ledger.dto.StatisticsResponse;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
 import com.familyos.ledger.entity.TransactionType;
+import com.familyos.ledger.history.TransactionHistoryService;
+import com.familyos.ledger.history.dto.LedgerHistoryResponse;
+import com.familyos.ledger.history.dto.TransactionHistoryItemResponse;
 import com.familyos.ledger.service.TransactionService;
 import com.familyos.ledger.service.TransactionStatisticsService;
 import jakarta.validation.Valid;
@@ -35,11 +38,22 @@ public class TransactionController {
 
     private final TransactionService transactionService;
     private final TransactionStatisticsService statisticsService;
+    private final TransactionHistoryService historyService;
 
     public TransactionController(TransactionService transactionService,
-                                 TransactionStatisticsService statisticsService) {
+                                 TransactionStatisticsService statisticsService,
+                                 TransactionHistoryService historyService) {
         this.transactionService = transactionService;
         this.statisticsService = statisticsService;
+        this.historyService = historyService;
+    }
+
+    /** [S6 H15] 변경 내역 목록. /{id} 보다 먼저 매칭되도록 리터럴 경로(Spring이 리터럴을 우선 매칭). */
+    @GetMapping("/history")
+    public ApiResponse<List<LedgerHistoryResponse>> historyList(
+            @RequestParam(required = false) @Nullable Long cursor,
+            @RequestParam(required = false) @Nullable Integer limit) {
+        return ApiResponse.ok(historyService.historyList(cursor, limit));
     }
 
     @GetMapping
@@ -111,5 +125,17 @@ public class TransactionController {
     public ApiResponse<Void> delete(@PathVariable Long id) {
         transactionService.delete(id);
         return ApiResponse.ok();
+    }
+
+    /** [S6 H11] 삭제 복원. 작성자 또는 H2 소유자, 30일 이내. */
+    @PostMapping("/{id}/restore")
+    public ApiResponse<TransactionResponse> restore(@PathVariable Long id) {
+        return ApiResponse.ok(transactionService.restore(id));
+    }
+
+    /** [S6 H14] 단건 변경 이력. 작성자 또는 소유자만, 삭제된 거래도 조회된다. */
+    @GetMapping("/{id}/history")
+    public ApiResponse<List<TransactionHistoryItemResponse>> history(@PathVariable Long id) {
+        return ApiResponse.ok(historyService.historyFor(id));
     }
 }

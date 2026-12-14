@@ -22,7 +22,10 @@ import com.familyos.ledger.entity.SettlementStatus;
 import com.familyos.ledger.entity.Transaction;
 import com.familyos.ledger.entity.TransactionSource;
 import com.familyos.ledger.entity.TransactionType;
+import com.familyos.ledger.history.TransactionHistoryService;
+import com.familyos.ledger.history.dto.TransactionSnapshot;
 import com.familyos.ledger.mapper.TransactionQueryMapper;
+import com.familyos.ledger.mapper.TransactionRestoreMapper;
 import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.ledger.repository.CategoryRepository;
 import com.familyos.ledger.repository.TransactionRepository;
@@ -81,7 +84,9 @@ class TransactionServiceTest {
     @Mock com.familyos.common.audit.SoftDeleteSupport softDeleteSupport;
     @Mock LedgerAccessPolicy policy;
     @Mock TransactionQueryMapper queryMapper;
+    @Mock TransactionRestoreMapper restoreMapper;
     @Mock LedgerLimitService limitService;
+    @Mock TransactionHistoryService historyService;
     @Mock org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     TransactionService service;
@@ -90,13 +95,23 @@ class TransactionServiceTest {
     private static final ViewerContext DEFAULT_VIEWER =
             new ViewerContext(ME, FAMILY_ID, true, Set.of(ME), Set.of(), Set.of(), Map.of());
 
+    /** editRole·history 는 mock 이라 기본은 null/NPE 유발 — AUTHOR·빈 스냅샷으로 기본값을 깔아준다. */
+    private static final TransactionSnapshot DEFAULT_SNAPSHOT = new TransactionSnapshot(
+            TransactionType.EXPENSE, new BigDecimal("1000"), "KRW", null, null, null, null, null, null,
+            null, Visibility.PRIVATE, Instant.parse("2026-06-19T08:30:00Z"), null, null, List.of(), List.of(), false);
+
     @BeforeEach
     void setUp() {
         service = new TransactionService(transactionRepository, accountRepository, categoryRepository,
                 collectionRepository, membershipRepository, tagRepository, transactionTagRepository,
-                visibilityGuard, softDeleteSupport, policy, queryMapper, limitService, eventPublisher);
+                visibilityGuard, softDeleteSupport, policy, queryMapper, restoreMapper, limitService,
+                historyService, eventPublisher);
         FamilyContext.set(new AuthUser(ME, 10L, FAMILY_ID, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(DEFAULT_VIEWER);
+        // [S6] 기존(S5 이전) 테스트는 전부 "작성자 본인" 시나리오 — editRole 은 기본 AUTHOR.
+        lenient().when(policy.editRole(any(), any(), any(), any())).thenReturn(LedgerAccessPolicy.EditRole.AUTHOR);
+        lenient().when(historyService.snapshotOf(any(), any())).thenReturn(DEFAULT_SNAPSHOT);
+        lenient().when(historyService.record(any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of());
     }
 
     @AfterEach
@@ -261,6 +276,8 @@ class TransactionServiceTest {
         when(transactionRepository.findByIdAndFamilyId(1L, FAMILY_ID)).thenReturn(Optional.of(existing));
         Account tgt = account(AccountOwnerType.PERSON, CHILD); // 자녀 소유 계좌, id 는 그대로 6L
         when(accountRepository.findByIdAndFamilyId(6L, FAMILY_ID)).thenReturn(Optional.of(tgt));
+        // [S6] editRole 판정용 — 기존 거래의 source(5L) 계좌도 조회된다(이 테스트는 그 결과를 쓰지 않음).
+        lenient().when(accountRepository.findByIdAndFamilyId(5L, FAMILY_ID)).thenReturn(Optional.empty());
 
         // TRANSFER(target=6L) → INCOME(target=6L): 계좌 id는 안 바뀌지만 유형이 바뀜
         TransactionRequest incomeReq = new TransactionRequest(TransactionType.INCOME, new BigDecimal("1000"), "KRW",
@@ -350,6 +367,8 @@ class TransactionServiceTest {
                 .thenReturn(new TransactionRow(1L, Instant.parse("2026-06-19T08:30:00Z"), false));
         Transaction tx = txWithId(1L, TransactionType.EXPENSE, 5L, null, OTHER_PARENT); // 내가 아닌 배우자가 작성
         when(transactionRepository.findByIdAndFamilyId(1L, FAMILY_ID)).thenReturn(Optional.of(tx));
+        // [S6] 이 테스트는 "작성자도 소유자도 아님"을 검증하므로 기본 AUTHOR stub 을 덮어쓴다.
+        when(policy.editRole(eq(OTHER_PARENT), any(), any(), any())).thenReturn(null);
 
         TransactionResponse res = service.get(1L);
 

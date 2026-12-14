@@ -8,6 +8,7 @@ import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.ledger.repository.TransactionRepository;
 import com.familyos.notification.event.GrantChangedEvent;
 import com.familyos.notification.event.TransactionDeletedEvent;
+import com.familyos.notification.event.TransactionModifiedByOwnerEvent;
 import com.familyos.notification.event.TransactionSavedEvent;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -67,6 +68,18 @@ public class NotificationListener {
             notificationService.grantChanged(e.familyId(), e.accountId(), e.granteePersonId(), e.kind(), e.actorPersonId());
         } catch (Exception ex) {
             log.warn("알림 생성 실패(GrantChanged familyId={}, accountId={})", e.familyId(), e.accountId(), ex);
+        }
+    }
+
+    /** [S6 H17] 소유자 수정·삭제 알림 — S5 알림들과 섞이지 않게 전용 리스너 메서드로 둔다(problems/31 N2). */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onTransactionModifiedByOwner(TransactionModifiedByOwnerEvent e) {
+        try {
+            notificationService.transactionModifiedByOwner(e.familyId(), e.transactionId(), e.actorPersonId(),
+                    e.authorPersonId(), e.kind(), e.changedFields(), e.label(), e.amount());
+        } catch (Exception ex) {
+            log.warn("알림 생성 실패(TransactionModifiedByOwner familyId={}, txId={})", e.familyId(), e.transactionId(), ex);
         }
     }
 

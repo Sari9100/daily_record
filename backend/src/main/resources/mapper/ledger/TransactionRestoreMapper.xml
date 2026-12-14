@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  S6(architecture/36 H11·H12·H15) — 복원·변경 내역. 독립 매퍼 — LedgerAccessFragments 는 열람(R1~R5)
+  규칙이라 수정·복원 권한(H2: AUTHOR 또는 OWNER, 생성자 조건 없음)과 다르므로 재사용하지 않고 여기
+  전용으로 짧게 둔다. table `transaction` 은 예약어이므로 backtick.
+  ★ 모든 SQL에 family_id 를 직접 명시한다(MyBatisFamilyIdConventionTest, H13).
+-->
+<mapper namespace="com.familyos.ledger.mapper.TransactionRestoreMapper">
+
+    <!-- [H11 ①] 삭제 포함 단건 + 계좌 소유 정보(삭제 포함 조인 — account 테이블 직접 조인은
+         Hibernate @SoftDelete 필터가 걸리지 않으므로 삭제된 계좌도 자동으로 보인다). -->
+    <select id="findDeletedTransaction" resultType="com.familyos.ledger.dto.DeletedTransactionRow">
+        select t.id as id, t.family_id as familyId, t.created_by as createdBy,
+               t.transaction_type as transactionType, t.amount as amount, t.currency as currency,
+               t.source_account_id as sourceAccountId, sa.owner_type as sourceOwnerType, sa.owner_person_id as sourceOwnerPersonId,
+               t.target_account_id as targetAccountId, ta.owner_type as targetOwnerType, ta.owner_person_id as targetOwnerPersonId,
+               t.category_id as categoryId, t.subject_person_id as subjectPersonId, t.visibility as visibility,
+               t.occurred_at as occurredAt, t.memo as memo, t.collection_id as collectionId,
+               t.source as source, t.visible_to_grantees as visibleToGrantees, t.deleted_at as deletedAt
+        from `transaction` t
+        left join account sa on sa.id = t.source_account_id
+        left join account ta on ta.id = t.target_account_id
+        where t.family_id = #{familyId}
+          and t.id = #{id}
+          and t.deleted_at is not null
+    </select>
+
+    <!-- [H11 ⑥] -->
+    <update id="restoreTransaction">
+        update `transaction`
+        set deleted_at = null, deleted_by = null
+        where family_id = #{familyId}
+          and id = #{id}
+          and deleted_at is not null
+    </update>
+
+    <!-- [H12] 같은 delete() 호출에서 먼저 지워진(±10초) 태그 연결만, 태그 자체가 alive일 때만 되살린다. -->
+    <update id="restoreTagLinks">
+        update transaction_tag tt
+        join tag tg on tg.id = tt.tag_id and tg.family_id = #{familyId} and tg.deleted_at is null
+        set tt.deleted_at = null, tt.deleted_by = null
+        where tt.family_id = #{familyId}
+          and tt.transaction_id = #{transactionId}
+          and tt.deleted_at is not null
+          and tt.deleted_at between date_sub(#{txDeletedAt}, interval 10 second) and #{txDeletedAt}
+    </update>
+
+    <!--
+      [H15] 변경 내역 목록. 권한(H2와 같은 규칙: AUTHOR 또는 OWNER, 생성자 조건 없음) + 노출 규칙
+      (a) 남이 한 UPDATE/DELETE/RESTORE, (b) 아직 삭제 상태(30일 안)인 거래의 마지막 DELETE(내 삭제 포함,
+      단 작성자 본인의 60초 안 실행취소는 제외). canRestore 는 (b)와 같은 조건.
+    -->
+    <select id="searchHistory" resultType="com.familyos.ledger.dto.LedgerHistoryRow">
+        select h.id as historyId,
+               h.transaction_id as transactionId,
+               h.action as action,
+               h.changed_by_person_id as changedByPersonId,
+               p.name as changedByName,
+               h.changed_at as changedAt,
+               h.changed_fields as changedFields,
+               t.memo as memo,
+               c.name as categoryName,
+               t.amount as amount,
+               t.occurred_at as occurredAt,
+               (
+                 t.deleted_at is not null
+                 and t.deleted_at >= date_sub(now(), interval 30 day)
+                 and h.action = 'DELETE'
+                 and h.id = (select max(h2.id) from transaction_history h2
+                             where h2.family_id = #{familyId} and h2.transaction_id = h.transaction_id and h2.action = 'DELETE')
+               ) as canRestore
+        from transaction_history h
+        join `transaction` t on t.id = h.transaction_id and t.family_id = h.family_id
+        left join account sa on sa.id = t.source_account_id
+        left join account ta on ta.id = t.target_account_id
+        left join person p on p.id = h.changed_by_person_id
+        left join category c on c.id = t.category_id and c.family_id = t.family_id
+        where h.family_id = #{familyId}
+          and (
+            t.created_by = #{personId}
+            or (sa.owner_type = 'PERSON' and sa.owner_person_id = #{personId})
+            or (ta.owner_type = 'PERSON' and ta.owner_person_id = #{personId})
+            or (#{isParent} = true and (sa.owner_type = 'FAMILY' or ta.owner_type = 'FAMILY'))
+          )
+          <!-- [H15] 작성자 본인이 생성 후 60초 안에 스스로 지운 "실행 취소"는 누가 보든(작성자 자신의
+               목록이든, 계좌소유자인 다른 사람의 목록이든) 항상 제외한다 — 아래 (a)/(b) 두 노출 사유보다
+               먼저 걸러낸다. -->
+          and not (
+            h.action = 'DELETE'
+            and h.changed_by_person_id = t.created_by
+            and timestampdiff(second, t.created_at, h.changed_at) &lt;= 60
+          )
+          and (
+            (h.action in ('UPDATE', 'DELETE', 'RESTORE') and h.changed_by_person_id &lt;&gt; #{personId})
+            or (
+              t.deleted_at is not null
+              and t.deleted_at >= date_sub(now(), interval 30 day)
+              and h.action = 'DELETE'
+              and h.id = (select max(h2.id) from transaction_history h2
+                          where h2.family_id = #{familyId} and h2.transaction_id = h.transaction_id and h2.action = 'DELETE')
+            )
+          )
+          <if test="cursor != null">and h.id &lt; #{cursor}</if>
+        order by h.id desc
+        limit #{limit}
+    </select>
+
+</mapper>

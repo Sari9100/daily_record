@@ -1,9 +1,11 @@
 package com.familyos.notification.entity;
 
-/** S5(architecture/35 N2) — 이번 단계의 알림 4종. TX_EDITED/DELETED_BY_OWNER는 S6, 코멘트는 S8. */
+/** S5(architecture/35 N2) 4종 + S6(architecture/36 H16) 2종. 코멘트는 S8. */
 public enum NotificationType {
     SHARED_ACCOUNT_SPEND,
     LIMIT_NEAR,
     LIMIT_EXCEEDED,
-    GRANT_CHANGED
+    GRANT_CHANGED,
+    TX_EDITED_BY_OWNER,
+    TX_DELETED_BY_OWNER
 }

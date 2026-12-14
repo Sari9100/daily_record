@@ -10,10 +10,12 @@ import type {
   CategoryCreate,
   CategoryType,
   GrantUsage,
+  LedgerHistoryItem,
   Statistics,
   StatsBasis,
   Transaction,
   TransactionCreate,
+  TransactionHistoryItem,
   TransactionType,
 } from '@/domain/ledger';
 
@@ -315,5 +317,53 @@ export function useDeleteCategory() {
   return useMutation({
     mutationFn: (id: number) => api.delete(`/categories/${id}`).then(() => undefined),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['categories'] }),
+  });
+}
+
+// ---- [S6, architecture/36] 변경 이력·복원 ----
+
+/** [H14] 단건 변경 이력(시각 오름차순) — 작성자 또는 소유자만, 그 외 404. */
+export function useTransactionHistory(id: number) {
+  return useQuery({
+    queryKey: ['transactionHistory', id],
+    queryFn: async () => {
+      const res = await api.get<ApiResponse<TransactionHistoryItem[]>>(`/transactions/${id}/history`);
+      return res.data.data ?? [];
+    },
+    enabled: Number.isFinite(id),
+  });
+}
+
+/** [H15] 변경 내역 목록. cursor(마지막 historyId)로 다음 페이지. */
+export function useLedgerHistory(cursor?: number) {
+  return useQuery({
+    queryKey: ['ledgerHistory', cursor ?? null],
+    queryFn: async () => {
+      const res = await api.get<ApiResponse<LedgerHistoryItem[]>>('/transactions/history', { params: { cursor } });
+      return res.data.data ?? [];
+    },
+  });
+}
+
+/** [H11] 삭제 복원. 성공 시 거래·목록·통계·계좌 사용액을 모두 무효화한다. */
+export function useRestoreTransaction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => {
+      const res = await api.post<ApiResponse<Transaction>>(`/transactions/${id}/restore`);
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '복원에 실패했습니다.');
+      return res.data.data;
+    },
+    onSuccess: (tx) => {
+      qc.invalidateQueries({ queryKey: ['transactions'] });
+      qc.invalidateQueries({ queryKey: ['transaction', tx.id] });
+      qc.invalidateQueries({ queryKey: ['transactionHistory', tx.id] });
+      qc.invalidateQueries({ queryKey: ['ledgerHistory'] });
+      qc.invalidateQueries({ queryKey: ['timeline'] });
+      qc.invalidateQueries({ queryKey: ['accountLimits'] });
+      qc.invalidateQueries({ queryKey: ['accountSpending'] });
+      qc.invalidateQueries({ queryKey: ['dailyExpense'] });
+      invalidateCollections(qc);
+    },
   });
 }

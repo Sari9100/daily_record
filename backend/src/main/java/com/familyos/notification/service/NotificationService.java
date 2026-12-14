@@ -17,6 +17,7 @@ import com.familyos.notification.dto.NotificationResponse;
 import com.familyos.notification.entity.Notification;
 import com.familyos.notification.entity.NotificationType;
 import com.familyos.notification.event.GrantChangedEvent;
+import com.familyos.notification.event.TransactionModifiedByOwnerEvent;
 import com.familyos.notification.repository.NotificationRepository;
 import com.familyos.person.entity.Person;
 import com.familyos.person.entity.PersonSetting;
@@ -38,6 +39,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 앱 내 알림(S5, architecture/35). 조회·읽음 API(본인 기준, FamilyContext)와 생성 메서드(리스너 전용,
@@ -237,6 +239,50 @@ public class NotificationService {
         String payload = toPayloadJson(Map.of("message", message, "personName", actorName, "accountName", accountName));
         notificationRepository.save(new Notification(familyId, granteePersonId, NotificationType.GRANT_CHANGED,
                 null, accountId, payload, null, Instant.now()));
+    }
+
+    /**
+     * [S6 H16] 계좌 소유자가 작성자의 거래를 수정·삭제 — 받는 사람은 항상 작성자, 즉시 보인다.
+     * EDITED: "{배우자}가 '{label}' 거래의 {바뀐 필드}을 수정했어요". DELETED: "{배우자}가
+     * '{label} {amount}원' 거래를 삭제했어요". 복원은 이 메서드를 타지 않는다(H16, 알림 없음).
+     */
+    @Transactional
+    public void transactionModifiedByOwner(Long familyId, Long transactionId, Long actorPersonId, Long authorPersonId,
+                                           TransactionModifiedByOwnerEvent.Kind kind, List<String> changedFields,
+                                           String label, BigDecimal amount) {
+        if (!eligibleRecipient(familyId, authorPersonId, actorPersonId)) {
+            return;
+        }
+        String actorName = nameOf(actorPersonId);
+        NotificationType type;
+        String message;
+        if (kind == TransactionModifiedByOwnerEvent.Kind.EDITED) {
+            type = NotificationType.TX_EDITED_BY_OWNER;
+            String fields = changedFields.stream().map(NotificationService::koreanFieldLabel)
+                    .filter(s -> !s.isEmpty()).distinct().collect(Collectors.joining("·"));
+            message = actorName + subjectJosa(actorName) + " '" + label + "' 거래의 " + fields
+                    + objectJosa(fields) + " 수정했어요";
+        } else {
+            type = NotificationType.TX_DELETED_BY_OWNER;
+            message = actorName + subjectJosa(actorName) + " '" + label + " " + formatAmount(toLong(amount))
+                    + "원' 거래를 삭제했어요";
+        }
+        String payload = toPayloadJson(Map.of("message", message, "personName", actorName));
+        notificationRepository.save(new Notification(familyId, authorPersonId, type, transactionId, null,
+                payload, null, Instant.now()));
+    }
+
+    /** [S6 H16] changed_fields 키 → 한국어(잠금 필드는 소유자 수정에서 애초에 바뀌지 않으므로 다루지 않는다). */
+    private static String koreanFieldLabel(String field) {
+        return switch (field) {
+            case "amount" -> "금액";
+            case "categoryId" -> "카테고리";
+            case "memo" -> "메모";
+            case "occurredAt" -> "날짜";
+            case "tagIds" -> "태그";
+            case "collectionId" -> "이벤트";
+            default -> "";
+        };
     }
 
     /** [N8] 그 거래의 "아직 안 보이는" 알림을 취소(soft-delete + dedupe 키 해제). */

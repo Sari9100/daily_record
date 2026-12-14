@@ -220,6 +220,32 @@
 | INCOME | NULL | 신한은행 |
 | TRANSFER | 신한은행 | CMA |
 
+#### TransactionHistory (거래 변경 이력, S6, V13, architecture/36 추가 — BaseEntity 미상속 예외)
+> `notification`과 같은 축: 추가 전용이고 영구 보관이라 **삭제 자체가 없다**(soft-delete 대상도 아님).
+> `changed_at`은 엔티티가 `Instant.now()`로 채운다(DB 디폴트 없음).
+
+| 컬럼 | 타입 | 설명 |
+|------|------|------|
+| id | BIGINT PK | |
+| family_id | BIGINT FK→Family | |
+| transaction_id | BIGINT FK→Transaction | |
+| action | VARCHAR(20) | `CREATE`/`UPDATE`/`DELETE`/`RESTORE` |
+| changed_by_person_id | BIGINT NULL | 변경한 사람 |
+| changed_via | VARCHAR(20) DEFAULT 'APP' | `APP`/`HERMES` — 거래 `source=TELEGRAM`인 CREATE만 HERMES |
+| changed_fields | VARCHAR(500) NULL | 바뀐 값 키의 쉼표 목록(이름 스냅샷 키는 제외) |
+| before_json | JSON NULL | 변경 전 스냅샷. CREATE는 NULL |
+| after_json | JSON NULL | 변경 후 스냅샷. DELETE는 NULL, RESTORE는 before NULL·after=복원된 값 |
+| changed_at | DATETIME(6) | |
+
+> **스냅샷 구조**(`before_json`/`after_json`): `{type, amount, currency, sourceAccountId, sourceAccountName,
+> targetAccountId, targetAccountName, categoryId, categoryName, subjectPersonId, visibility, occurredAt, memo,
+> collectionId, tagIds, tagNames, visibleToGrantees}` — 계좌·카테고리·태그 **이름은 기록 시점 스냅샷**이라
+> 참조가 나중에 지워져도 그대로 읽힌다. `changed_fields`는 이 중 `*Name`/`tagNames` 같은 이름 키를 뺀
+> 값 키만 비교해 담는다.
+> **UPDATE인데 바뀐 게 없으면 기록하지 않는다.** 기존 거래는 백필하지 않아 첫 이력이 UPDATE일 수 있다.
+> **이력 기록은 거래 저장과 같은 DB 트랜잭션**이다(알림과 달리 `AFTER_COMMIT`이 아니다) — 이력 기록
+> 실패는 거래 저장도 함께 롤백한다. 금액·메모가 JSON에 들어가므로 **로그에 출력하지 않는다**.
+
 #### Account / Transaction visibility 독립 규칙
 > **superseded (2026-12 S1~S3)**: 아래 "결제 계좌는 소유자만 조회"는 초기 설계이고 지금은 `LedgerAccessPolicy`
 > 한 곳(소유자/공용/부모→자녀/`AccountGrant`)으로 대체됐다 — 05-api-spec §2-1, 06-auth-design §4-5 참조.
@@ -468,6 +494,7 @@
 | Photo | (photo_hash) | 중복 검출 |
 | Tag | (family_id, name) | 태그 검색 (V1.5) |
 | Notification | (family_id, recipient_person_id, read_at, visible_after) | 목록·개수(S5, V12) |
+| TransactionHistory | (family_id, transaction_id, changed_at) | 단건 이력·변경 내역 목록(S6, V13) |
 | * 전체 | deleted_at | Soft Delete 필터 |
 
 ---

@@ -129,6 +129,48 @@ public class LedgerAccessPolicy {
         return a.getOwnerType() == AccountOwnerType.PERSON && v.personId().equals(a.getOwnerPersonId());
     }
 
+    // ---- [S6, architecture/36 H2·H3] 거래 수정·삭제 권한 — "수정자 역할" ----
+
+    /** 거래 수정·삭제·복원 권한의 역할. {@code canManage}와 달리 생성자(creator) 조건이 없다(H2). */
+    public enum EditRole { AUTHOR, OWNER }
+
+    /**
+     * {@link Account} 엔티티 없이 계좌의 소유 정보만 담는 가벼운 값 — 복원(H11) 흐름은 삭제된 계좌까지
+     * MyBatis 원시 SQL로 조회하므로 JPA {@link Account} 엔티티가 없을 수 있다. 실 엔티티가 있으면
+     * {@link #of(Account)}로, MyBatis 행에서는 직접 생성해서 쓴다.
+     */
+    public record AccountOwnerInfo(AccountOwnerType ownerType, @Nullable Long ownerPersonId) {
+        public static @Nullable AccountOwnerInfo of(@Nullable Account a) {
+            return a == null ? null : new AccountOwnerInfo(a.getOwnerType(), a.getOwnerPersonId());
+        }
+    }
+
+    /**
+     * [H2] 수정·삭제 권한 = "수정자 역할": {@code AUTHOR}(작성자 본인) 또는 {@code OWNER}(출금·입금
+     * 계좌 중 하나가 내 소유이거나, 공용 계좌이고 내가 부모). 생성자(creator) 조건은 넣지 않는다(11
+     * §3.1 — 부모가 생성만 해준 자녀 계좌는 수정 권한을 주지 않는다). 둘 다 아니면 {@code null}
+     * (호출부가 404로 숨긴다). 계좌가 소유자 판정 시점에 이미 삭제됐어도(H11 복원 흐름) 소유 정보만
+     * 있으면 그대로 판정한다 — alive 여부는 이 메서드의 책임이 아니다.
+     */
+    public @Nullable EditRole editRole(@Nullable Long createdBy, @Nullable AccountOwnerInfo source,
+                                       @Nullable AccountOwnerInfo target, ViewerContext v) {
+        if (createdBy != null && v.personId().equals(createdBy)) {
+            return EditRole.AUTHOR;
+        }
+        boolean owner = isOwnerOrFamilyParent(source, v) || isOwnerOrFamilyParent(target, v);
+        return owner ? EditRole.OWNER : null;
+    }
+
+    private static boolean isOwnerOrFamilyParent(@Nullable AccountOwnerInfo info, ViewerContext v) {
+        if (info == null) {
+            return false;
+        }
+        if (info.ownerType() == AccountOwnerType.FAMILY) {
+            return v.isParent();
+        }
+        return info.ownerType() == AccountOwnerType.PERSON && v.personId().equals(info.ownerPersonId());
+    }
+
     // ---- 사용 ----
 
     public AccountUsability usability(Account a, ViewerContext v) {

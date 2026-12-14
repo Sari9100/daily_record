@@ -20,6 +20,10 @@ import com.familyos.diary.repository.DiarySubjectRepository;
 import com.familyos.ledger.entity.Category;
 import com.familyos.ledger.entity.Transaction;
 import com.familyos.ledger.entity.TransactionType;
+import com.familyos.ledger.history.ChangedVia;
+import com.familyos.ledger.history.HistoryAction;
+import com.familyos.ledger.history.TransactionHistoryService;
+import com.familyos.ledger.history.dto.TransactionSnapshot;
 import com.familyos.ledger.repository.CategoryRepository;
 import com.familyos.ledger.repository.TransactionRepository;
 import com.familyos.person.entity.Person;
@@ -64,6 +68,7 @@ public class CollectionItemService {
     private final PersonRepository personRepository;
     private final VisibilityGuard visibilityGuard;
     private final UrlSigner urlSigner;
+    private final TransactionHistoryService historyService;
 
     public CollectionItemService(CollectionRepository collectionRepository,
                                  TransactionRepository transactionRepository,
@@ -73,7 +78,8 @@ public class CollectionItemService {
                                  CategoryRepository categoryRepository,
                                  PersonRepository personRepository,
                                  VisibilityGuard visibilityGuard,
-                                 UrlSigner urlSigner) {
+                                 UrlSigner urlSigner,
+                                 TransactionHistoryService historyService) {
         this.collectionRepository = collectionRepository;
         this.transactionRepository = transactionRepository;
         this.diaryRepository = diaryRepository;
@@ -83,6 +89,7 @@ public class CollectionItemService {
         this.personRepository = personRepository;
         this.visibilityGuard = visibilityGuard;
         this.urlSigner = urlSigner;
+        this.historyService = historyService;
     }
 
     /** [§2.4] 범위는 뷰어 timezone 날짜. 최대 92일, 넘으면 422. 내가 쓴 것 중 아직 연결 안 된 것만. */
@@ -153,7 +160,10 @@ public class CollectionItemService {
             Transaction tx = transactionRepository.findByIdAndFamilyId(id, familyId)
                     .orElseThrow(() -> NotFoundException.of("거래", id));
             visibilityGuard.assertCanEdit(tx, user); // 작성자 본인만(기존 판정)
+            TransactionSnapshot before = historyService.snapshotOf(familyId, tx);
             tx.changeCollection(collectionId);
+            TransactionSnapshot after = historyService.snapshotOf(familyId, tx);
+            historyService.record(familyId, id, HistoryAction.UPDATE, user.personId(), ChangedVia.APP, before, after);
         }
         for (Long id : dIds) {
             Diary diary = diaryRepository.findByIdAndFamilyId(id, familyId)

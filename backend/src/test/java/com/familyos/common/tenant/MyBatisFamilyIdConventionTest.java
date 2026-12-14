@@ -34,7 +34,8 @@ class MyBatisFamilyIdConventionTest {
             "collection/CollectionSummaryMapper.xml",
             "timeline/TimelineMapper.xml",
             "ledger/TransactionQueryMapper.xml",
-            "ledger/LedgerAccessFragments.xml"
+            "ledger/LedgerAccessFragments.xml",
+            "ledger/TransactionRestoreMapper.xml"
     );
 
     @Test
@@ -58,7 +59,8 @@ class MyBatisFamilyIdConventionTest {
             "collection/CollectionSummaryMapper.xml",
             "timeline/TimelineMapper.xml",
             "ledger/TransactionQueryMapper.xml",
-            "ledger/LedgerAccessFragments.xml"
+            "ledger/LedgerAccessFragments.xml",
+            "ledger/TransactionRestoreMapper.xml"
     })
     void mapperEnforcesFamilyIdAndSoftDeleteFilter(String relativePath) throws IOException {
         String content = Files.readString(MAPPER_DIR.resolve(relativePath));
