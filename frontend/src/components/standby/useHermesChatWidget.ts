@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { useStandbyStore } from '@/store/standby';
-import { useHermesMessages, useSendHermesChat } from '@/api/hermesChat';
 import { useAssistantStatus, useAssistantMessages, sendAssistantMessage } from '@/api/assistant';
 
 export type WidgetMessage = {
@@ -12,6 +10,8 @@ export type WidgetMessage = {
 };
 
 export type HermesChatWidgetState = {
+  /** false면 비서가 아직 연결되지 않았다 — 위젯이 대화창 대신 안내 한 줄을 보인다. */
+  available: boolean;
   messages: WidgetMessage[];
   send: (text: string) => Promise<void>;
   sending: boolean;
@@ -19,59 +19,25 @@ export type HermesChatWidgetState = {
 };
 
 /**
- * StandBy Hermes 채팅 위젯의 데이터 소스 선택(architecture/23 §5).
+ * StandBy Hermes 채팅 위젯의 데이터 소스(architecture/23 §5, C-4 §5).
  *
- * `available`이면 새 경로(POST /me/assistant/chat, SSE — 폴링 없이 즉시 갱신), 아니면 기존
- * 텔레그램 경로(폴링)를 그대로 쓴다(C-4 전 호환). 두 훅 모두 항상 호출한다(React Hook 규칙상
- * 조건부 호출 불가) — 비활성 쪽은 폴링 간격을 늘려 비용을 낮춘다. 위젯 겉모양(JSX/스타일)은
- * `HermesChatWidget.tsx`에서 그대로 유지하고, 이 훅만 분기를 책임진다.
+ * (C-4) 옛 텔레그램 발신/수신 폴링 경로(`useLegacyHermesChat`)는 없앴다 — 이제 앱 경로
+ * (POST /me/assistant/chat, SSE)뿐이다. `available=false`(비서 미연결)면 위젯이 겉모양은 그대로
+ * 유지한 채 대화창 대신 안내 한 줄만 보인다(`HermesChatWidget.tsx`).
  */
 export function useHermesChatWidget(): HermesChatWidgetState {
   const { data: status } = useAssistantStatus();
   const available = status?.isAvailable ?? false;
 
-  const legacy = useLegacyHermesChat(!available);
   const direct = useDirectAssistantChat(available);
 
-  return available ? direct : legacy;
+  if (!available) {
+    return { available: false, messages: [], send: async () => {}, sending: false, error: null };
+  }
+  return { ...direct, available: true };
 }
 
-function useLegacyHermesChat(pollingEnabled: boolean): HermesChatWidgetState {
-  const lastSeenMessageId = useStandbyStore((s) => s.lastSeenMessageId);
-  const waitingForReply = useStandbyStore((s) => s.waitingForReply);
-  const markSent = useStandbyStore((s) => s.markSent);
-  const markSeen = useStandbyStore((s) => s.markSeen);
-  const { data } = useHermesMessages(lastSeenMessageId, pollingEnabled && waitingForReply);
-  const sendMut = useSendHermesChat();
-  const [messages, setMessages] = useState<WidgetMessage[]>([]);
-
-  useEffect(() => {
-    if (pollingEnabled && data && data.length > 0) {
-      setMessages((prev) => {
-        const seen = new Set(prev.map((m) => m.id));
-        return [...prev, ...data.filter((m) => !seen.has(m.id))];
-      });
-      markSeen(Math.max(...data.map((m) => m.id)));
-    }
-  }, [pollingEnabled, data, markSeen]);
-
-  const send = async (text: string) => {
-    const { messageId } = await sendMut.mutateAsync(text);
-    setMessages((prev) => [...prev, { id: messageId, text, fromMe: true, sentAt: new Date().toISOString() }]);
-    markSent(messageId);
-  };
-
-  return {
-    messages,
-    send,
-    sending: sendMut.isPending,
-    error: sendMut.isError
-      ? sendMut.error instanceof Error ? sendMut.error.message : '전송에 실패했습니다.'
-      : null,
-  };
-}
-
-function useDirectAssistantChat(enabled: boolean): HermesChatWidgetState {
+function useDirectAssistantChat(enabled: boolean): Omit<HermesChatWidgetState, 'available'> {
   const { data: history } = useAssistantMessages();
   const [messages, setMessages] = useState<WidgetMessage[]>([]);
   const [seeded, setSeeded] = useState(false);
@@ -104,6 +70,7 @@ function useDirectAssistantChat(enabled: boolean): HermesChatWidgetState {
       { id: assistantId, text: '', fromMe: false, sentAt: now },
     ]);
 
+    let failed = false;
     await sendAssistantMessage(text, {
       onDelta: (delta) => {
         setMessages((prev) =>
@@ -117,10 +84,18 @@ function useDirectAssistantChat(enabled: boolean): HermesChatWidgetState {
         setSending(false);
       },
       onError: (message) => {
+        failed = true;
         setError(message);
         setSending(false);
+        // [C-4 M2] 빈 비서 말풍선은 지운다(아직 delta가 하나도 안 왔으면 내용이 빈 채로 남는다).
+        setMessages((prev) => prev.filter((m) => !(m.id === streamingIdRef.current && m.text === '')));
       },
     });
+
+    if (failed) {
+      // [C-4 M2] HermesChatWidget의 onSend가 이 throw를 catch해 입력 글을 복원한다.
+      throw new Error('전송에 실패했어요.');
+    }
   };
 
   return { messages, send, sending, error };

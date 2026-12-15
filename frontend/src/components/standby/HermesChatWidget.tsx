@@ -10,15 +10,15 @@ import { useHermesChatWidget } from './useHermesChatWidget';
 const MAX_LENGTH = 4000;
 
 /**
- * Hermes 봇과의 대화창(architecture/23 §5). 데이터 소스는 {@link useHermesChatWidget} 가 고른다 —
- * 비서가 연결돼 있으면(available) 앱 채팅 경로(SSE, 폴링 없음), 아니면 기존 텔레그램 발신/수신
- * 폴링 경로(features/10_standby_redesign_feasibility_matrix.md §A, C-4 전 호환). 겉모양은 그대로다.
+ * Hermes 봇과의 대화창(architecture/23 §5, C-4 §5). 데이터 소스는 {@link useHermesChatWidget} 가
+ * 고른다 — 비서가 아직 연결되지 않았으면(available=false) 대화창 대신 안내 한 줄만 보인다(옛 텔레그램
+ * 발신/수신 폴링 경로는 C-4로 없앴다). 연결돼 있으면 앱 채팅 경로(SSE, 폴링 없음). 겉모양은 그대로다.
  */
 export function HermesChatWidget() {
   const draftText = useStandbyStore((s) => s.draftText);
   const setDraftText = useStandbyStore((s) => s.setDraftText);
 
-  const { messages, send, sending, error } = useHermesChatWidget();
+  const { available, messages, send, sending, error } = useHermesChatWidget();
   const [text, setText] = useState('');
   const scrollRef = useRef<ScrollView>(null);
 
@@ -40,10 +40,21 @@ export function HermesChatWidget() {
     try {
       await send(trimmed);
     } catch {
-      // 실패 시 입력 내용을 그대로 둔다(제안서 4.5절 "전송 실패 시 입력 내용 유지").
+      // 실패 시 입력 내용을 그대로 둔다(제안서 4.5절 "전송 실패 시 입력 내용 유지", C-4 M2).
       setText(trimmed);
     }
   };
+
+  if (!available) {
+    return (
+      <View style={styles.wrap}>
+        <Text style={styles.header}>Hermes</Text>
+        <Text style={[styles.bubbleText, { color: StandbyColors.textSecondary }]}>
+          아직 비서가 연결되지 않았어요
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.wrap}>

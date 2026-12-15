@@ -17,7 +17,9 @@ const MAX_FIELD_LINES = 3;
 /**
  * [S6 H14, UX-7 U12] 거래 상세의 "변경 내역" 카드 — 접힘 없이 최신순, 6개 넘으면 5개 + [전체 보기].
  * 아이콘(CREATE ＋/UPDATE ✎/DELETE 🗑/RESTORE ↺) · 굵은 "{내가|이름가} {동작}" · 시각 · 바뀐 필드
- * "라벨 전 → 후"(최대 3줄, 넘으면 "외 N개"). 텔레그램으로 만든 CREATE는 "{이름}가 텔레그램으로 입력".
+ * "라벨 전 → 후"(최대 3줄, 넘으면 "외 N개"). 비서로 만든 CREATE는 "{이름}가 비서로 입력"(C-4 T14 —
+ * 텔레그램 봇과 앱 채팅이 모두 같은 Hermes 경로라 서버도 둘을 구분 못 한다. 서버 enum(ChangedVia.HERMES)·
+ * TransactionSource.TELEGRAM 값 자체는 그대로다).
  */
 export function TransactionHistoryList({ transactionId }: { transactionId: number }) {
   const theme = useTheme();
@@ -80,7 +82,7 @@ function HistoryRow({
 
   const headline =
     item.action === 'CREATE' && item.changedVia === 'HERMES'
-      ? `${name}${subjectJosa(name)} 텔레그램으로 입력`
+      ? `${name}${subjectJosa(name)} 비서로 입력`
       : `${actorPrefix(name, isMe)} ${actionLabel(item.action)}`;
 
   const fields = item.changedFields.slice(0, MAX_FIELD_LINES);
