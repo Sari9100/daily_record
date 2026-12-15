@@ -20,17 +20,9 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: false
 
-# Hermes(텔레그램 봇) 내부 API 서비스 토큰 — 비어있으면 텔레그램 내부 API 전면 차단(fail-closed)
+# Hermes(에이전트) 내부 API 서비스 토큰 — 비어있으면 내부 API 전면 차단(fail-closed)
 hermes:
   service-token: ${HERMES_SERVICE_TOKEN:}
-
-# 텔레그램 개인계정 발신(MTProto, 별도 Node 서비스 family-os-telegram-sender 경유).
-# 미설정 시 발신 시도 시 에러(기동 자체는 막지 않음).
-telegram-sender:
-  base-url: ${TELEGRAM_SENDER_BASE_URL:http://family-os-telegram-sender:3000}
-  service-token: ${TELEGRAM_SENDER_SERVICE_TOKEN:}
-  # S2(C1, problems/14) — 세션 주인 person.id. 미설정 시 /me/telegram/send, /messages 가 전원 404(안전 기본값)
-  owner-person-id: ${TELEGRAM_SENDER_OWNER_PERSON_ID:}
 
 # 구글 캘린더 연동 (OAuth2). 미설정 시 연동 비활성
 google:

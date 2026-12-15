@@ -1,14 +1,9 @@
-package com.familyos.integration.telegram.service;
+package com.familyos.integration.agent.service;
 
-import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
-import com.familyos.common.error.BusinessException;
-import com.familyos.common.error.ErrorCode;
-import com.familyos.integration.telegram.dto.TelegramLedgerLookupResponse;
-import com.familyos.integration.telegram.entity.TelegramPersonMap;
-import com.familyos.integration.telegram.repository.TelegramPersonMapRepository;
-import com.familyos.integration.telegram.security.TelegramActorResolver;
+import com.familyos.integration.agent.dto.AgentLedgerLookupResponse;
+import com.familyos.integration.agent.security.AgentActorResolver;
 import com.familyos.ledger.dto.StatisticsResponse;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
@@ -24,7 +19,6 @@ import com.familyos.timeline.dto.TimelineResponse;
 import com.familyos.timeline.service.TimelineService;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -33,84 +27,53 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * 텔레그램/Hermes 연동.
+ * Hermes 내부 API — 행동 대행(C-4, architecture/24). 서비스 토큰으로 들어온 Hermes 호출에 대해
+ * {@link AgentActorResolver}(X-Agent-Token)가 결정한 Person 으로 행동 주체를 정한 뒤 FamilyContext 를
+ * 세팅하고 기존 도메인 서비스를 호출한다. family/visibility/거래규칙은 그대로 적용된다.
  *
- * <ul>
- *   <li><b>연결</b>(link/unlink): 로그인 사용자(JWT, FamilyContext)가 본인 telegram_user_id 를 매핑</li>
- *   <li><b>행동 대행</b>(registerTransaction/statistics): 서비스 토큰으로 들어온 Hermes 호출에 대해
- *       telegram_user_id → Person 으로 행동 주체를 정한 뒤 FamilyContext 를 세팅하고 기존 도메인 서비스를 호출.
- *       family/visibility/거래규칙은 그대로 적용된다.</li>
- * </ul>
+ * <p>(C-4 §3.4) 다른 도메인 서비스로의 호출 중 일부는 **레거시 시그니처를 그대로 쓴다** — 이번 범위가
+ * 아니다: {@link #statistics} 의 3인자 {@code statisticsService.statistics(from,to,scope)}(S4,
+ * basis 없음), {@link #timeline} 의 3인자 {@code timelineService.timeline(date,from,to)} +
+ * {@link #stripPhotos} 의 {@code TimelineItem} 9인자 보조 생성자, {@link #searchTransactions} 의
+ * {@code transactionService.list(...)} 11인자, {@link #ledgerLookup} 의 {@code accountService.list()}·
+ * {@code categoryService.list(null)}.
  */
 @Service
-public class TelegramService {
+public class AgentApiService {
 
-    private final TelegramPersonMapRepository mapRepository;
-    private final TelegramActorResolver actorResolver;
+    private final AgentActorResolver actorResolver;
     private final TransactionService transactionService;
     private final TransactionStatisticsService statisticsService;
     private final TimelineService timelineService;
     private final ScheduleService scheduleService;
-    private final SoftDeleteSupport softDeleteSupport;
     private final AccountService accountService;
     private final CategoryService categoryService;
 
-    public TelegramService(TelegramPersonMapRepository mapRepository,
-                           TelegramActorResolver actorResolver,
+    public AgentApiService(AgentActorResolver actorResolver,
                            TransactionService transactionService,
                            TransactionStatisticsService statisticsService,
                            TimelineService timelineService,
                            ScheduleService scheduleService,
-                           SoftDeleteSupport softDeleteSupport,
                            AccountService accountService,
                            CategoryService categoryService) {
-        this.mapRepository = mapRepository;
         this.actorResolver = actorResolver;
         this.transactionService = transactionService;
         this.statisticsService = statisticsService;
         this.timelineService = timelineService;
         this.scheduleService = scheduleService;
-        this.softDeleteSupport = softDeleteSupport;
         this.accountService = accountService;
         this.categoryService = categoryService;
     }
 
-    // ---- 연결 (로그인 사용자) ----
-
-    @Transactional
-    public void link(Long telegramUserId) {
-        AuthUser user = FamilyContext.require();
-        if (mapRepository.existsByTelegramUserId(telegramUserId)) {
-            throw new BusinessException(ErrorCode.CONFLICT, "이미 연결된 텔레그램 사용자입니다.");
-        }
-        // 이 Person 에 이미 연결된(alive) 텔레그램 계정이 있으면 새 연결로 교체한다 — DB에는
-        // (family_id, person_id) 조합 유니크 제약이 없어 앱 레벨에서 1:1을 보장해야 한다
-        // (problems/01_technical_debt_and_risks.md P1-5). 이렇게 하면 unlink()의
-        // findByFamilyIdAndPersonId 단건 조회가 항상 안전하게 유지된다.
-        mapRepository.findByFamilyIdAndPersonId(user.familyId(), user.personId())
-                .ifPresent(existing -> softDeleteSupport.softDelete(existing, mapRepository));
-        mapRepository.save(new TelegramPersonMap(user.familyId(), user.personId(), telegramUserId));
-    }
-
-    @Transactional
-    public void unlink() {
-        AuthUser user = FamilyContext.require();
-        mapRepository.findByFamilyIdAndPersonId(user.familyId(), user.personId())
-                .ifPresent(m -> softDeleteSupport.softDelete(m, mapRepository));
-    }
-
-    // ---- 행동 대행 (Hermes, 서비스 토큰) ----
-
     /** Hermes 거래 등록. source 는 TELEGRAM 으로 강제. 매핑된 Person 으로 동작. */
-    public TransactionResponse registerTransaction(@Nullable Long telegramUserId, TransactionRequest base) {
+    public TransactionResponse registerTransaction(TransactionRequest base) {
         TransactionRequest forced = withTelegramSource(base);
-        return actingAs(telegramUserId, () -> transactionService.create(forced));
+        return actingAs(() -> transactionService.create(forced));
     }
 
     /** Hermes 조회(통계). 매핑된 Person 권한 범위로 집계. */
-    public StatisticsResponse statistics(@Nullable Long telegramUserId, @Nullable Instant from, @Nullable Instant to,
-                                         @Nullable String scope) {
-        return actingAs(telegramUserId, () -> statisticsService.statistics(from, to, scope));
+    public StatisticsResponse statistics(@Nullable Instant from, @Nullable Instant to, @Nullable String scope) {
+        return actingAs(() -> statisticsService.statistics(from, to, scope));
     }
 
     /**
@@ -118,9 +81,9 @@ public class TelegramService {
      * 통계({@link #statistics})와 달리 개별 거래(날짜/금액/memo)를 그대로 반환한다.
      * 최대 20건(최신순) — 페이지네이션은 Hermes 사용성상 불필요하다고 판단, 생략.
      */
-    public List<TransactionResponse> searchTransactions(@Nullable Long telegramUserId, String q, @Nullable Instant from,
+    public List<TransactionResponse> searchTransactions(String q, @Nullable Instant from,
                                                          @Nullable Instant to, @Nullable String scope) {
-        return actingAs(telegramUserId, () ->
+        return actingAs(() ->
                 transactionService.list(from, to, null, null, null, scope, q, null, null, 0, 20).content());
     }
 
@@ -131,9 +94,8 @@ public class TelegramService {
      * 대화·세션 기록에 남지 않게 한다. PHOTO 만 있던 날짜는 그 날짜째 응답에서 빠진다. 앱 자체의
      * {@code /timeline} 응답은 그대로다(이 경로만 후처리한다).
      */
-    public TimelineResponse timeline(@Nullable Long telegramUserId, @Nullable LocalDate date,
-                                     @Nullable LocalDate from, @Nullable LocalDate to) {
-        TimelineResponse raw = actingAs(telegramUserId, () -> timelineService.timeline(date, from, to));
+    public TimelineResponse timeline(@Nullable LocalDate date, @Nullable LocalDate from, @Nullable LocalDate to) {
+        TimelineResponse raw = actingAs(() -> timelineService.timeline(date, from, to));
         return excludePhotos(raw);
     }
 
@@ -164,14 +126,14 @@ public class TelegramService {
     }
 
     /** Hermes 조회(일정). "내일 일정?" 등. visibility 권한 범위 내. */
-    public List<ScheduleResponse> schedules(@Nullable Long telegramUserId, @Nullable Instant from, @Nullable Instant to,
+    public List<ScheduleResponse> schedules(@Nullable Instant from, @Nullable Instant to,
                                             @Nullable ScheduleType type, @Nullable String scope) {
-        return actingAs(telegramUserId, () -> scheduleService.list(from, to, type, scope, null));
+        return actingAs(() -> scheduleService.list(from, to, type, scope, null));
     }
 
     /** Hermes 조회(계좌·카테고리). 매핑된 Person 권한 범위(LedgerAccessPolicy)로 계좌 목록 + usable 플래그. */
-    public TelegramLedgerLookupResponse ledgerLookup(@Nullable Long telegramUserId) {
-        return actingAs(telegramUserId, () -> new TelegramLedgerLookupResponse(
+    public AgentLedgerLookupResponse ledgerLookup() {
+        return actingAs(() -> new AgentLedgerLookupResponse(
                 accountService.list(), categoryService.list(null)));
     }
 
@@ -179,10 +141,10 @@ public class TelegramService {
 
     /**
      * 행동 주체(Person/family/role)를 결정해 FamilyContext 를 세팅하고 action 실행.
-     * 신원 결정 자체는 {@link TelegramActorResolver}(X-Agent-Token 우선, 없으면 telegramUserId) 가 담당.
+     * 신원 결정 자체는 {@link AgentActorResolver}(X-Agent-Token) 가 담당.
      */
-    private <T> T actingAs(@Nullable Long telegramUserId, Supplier<T> action) {
-        AuthUser actor = actorResolver.resolve(telegramUserId);
+    private <T> T actingAs(Supplier<T> action) {
+        AuthUser actor = actorResolver.resolve();
         AuthUser previous = FamilyContext.getOrNull();
         FamilyContext.set(actor);
         try {

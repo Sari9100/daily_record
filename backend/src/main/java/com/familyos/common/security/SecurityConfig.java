@@ -3,10 +3,9 @@ package com.familyos.common.security;
 import com.familyos.assistant.AgentIdentityResolver;
 import com.familyos.assistant.config.AssistantProperties;
 import com.familyos.integration.google.GoogleProperties;
-import com.familyos.integration.telegram.HermesProperties;
-import com.familyos.integration.telegram.TelegramSenderProperties;
-import com.familyos.integration.telegram.security.AgentTokenFilter;
-import com.familyos.integration.telegram.security.HermesServiceTokenFilter;
+import com.familyos.integration.agent.HermesProperties;
+import com.familyos.integration.agent.security.AgentTokenFilter;
+import com.familyos.integration.agent.security.HermesServiceTokenFilter;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -41,7 +40,7 @@ import java.util.List;
 @EnableWebSecurity
 @EnableMethodSecurity
 @EnableConfigurationProperties({JwtProperties.class, HermesProperties.class, GoogleProperties.class,
-        TelegramSenderProperties.class, AssistantProperties.class})
+        AssistantProperties.class})
 public class SecurityConfig {
 
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
@@ -88,18 +87,18 @@ public class SecurityConfig {
                         // 사진 raw 서빙: 서명(HMAC)+만료가 곧 권한(capability URL) → 헤더 인증 면제
                         .requestMatchers(HttpMethod.GET, "/api/v1/photos/*/raw").permitAll()
                         // Hermes 내부 API: JWT 면제 + HermesServiceTokenFilter 가 서비스 토큰 검증
-                        .requestMatchers("/api/v1/integrations/telegram/**").permitAll()
+                        .requestMatchers("/api/v1/integrations/agent/**").permitAll()
                         // 구글 OAuth 콜백: 브라우저 리디렉션(JWT 없음) → state HMAC 로 주체 검증
                         .requestMatchers(HttpMethod.GET, "/api/v1/integrations/google/callback").permitAll()
                         // 구글 푸시 webhook(Phase 3): 구글 서버가 JWT 없이 POST → 채널토큰(X-Goog-Channel-Token) 으로 검증
                         .requestMatchers(HttpMethod.POST, "/api/v1/integrations/google/notifications").permitAll()
                         .anyRequest().authenticated())
-                // 서비스 토큰 검증을 JWT 필터보다 먼저 (텔레그램 경로만 관여)
+                // 서비스 토큰 검증을 JWT 필터보다 먼저 (에이전트 경로만 관여)
                 .addFilterBefore(new HermesServiceTokenFilter(hermesProperties.serviceToken(), objectMapper),
                         UsernamePasswordAuthenticationFilter.class)
-                // 에이전트 토큰(X-Agent-Token, architecture/23 §3.1) — 서비스 토큰을 대체하지 않고 추가.
+                // 에이전트 토큰(X-Agent-Token, architecture/23 §3.1, C-4 §3.1 — 토큰 필수, 폴백 없음).
                 // HermesServiceTokenFilter 바로 다음 순번에 둬서 서비스 토큰 검증이 항상 먼저 끝나게
-                // 보장한다(이 필터가 관여하는 /integrations/telegram/** 경로는 JWT 를 쓰지 않으므로
+                // 보장한다(이 필터가 관여하는 /integrations/agent/** 경로는 JWT 를 쓰지 않으므로
                 // JwtAuthenticationFilter 와의 상대 순서는 기능적으로 의미가 없다 — 신경 쓸 지점은
                 // "서비스 토큰 필터가 먼저"뿐이다).
                 .addFilterAfter(new AgentTokenFilter(agentIdentityResolver, objectMapper),

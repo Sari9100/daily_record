@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 앱 채팅(architecture/23 §4) — 사람별 Hermes 직접 연결. SSE 중계·세션 이어 말하기·사람별 동시 1건 잠금.
@@ -68,16 +69,20 @@ public class AssistantService {
         return new AssistantStatusResponse(agentIdentityResolver.agentFor(personId).isPresent());
     }
 
-    /** id 내림차순 beforeId(exclusive) 페이지를 가져와 오름차순으로 반환. 본인 대화만(사생활). */
+    /**
+     * id 내림차순 beforeId(exclusive) 페이지를 가져와 오름차순으로 반환. 본인 대화만(사생활).
+     * {@code limit} 은 1~100으로 보정한다(C-4 M3) — 범위 밖은 400이 아니라 조용히 자른다.
+     */
     public List<AssistantMessageResponse> messages(@Nullable Long beforeId, int limit) {
         AuthUser user = FamilyContext.require();
         Optional<AssistantConversation> conversation = currentConversation(user);
         if (conversation.isEmpty()) {
             return List.of();
         }
+        int clampedLimit = Math.clamp(limit, 1, 100);
         long before = beforeId != null ? beforeId : Long.MAX_VALUE;
         List<AssistantMessage> page = messageRepository.findByConversationIdAndPersonIdAndIdLessThanOrderByIdDesc(
-                conversation.get().getId(), user.personId(), before, PageRequest.of(0, limit));
+                conversation.get().getId(), user.personId(), before, PageRequest.of(0, clampedLimit));
         List<AssistantMessage> ascending = new ArrayList<>(page);
         Collections.reverse(ascending);
         return ascending.stream().map(this::toResponse).toList();
@@ -126,9 +131,18 @@ public class AssistantService {
                          String text, SseEmitter emitter) {
         Long personId = user.personId();
         AtomicBoolean clientGone = new AtomicBoolean(false);
-        emitter.onCompletion(() -> clientGone.set(true));
-        emitter.onTimeout(() -> clientGone.set(true));
-        emitter.onError(ex -> clientGone.set(true));
+        // [C-4 §3.3 M1] clientGone이 처음 true가 되는 그 순간 Hermes 취소 핸들을 호출한다 — delta가
+        // 전혀 안 와도(가짜/느린 Hermes) 곧바로 끊어 잠금(busyPersons)을 즉시 푼다. 핸들은 stream()
+        // 호출 시 cancelHandle에 채워진다(그 전까지는 no-op).
+        AtomicReference<Runnable> cancelHandle = new AtomicReference<>(() -> {});
+        Runnable onGone = () -> {
+            if (clientGone.compareAndSet(false, true)) {
+                cancelHandle.get().run();
+            }
+        };
+        emitter.onCompletion(onGone);
+        emitter.onTimeout(onGone);
+        emitter.onError(ex -> onGone.run());
 
         ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "assistant-heartbeat-p" + personId);
@@ -141,7 +155,7 @@ public class AssistantService {
                 try {
                     emitter.send(SseEmitter.event().comment("ping"));
                 } catch (Exception e) {
-                    clientGone.set(true);
+                    onGone.run();
                 }
             }
         }, heartbeatSeconds, heartbeatSeconds, TimeUnit.SECONDS);
@@ -160,10 +174,11 @@ public class AssistantService {
                             emitter.send(SseEmitter.event().name("delta").data(Map.of("text", delta)));
                             return false;
                         } catch (Exception e) {
-                            clientGone.set(true);
+                            onGone.run();
                             return true;
                         }
-                    });
+                    },
+                    cancelHandle::set);
 
             if (result.sessionId() != null && !result.sessionId().equals(conversation.getHermesSessionId())) {
                 conversation.setHermesSessionId(result.sessionId());

@@ -5,9 +5,6 @@ import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.NotFoundException;
-import com.familyos.integration.telegram.entity.TelegramPersonMap;
-import com.familyos.integration.telegram.repository.TelegramPersonMapRepository;
-import com.familyos.integration.telegram.service.TelegramService;
 import com.familyos.ledger.dto.GrantRequest;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
@@ -77,8 +74,6 @@ class NotificationIntegrationTest extends AbstractIntegrationTest {
     @Autowired PersonSettingRepository settingRepository;
     @Autowired TransactionService transactionService;
     @Autowired AccountGrantService accountGrantService;
-    @Autowired TelegramService telegramService;
-    @Autowired TelegramPersonMapRepository telegramPersonMapRepository;
     @Autowired NotificationService notificationService;
     @Autowired NotificationRepository notificationRepository;
     @Autowired PlatformTransactionManager txManager;
@@ -345,11 +340,15 @@ class NotificationIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void 텔레그램_경로로_생성해도_공유계좌_지출_알림이_생긴다() {
+        // (C-4) 에이전트 경로(AgentApiService) 자체는 integration/agent/** 의 단위 테스트가 책임진다 —
+        // 여기서는 그 경로가 강제하는 source=TELEGRAM 값만 재현해 downstream(공유계좌 지출 알림)이
+        // 정상 동작하는지만 본다.
         Long acc = account(owner);
         grant(acc, writer, true, null);
-        telegramPersonMapRepository.saveAndFlush(new TelegramPersonMap(familyId, writer, 555_000L));
-
-        telegramService.registerTransaction(555_000L, expenseReq(acc, new BigDecimal("4500")));
+        actAs(writer);
+        TransactionRequest telegramSourced = new TransactionRequest(TransactionType.EXPENSE, new BigDecimal("4500"), "KRW",
+                acc, null, null, null, Visibility.PRIVATE, Instant.now(), null, null, TransactionSource.TELEGRAM, null, null);
+        transactionService.create(telegramSourced);
 
         List<Notification> ownerNotifs = notificationsFor(owner);
         assertThat(ownerNotifs).hasSize(1);

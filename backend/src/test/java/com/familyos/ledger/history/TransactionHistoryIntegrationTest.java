@@ -6,9 +6,6 @@ import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
-import com.familyos.integration.telegram.entity.TelegramPersonMap;
-import com.familyos.integration.telegram.repository.TelegramPersonMapRepository;
-import com.familyos.integration.telegram.service.TelegramService;
 import com.familyos.ledger.access.LedgerRejectReason;
 import com.familyos.ledger.dto.TransactionRequest;
 import com.familyos.ledger.dto.TransactionResponse;
@@ -78,8 +75,6 @@ class TransactionHistoryIntegrationTest extends AbstractIntegrationTest {
     @Autowired TransactionHistoryService historyService;
     @Autowired TransactionHistoryRepository historyRepository;
     @Autowired NotificationRepository notificationRepository;
-    @Autowired TelegramService telegramService;
-    @Autowired TelegramPersonMapRepository telegramPersonMapRepository;
     @Autowired PlatformTransactionManager txManager;
 
     @PersistenceContext
@@ -527,10 +522,14 @@ class TransactionHistoryIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void 텔레그램_경로_생성은_changedVia가_HERMES다() {
+        // (C-4) 에이전트 경로(AgentApiService) 자체는 integration/agent/** 가 책임지는 단위 테스트의
+        // 영역이다 — 여기서는 그 경로가 강제하는 source=TELEGRAM 값만 그대로 재현해, 이 값이 history의
+        // changed_via=HERMES로 이어지는지(TransactionService 자신의 로직)를 검증한다.
         Long acc = account(owner);
-        telegramPersonMapRepository.saveAndFlush(new TelegramPersonMap(familyId, owner, 777_000L));
-
-        TransactionResponse created = telegramService.registerTransaction(777_000L, req(acc, new BigDecimal("900")));
+        actAs(owner);
+        TransactionRequest telegramSourced = new TransactionRequest(TransactionType.EXPENSE, new BigDecimal("900"), "KRW",
+                acc, null, null, null, Visibility.PRIVATE, Instant.now(), null, null, TransactionSource.TELEGRAM, null, null);
+        TransactionResponse created = transactionService.create(telegramSourced);
 
         List<TransactionHistory> h = historyRepository.findByFamilyIdAndTransactionIdOrderByChangedAtAsc(familyId, created.id());
         assertThat(h).hasSize(1);

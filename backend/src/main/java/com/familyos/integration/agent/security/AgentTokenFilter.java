@@ -1,4 +1,4 @@
-package com.familyos.integration.telegram.security;
+package com.familyos.integration.agent.security;
 
 import com.familyos.assistant.AgentIdentityResolver;
 import com.familyos.common.context.AuthUser;
@@ -17,13 +17,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
 /**
- * {@code X-Agent-Token} 신원 결정(architecture/23 §3.1). {@code /api/v1/integrations/telegram/**} 에만
- * 관여하며, {@link HermesServiceTokenFilter} 다음(서비스 토큰은 그대로 먼저 적용 — 이 필터는 그걸
+ * {@code X-Agent-Token} 신원 결정(architecture/23 §3.1, C-4 §3.1). {@code /api/v1/integrations/agent/**}
+ * 에만 관여하며, {@link HermesServiceTokenFilter} 다음(서비스 토큰은 그대로 먼저 적용 — 이 필터는 그걸
  * 대체하지 않고 추가된다)에 배치한다.
  *
- * <p>헤더가 없으면 통과(기존 telegramUserId 경로 — {@link TelegramActorResolver} 가 처리).
- * 헤더가 있는데 무효하면 401. 유효하면 {@link AuthUser} 를 요청 속성({@link #RESOLVED_USER_ATTR})에
- * 담아 통과시킨다 — {@code TelegramActorResolver} 가 이 속성을 최우선으로 읽는다.
+ * <p>이 경로는 토큰이 필수다(C-4 — 옛 telegramUserId 폴백은 없앴다). 헤더가 없거나 무효하면 401.
+ * 유효하면 {@link AuthUser} 를 요청 속성({@link #RESOLVED_USER_ATTR})에 담아 통과시킨다 —
+ * {@code AgentActorResolver} 가 이 속성만 읽는다.
  *
  * <p>토큰 값 자체는 어떤 경우에도 로그에 남기지 않는다(비교 실패 포함).
  */
@@ -31,7 +31,7 @@ public class AgentTokenFilter extends OncePerRequestFilter {
 
     static final String RESOLVED_USER_ATTR = "com.familyos.assistant.AGENT_RESOLVED_USER";
 
-    private static final String PATH_PREFIX = "/api/v1/integrations/telegram/";
+    private static final String PATH_PREFIX = "/api/v1/integrations/agent/";
     private static final String HEADER = "X-Agent-Token";
 
     private final AgentIdentityResolver resolver;
@@ -52,7 +52,7 @@ public class AgentTokenFilter extends OncePerRequestFilter {
         }
         String token = request.getHeader(HEADER);
         if (token == null || token.isBlank()) {
-            filterChain.doFilter(request, response);
+            writeUnauthorized(response);
             return;
         }
         Optional<AuthUser> resolved = resolver.resolveByToken(token);

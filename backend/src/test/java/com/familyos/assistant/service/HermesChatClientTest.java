@@ -68,7 +68,7 @@ class HermesChatClientTest {
                 Duration.ofSeconds(5), delta -> {
                     received.add(delta);
                     return false;
-                });
+                }, cancel -> { });
 
         assertThat(received).containsExactly("안녕", "하세요");
         assertThat(result.sessionId()).isEqualTo("sess-123");
@@ -91,7 +91,7 @@ class HermesChatClientTest {
         client.stream(baseUrl, "api-key", 1L, null, "질문", Duration.ofSeconds(5), delta -> {
             received.add(delta);
             return false;
-        });
+        }, cancel -> { });
 
         assertThat(received).containsExactly("하나");
     }
@@ -110,7 +110,7 @@ class HermesChatClientTest {
             }
         });
 
-        client.stream(baseUrl, "api-key", 1L, "prior-session", "질문", Duration.ofSeconds(5), d -> false);
+        client.stream(baseUrl, "api-key", 1L, "prior-session", "질문", Duration.ofSeconds(5), d -> false, cancel -> { });
 
         assertThat(sentSessionHeader.get()).isEqualTo(1);
     }
@@ -125,7 +125,7 @@ class HermesChatClientTest {
             }
         });
 
-        assertThatThrownBy(() -> client.stream(baseUrl, "api-key", 1L, null, "질문", Duration.ofSeconds(5), d -> false))
+        assertThatThrownBy(() -> client.stream(baseUrl, "api-key", 1L, null, "질문", Duration.ofSeconds(5), d -> false, cancel -> { }))
                 .isInstanceOf(HermesChatClient.HermesCallException.class)
                 .hasMessageNotContaining("api-key-should-not-leak")
                 .hasMessageNotContaining("api-key");
@@ -146,7 +146,7 @@ class HermesChatClientTest {
 
         Instant start = Instant.now();
         assertThatThrownBy(() ->
-                client.stream(baseUrl, "api-key", 1L, null, "질문", Duration.ofMillis(300), d -> false))
+                client.stream(baseUrl, "api-key", 1L, null, "질문", Duration.ofMillis(300), d -> false, cancel -> { }))
                 .isInstanceOf(HermesChatClient.HermesCallException.class);
         Duration elapsed = Duration.between(start, Instant.now());
 
@@ -178,9 +178,47 @@ class HermesChatClientTest {
                 Duration.ofSeconds(5), delta -> {
                     received.add(delta);
                     return true; // 즉시 취소(클라이언트 연결 끊김 흉내)
-                });
+                }, cancel -> { });
 
         assertThat(received).containsExactly("첫번째");
         assertThat(result.interrupted()).isTrue();
+    }
+
+    // ---- C-4 §3.3 M1: delta가 전혀 없어도 cancel 핸들로 즉시 끊는다 ----
+
+    @Test
+    void delta가_전혀_없어도_cancel_핸들을_부르면_즉시_중단된다() throws Exception {
+        String baseUrl = startServer(exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            // 응답 바디를 절대 쓰지 않는다 — 가짜 Hermes가 delta 없이 오래 머무는 상황 재현.
+            try {
+                Thread.sleep(10_000);
+            } catch (InterruptedException ignored) {
+                // 클라이언트가 취소(스트림 close)하면 서버 쪽 쓰기가 끊겨 여기서도 깰 수 있음 — 무시.
+            }
+        });
+
+        java.util.concurrent.atomic.AtomicReference<Runnable> cancelHandle = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.ExecutorService exec = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Future<HermesChatClient.Result> future = exec.submit(() ->
+                    client.stream(baseUrl, "api-key", 1L, null, "질문", Duration.ofSeconds(30), d -> false, cancelHandle::set));
+
+            Instant start = Instant.now();
+            // stream()은 블로킹 전에 동기적으로 cancelReceiver를 호출하므로 핸들은 거의 즉시 채워진다.
+            while (cancelHandle.get() == null) {
+                Thread.sleep(10);
+            }
+            Thread.sleep(200); // 연결이 맺어지고 응답 바디를 기다리는 상태가 될 시간을 준다.
+            cancelHandle.get().run();
+
+            HermesChatClient.Result result = future.get(3, TimeUnit.SECONDS);
+            Duration elapsed = Duration.between(start, Instant.now());
+
+            assertThat(result.interrupted()).isTrue();
+            assertThat(elapsed).isLessThan(Duration.ofSeconds(3)); // 30초 타임아웃을 기다리지 않고 곧바로 끊겼어야 함
+        } finally {
+            exec.shutdownNow();
+        }
     }
 }

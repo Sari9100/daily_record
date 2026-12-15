@@ -1,4 +1,4 @@
-package com.familyos.integration.telegram.security;
+package com.familyos.integration.agent.security;
 
 import com.familyos.common.error.ErrorCode;
 import com.familyos.common.web.ApiResponse;
@@ -16,14 +16,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /**
- * Hermes 내부 API({@code /api/v1/integrations/telegram/**})의 서비스 토큰 검증.
+ * Hermes 내부 API({@code /api/v1/integrations/agent/**})의 서비스 토큰 검증.
  *
  * <p>사용자 JWT 와 분리된 전용 인증. {@code X-Service-Token} 헤더를 설정된 시크릿과 상수시간 비교.
  * 미설정(fail-closed)·불일치·누락은 모두 401. 다른 경로는 통과(여기서 관여하지 않음).
  */
 public class HermesServiceTokenFilter extends OncePerRequestFilter {
 
-    private static final String PATH_PREFIX = "/api/v1/integrations/telegram/";
+    private static final String PATH_PREFIX = "/api/v1/integrations/agent/";
     private static final String HEADER = "X-Service-Token";
 
     private final @Nullable String expectedToken;

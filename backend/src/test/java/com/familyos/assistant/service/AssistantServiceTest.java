@@ -130,7 +130,7 @@ class AssistantServiceTest {
         when(conversationRepository.findFirstByFamilyIdAndPersonIdAndClosedAtIsNullOrderByIdDesc(FAMILY_ID, PERSON_ID))
                 .thenReturn(Optional.of(newConversationEntity(null)));
         when(hermesChatClient.stream(eq(AGENT.baseUrl()), eq(AGENT.apiKey()), eq(PERSON_ID), any(), eq("안녕"),
-                any(Duration.class), any()))
+                any(Duration.class), any(), any()))
                 .thenReturn(new HermesChatClient.Result("응답", "sess-1", false));
         CountDownLatch latch = latchOnAssistantSave();
 
@@ -150,7 +150,7 @@ class AssistantServiceTest {
                 .thenReturn(Optional.of(newConversationEntity(null)));
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        when(hermesChatClient.stream(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
+        when(hermesChatClient.stream(any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
             entered.countDown();
             release.await(2, TimeUnit.SECONDS); // 첫 요청을 "진행 중" 상태로 묶어둔다
             return new HermesChatClient.Result("응답", null, false);
@@ -171,7 +171,7 @@ class AssistantServiceTest {
         AssistantConversation conversation = newConversationEntity(null);
         when(conversationRepository.findFirstByFamilyIdAndPersonIdAndClosedAtIsNullOrderByIdDesc(FAMILY_ID, PERSON_ID))
                 .thenReturn(Optional.of(conversation));
-        when(hermesChatClient.stream(any(), any(), any(), any(), any(), any(), any()))
+        when(hermesChatClient.stream(any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new HermesChatClient.Result("응답", "new-session-id", false));
         CountDownLatch latch = latchOnAssistantSave();
 
@@ -187,7 +187,7 @@ class AssistantServiceTest {
     void Hermes_호출_실패시_ERROR로_저장하고_예외를_노출하지_않는다() throws Exception {
         when(conversationRepository.findFirstByFamilyIdAndPersonIdAndClosedAtIsNullOrderByIdDesc(FAMILY_ID, PERSON_ID))
                 .thenReturn(Optional.of(newConversationEntity(null)));
-        when(hermesChatClient.stream(any(), any(), any(), any(), any(), any(), any()))
+        when(hermesChatClient.stream(any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new HermesChatClient.HermesCallException("비서에 연결할 수 없어요."));
         CountDownLatch latch = latchOnAssistantSave();
 
@@ -225,6 +225,36 @@ class AssistantServiceTest {
                 eq(conversation.getId()), eq(PERSON_ID), anyLong(), any());
     }
 
+    // ---- C-4 §3.3 M3: limit 1~100 보정 ----
+
+    @Test
+    void messages의_limit은_1에서_100사이로_보정된다() {
+        AssistantConversation conversation = newConversationEntity(null);
+        when(conversationRepository.findFirstByFamilyIdAndPersonIdAndClosedAtIsNullOrderByIdDesc(FAMILY_ID, PERSON_ID))
+                .thenReturn(Optional.of(conversation));
+        when(messageRepository.findByConversationIdAndPersonIdAndIdLessThanOrderByIdDesc(any(), any(), anyLong(), any()))
+                .thenReturn(List.of());
+        ArgumentCaptor<org.springframework.data.domain.Pageable> pageableCaptor =
+                ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+
+        service.messages(null, 0);
+        verify(messageRepository).findByConversationIdAndPersonIdAndIdLessThanOrderByIdDesc(
+                eq(conversation.getId()), eq(PERSON_ID), anyLong(), pageableCaptor.capture());
+        assertThat(pageableCaptor.getValue().getPageSize()).isEqualTo(1);
+
+        org.mockito.Mockito.clearInvocations(messageRepository);
+        service.messages(null, -1);
+        verify(messageRepository).findByConversationIdAndPersonIdAndIdLessThanOrderByIdDesc(
+                eq(conversation.getId()), eq(PERSON_ID), anyLong(), pageableCaptor.capture());
+        assertThat(pageableCaptor.getValue().getPageSize()).isEqualTo(1);
+
+        org.mockito.Mockito.clearInvocations(messageRepository);
+        service.messages(null, 1000);
+        verify(messageRepository).findByConversationIdAndPersonIdAndIdLessThanOrderByIdDesc(
+                eq(conversation.getId()), eq(PERSON_ID), anyLong(), pageableCaptor.capture());
+        assertThat(pageableCaptor.getValue().getPageSize()).isEqualTo(100);
+    }
+
     @Test
     void 대화가_없으면_messages는_빈_목록() {
         when(conversationRepository.findFirstByFamilyIdAndPersonIdAndClosedAtIsNullOrderByIdDesc(FAMILY_ID, PERSON_ID))
@@ -241,7 +271,7 @@ class AssistantServiceTest {
         when(conversationRepository.findFirstByFamilyIdAndPersonIdAndClosedAtIsNullOrderByIdDesc(FAMILY_ID, PERSON_ID))
                 .thenReturn(Optional.of(oldConversation)) // newConversation() 호출 시점
                 .thenReturn(Optional.empty());             // 그 다음 chat() 호출 시점 — 닫혔으므로 새로 만듦
-        when(hermesChatClient.stream(any(), any(), any(), any(), any(), any(), any()))
+        when(hermesChatClient.stream(any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new HermesChatClient.Result("응답", null, false));
         CountDownLatch latch = latchOnAssistantSave();
 
@@ -252,7 +282,7 @@ class AssistantServiceTest {
         assertThat(latch.await(2, TimeUnit.SECONDS)).isTrue();
 
         verify(hermesChatClient).stream(eq(AGENT.baseUrl()), eq(AGENT.apiKey()), eq(PERSON_ID),
-                eq(null), eq("다음 질문"), any(Duration.class), any());
+                eq(null), eq("다음 질문"), any(Duration.class), any(), any());
     }
 
     private AssistantConversation argThatClosed() {

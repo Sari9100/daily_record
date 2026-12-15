@@ -1,4 +1,4 @@
-package com.familyos.integration.telegram;
+package com.familyos.integration.agent;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 

@@ -22,7 +22,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /**
@@ -32,6 +34,11 @@ import java.util.stream.Stream;
  * 대기 한도({@code timeout})는 별도 스레드에서 {@link Future#get(long, TimeUnit)}로 강제하고,
  * 타임아웃·클라이언트 연결 끊김(콜백이 {@code true} 반환) 모두 응답 스트림을 직접 {@code close()}해
  * Hermes 쪽 요청을 취소한다. Hermes 원문 오류·API 키는 예외 메시지에 담지 않는다(사람이 읽을 문구만).
+ *
+ * <p>(C-4 §3.3 M1) {@code cancelReceiver} 로 취소 핸들({@code Runnable})을 호출부에 즉시(블로킹 전)
+ * 넘겨준다 — Hermes 가 delta 를 전혀 안 보내 {@link #doStream} 이 {@code lines.iterator().hasNext()}
+ * 에서 블로킹 중이어도, 호출부가 (emitter 완료·오류·타임아웃·하트비트 실패 등 언제든) 이 핸들을
+ * 직접 호출하면 응답 스트림이 즉시 닫혀 대기가 풀린다 — delta 가 도착해야만 멈추던 기존 한계를 없앤다.
  */
 @Component
 public class HermesChatClient {
@@ -66,8 +73,15 @@ public class HermesChatClient {
     }
 
     public Result stream(String baseUrl, String apiKey, Long personId, @Nullable String sessionId,
-                         String userText, Duration timeout, DeltaSink sink) {
+                         String userText, Duration timeout, DeltaSink sink, Consumer<Runnable> cancelReceiver) {
         AtomicReference<HttpResponse<Stream<String>>> responseRef = new AtomicReference<>();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        // [M1] 호출부가 아무 때나(블로킹 중이어도) 부를 수 있는 취소 핸들 — responseRef 가 아직 없으면
+        // cancelled 플래그만 세우고, doStream 이 응답을 연결한 직후 그 플래그를 보고 즉시 닫는다.
+        cancelReceiver.accept(() -> {
+            cancelled.set(true);
+            cancel(responseRef);
+        });
         ExecutorService exec = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "hermes-chat-io-p" + personId);
             t.setDaemon(true);
@@ -75,7 +89,7 @@ public class HermesChatClient {
         });
         try {
             Future<Result> future = exec.submit(
-                    () -> doStream(baseUrl, apiKey, personId, sessionId, userText, sink, responseRef));
+                    () -> doStream(baseUrl, apiKey, personId, sessionId, userText, sink, responseRef, cancelled));
             try {
                 return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             } catch (TimeoutException e) {
@@ -109,7 +123,7 @@ public class HermesChatClient {
 
     private Result doStream(String baseUrl, String apiKey, Long personId, @Nullable String sessionId,
                             String userText, DeltaSink sink,
-                            AtomicReference<HttpResponse<Stream<String>>> responseRef) {
+                            AtomicReference<HttpResponse<Stream<String>>> responseRef, AtomicBoolean cancelled) {
         String requestBody = objectMapper.writeValueAsString(Map.of(
                 "model", "hermes-agent",
                 "stream", true,
@@ -134,6 +148,16 @@ public class HermesChatClient {
             throw new HermesCallException("요청이 중단됐어요.", e);
         }
         responseRef.set(response);
+        if (cancelled.get()) {
+            // [M1] cancel()이 이 지점 전에 이미 불렸다 — responseRef가 비어 있어 그때는 아무 일도
+            // 못 했으니, 연결되자마자 직접 닫는다.
+            try {
+                response.body().close();
+            } catch (Exception e) {
+                log.debug("[assistant] Hermes 응답 스트림 종료 중 무시 가능한 예외", e);
+            }
+            return new Result("", sessionId, true);
+        }
 
         if (response.statusCode() >= 400) {
             response.body().close();

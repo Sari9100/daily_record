@@ -1,4 +1,4 @@
-package com.familyos.integration.telegram.security;
+package com.familyos.integration.agent.security;
 
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.Test;
@@ -20,7 +20,7 @@ import static org.mockito.Mockito.verify;
 @ExtendWith(MockitoExtension.class)
 class HermesServiceTokenFilterTest {
 
-    private static final String PATH = "/api/v1/integrations/telegram/schedules";
+    private static final String PATH = "/api/v1/integrations/agent/schedules";
 
     @Mock FilterChain chain;
 
