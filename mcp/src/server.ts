@@ -117,11 +117,17 @@ function buildServer(agentToken: string): McpServer {
   server.registerTool(
     "ledger_stats",
     {
-      description: "가계부 통계 조회 (TRANSFER 제외, 서버 집계).",
+      description:
+        "가계부 통계 조회 (TRANSFER 제외, 서버 집계). basis 를 생략하면 사용자 설정 기준(앱과 같음) " +
+        "— 'ALL' 은 볼 수 있는 거래 전부(우리 집 전체)를 합친다.",
       inputSchema: {
         from: z.string().optional().describe("ISO-8601 UTC"),
         to: z.string().optional().describe("ISO-8601 UTC"),
         scope: z.string().optional(),
+        basis: z.enum(["ACCOUNT_OWNER", "ACTOR", "ALL"]).optional()
+          .describe("생략하면 사용자 설정 기준(앱과 같음). 'ALL'=우리 집 전체."),
+        memberId: z.number().optional()
+          .describe("특정 구성원 기준으로 볼 때만(부모 전용). ledger_lookup 의 members 에서 얻는다."),
       },
     },
     async (a) =>

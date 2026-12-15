@@ -1626,3 +1626,104 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   compose diff가 sender 블록 하나뿐.
 - 허용 파일(§7) 밖 변경 없음 — `git status` 기준 수정/이동/삭제 전부가 §7 목록과 정확히 일치(표준 제외
   3종 `backend/.gradle` lock·`backend/bin/`·`frontend/eslint.config.js` 제외).
+
+---
+
+## 25. S4-H 완료 (2026-12-16, 비서 가계부 답변을 앱과 맞추기)
+
+> 근거: `architecture/38_execution_spec_s4h_assistant_ledger_alignment.md`. 기준 커밋 `60b4d6f`(C-4
+> 배포 시점). 선행 조건(C-4 커밋 5개 push, `origin/main=60b4d6f` 확인)은 착수 전에 완료했다. 범위:
+> 백엔드(`/query`에 basis·memberId, `ledger_lookup`에 members, 404 처리기) + MCP(`ledger_stats` 입력
+> 2개 추가) + 저장소 밖 공유 스킬(사용자 승인 후 적용) + 문서(`docs/05`·`docs/10`). 앱 화면은 바뀌지
+> 않는다 — 비서(텔레그램·앱 채팅)의 가계부 답만 바뀐다. 사용자 결정 2개(이번 달=1일~말일, 공유 스킬
+> 개인 절→일반 규칙)는 확정으로 받았다.
+
+### 25-1. 무엇을 만들었나
+
+- **`AgentApiService.statistics`(H2)** — 5인자 시그니처(`from,to,scope,basis,memberId`)로 바뀌었다.
+  `basis`가 비어 있으면 `PersonSettingService.resolveStatsBasis(행동주체)`로 채워 5인자
+  `TransactionStatisticsService.statistics(...)`를 부른다(앱과 같은 기준). `"ALL"`이면 레거시와 같은
+  결과가 되도록 `basis=null, memberId=null`로 부른다(문자열 `"ALL"` 자체는 5인자 메서드에 전달하지
+  않는다 — 그 메서드의 `parseBasis`는 `ACCOUNT_OWNER`/`ACTOR`만 받고 그 외는 422이기 때문). 그 밖의
+  값은 `basis`·`memberId`를 그대로 넘긴다 — `memberId` 검증(부모만·가족 구성원만)은 새로 만들지 않고
+  기존 `TransactionStatisticsService.resolveSubject`가 그대로 한다. 3인자 레거시 메서드와 앱의 호출부
+  (`TransactionController.statistics`)는 손대지 않았다(diff 0).
+- **`AgentApiController./query`** — `basis`·`memberId` 쿼리 파라미터 추가, 그대로 서비스에 전달.
+- **`AgentLedgerLookupResponse`(H3)** — `members: List<Member(personId, name, role)>` 추가. 출처는
+  기존 `FamilyService.getCurrentFamily().members()`(새 쿼리 아님) — 이메일 등 다른 정보는 담지 않는다.
+- **`GlobalExceptionHandler`(H4/O9)** — `NoResourceFoundException` → 404(`NOT_FOUND`, 로그 없음) 처리기
+  추가. 이전에는 매핑되지 않은 경로가 generic `Exception` 처리기로 떨어져 500 + ERROR 로그였다(옛 탭이
+  지운 경로를 폴링하며 로그가 쌓이던 원인, problems/34 §5).
+- **MCP(`mcp/src/server.ts`)** — `ledger_stats`의 `inputSchema`에 `basis`(enum)·`memberId`(number) 선택
+  입력 2개 추가, description 갱신. 다른 도구·`callApi`·토큰 로직은 손대지 않았다(도구 9개 불변).
+- **저장소 밖 — 공유 스킬**(`~/.hermes/shared-skills/family-os/SKILL.md`, 백업 `SKILL.md.bak-20261216`,
+  사용자 승인 후 적용):
+  1. 가계부 `scope` 예시에서 서버가 거부하는 `"PERSONAL"`/`"SHARED"`/`"FAMILY"`를 지우고 "보통 생략(=ALL),
+     공개 범위로 거를 때만 PRIVATE/PARENTS, 그 밖은 400" 안내로 교체(일정 쪽 scope 설명은 그대로 둠).
+  2. "이번 달"을 25일~다음 달 24일 규칙에서 **1일~말일(KST)** 규칙으로 교체(사용자 결정 1) — 25일 같은
+     기간은 사용자가 명시할 때만.
+  3. `ledger_stats` 계약에 `basis`/`memberId` 선택 기준과 응답 필드(`totalExpense`·`ownSpending`·
+     `spentByOthers`·`familyAccountSpending`·`byActor`) 읽는 법 추가.
+  4. `ledger_add` 계약·Workflow 8단계에 한도 경고(`warnings`) 안내 추가 — 경고가 있어도 저장은 이미
+     끝난 것이므로 다시 저장하지 않는다는 점을 명시.
+  5. "User Context: Sari (사리)" 절을 "User Context (공통)"으로 바꾸고, 고정 예시(`신한=3`,
+     `accountId=3`)를 모두 일반 표현으로 교체(사용자 결정 2) — 기본 계좌는 "각자 비서의 메모리"를 쓰고
+     없으면 묻는다고 교체.
+  6. Related Tools에 `ledger_stats`의 새 입력과 `ledger_lookup`의 `members`를 반영.
+- **H6(개인 기본값 이전) — 변경 없음(아래 25-2)**: `ledger`·`fos-p1` 프로필의 `memories/USER.md`를
+  grep으로 확인한 결과 이미 동등한 내용이 있어 추가하지 않았다. `fos-p2`는 애초에 대상이 아니다.
+- **문서** — `docs/05-api-spec.md` §8-2(옛 `/integrations/telegram/ledger-lookup` 표기를 C-4 반영해
+  `/integrations/agent/**`로 정정하면서, `/query`의 basis·memberId, `ledger-lookup`의 members, 404
+  처리까지 함께 기술), `docs/10-deploy-hermes-integration.md`(§3 `ledger_stats` 행에 새 입력 주석).
+
+### 25-2. 임의로 정한 것
+
+- **H6(USER.md 한 줄 추가)를 실행하지 않음** — `ledger`·`fos-p1` 두 프로필의 `memories/USER.md`를
+  `grep -c "accountId=3\|신한"`로 확인(내용은 화면에 출력하지 않음)한 결과 둘 다 이미 일치하는 내용이
+  있었다(카운트 1씩). H6 원문이 "이미 같은 내용이 있으면 추가하지 않는다"고 명시적으로 허용한
+  경우라서, 중복을 만들지 않고 건너뛰었다. `fos-p2`는 둘 다 몰라도 되는 사람이라 원래부터 대상이
+  아니었고 실제로도 손대지 않았다.
+- **스킬 diff에서 "신한카드에서 3000원"(Account Discovery 절 예시 문장)과 "신한카드에서 3000원 커피를
+  먹었어"(Workflow 절 자연어 예시)는 그대로 둠** — 이 두 문장은 "신한"이라는 은행 이름을 쓰지만
+  특정 accountId와 짝지어진 개인 기본값이 아니라, 누구나 쓸 법한 자연어 입력 예시다(스펙 §3-5 "Fast
+  Ledger Entry 예시의 '식비 ₩15,000'처럼 개인 정보가 아닌 표현은 그대로 둔다"와 같은 종류). 자가 확인
+  ⑤의 grep 패턴(`accountId=3`, `신한 →`의 정확한 문자열)에도 이 두 문장은 걸리지 않는다 — 개인 식별
+  정보(계좌 id 숫자와 짝지어진 고정 예시)만 제거하고, 은행 이름이 들어간 보통의 예문까지 지우는 건
+  스펙이 요구한 범위를 넘는 과잉 수정이라고 판단했다.
+- **`/query`의 "ALL" 처리를 서비스 계층에서 문자열째 막음** — `TransactionStatisticsService.parseBasis`가
+  `ACCOUNT_OWNER`/`ACTOR` 외의 모든 값을 422로 거부하므로, `basis="ALL"`을 그 메서드에 그대로 넘기면
+  오히려 실패한다. H2 원문이 "`'ALL'`이면 basis와 memberId를 null로 5인자를 부른다"고 정확히 이 처리를
+  지시하고 있어 그대로 구현했다 — `AgentApiService`가 "ALL"을 해석하는 유일한 지점이고
+  `TransactionStatisticsService` 쪽에는 "ALL"이라는 개념 자체가 없다.
+- **`GlobalExceptionHandlerTest`를 WebMvc 통합 테스트가 아니라 순수 단위 테스트로 작성** — 스펙이
+  "기존 테스트 방식(WebMvc 또는 단위)"이라고 선택지를 열어뒀고, `NoResourceFoundException` 처리기는
+  의존성이 없는 순수 변환 로직이라 `new GlobalExceptionHandler()`를 직접 만들어 메서드를 호출하는
+  단위 테스트로 충분하다고 판단했다 — 더 무거운 `MockMvc`/`@WebMvcTest` 설정 없이 같은 것을 검증한다.
+
+### 25-3. 검증
+
+- `./gradlew test`: 243건 전부 통과(S4-H 신규 11건 — `AgentApiServiceTest` basis 분기 3건 +
+  `members` 1건 + 기존 7건, `GlobalExceptionHandlerTest` 1건 포함. 리뷰어가 `--rerun`으로 독립
+  재확인).
+- `./gradlew integrationTest`: 91건 전부 통과(S4-H로 추가된 통합 테스트는 없다 — 전부 단위 테스트로
+  커버했다).
+- `npx tsc --noEmit`(mcp): 클린.
+- 자가 확인(§5 ①~⑤):
+  - ① `/query`에 basis를 안 보내면 `resolveStatsBasis`를 부른다 — `AgentApiServiceTest.
+    basis_없으면_resolveStatsBasis_값으로_5인자_호출한다()`로 확인.
+  - ② `"ALL"`이 레거시와 같은 결과다 — `basis가_ALL이면_레거시와_같은_null_null로_5인자_호출한다()`로
+    확인(5인자를 `(null,null)`로 호출, `resolveStatsBasis`는 안 부름).
+  - ③ 3인자 레거시 메서드가 남아 있고 앱 호출이 안 바뀌었다 — `TransactionStatisticsService.java`·
+    `TransactionController.java` diff 0(리뷰어가 `git diff --stat`으로 재확인).
+  - ④ MCP diff가 `ledger_stats` 블록뿐이다 — `git diff -- mcp/src/server.ts`가 단일 hunk(해당 도구의
+    description·inputSchema만).
+  - ⑤ 스킬 diff에 개인 값이 안 남았다 — `grep -n "Sari\|사리\|accountId=3\|신한 →" SKILL.md.new`가
+    0건(적용 전 새 파일 기준으로 확인 후 적용).
+- 리뷰어 서브에이전트(architecture/38 §7.2 체크리스트 8항목): **8 PASS**, FAIL·CONCERN 없음. `basis`
+  분기·"ALL" 처리·레거시 메서드 보존·`members` 필드 모양(personId·name·role만)·404 로그 없음·MCP
+  diff 범위·테스트 커버리지·문서 정확성(코드와 대조 확인) 전부 확인. 독립적으로 `./gradlew test
+  --rerun`·`./gradlew integrationTest --rerun`을 다시 돌려 243건/91건 모두 0 실패를 재확인했다(캐시된
+  결과를 믿지 않고 새로 실행).
+- 허용 파일(§4) 밖 변경 없음 — `git status` 기준 수정 9개 파일이 §4 목록과 정확히 일치(표준 제외
+  3종 제외). `frontend/**`·`ledger/**`·`person/**`·`schedule/**` 운영 코드·`db/migration/**`·
+  compose·nginx·`package.json`·`build.gradle` 전부 diff 0.

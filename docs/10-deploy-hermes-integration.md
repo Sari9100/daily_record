@@ -64,7 +64,7 @@ family-os-mcp 도구(Family OS REST 매핑, **C-4(2026-12-15) 이후 경로** �
 |------|------|
 | `ledger_add` | POST `/integrations/agent/transactions` |
 | `ledger_lookup` (2026-12 가계부 재설계 S1 추가) | GET `/integrations/agent/ledger-lookup` — 계좌·카테고리 조회(입력 없음). 거래 등록 전 "계좌 이름 → accountId" 매핑에 사용, accountId 추측(1,2,3…) 금지. `ledger_add` 등록보다 **먼저** 호출 |
-| `ledger_stats` | GET `/integrations/agent/query` |
+| `ledger_stats`(2026-12 S4-H로 `basis`·`memberId` 입력 추가 — 생략 시 앱과 같은 사용자 설정 기준, `"ALL"`은 우리 집 전체) | GET `/integrations/agent/query` |
 | `timeline_get` | GET `/integrations/agent/timeline` |
 | `schedule_list` | GET `/integrations/agent/schedules` |
 | `schedule_create/update/delete` | POST/PUT/DELETE `/integrations/agent/schedules` ✅ 구현됨(AgentScheduleController/Service) |
