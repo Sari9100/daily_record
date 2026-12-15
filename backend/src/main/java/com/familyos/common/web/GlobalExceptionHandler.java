@@ -15,6 +15,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
 
@@ -25,6 +26,7 @@ import java.util.List;
  * <ul>
  *   <li>검증 실패 → 400 VALIDATION_ERROR (필드 상세 포함)</li>
  *   <li>{@link NotFoundException} → 404 (권한 위반·타가족 숨김 포함)</li>
+ *   <li>{@link NoResourceFoundException} → 404 (매핑되지 않은 경로, 로그 없음)</li>
  *   <li>{@link AccessDeniedException} → 403 FORBIDDEN (명시적 인가 거부)</li>
  *   <li>{@link DataIntegrityViolationException} → 409 CONFLICT (유니크 충돌 등)</li>
  *   <li>{@link BusinessException} → 422 (도메인 규칙)</li>
@@ -40,6 +42,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNotFound(NotFoundException e) {
         return build(ErrorCode.NOT_FOUND, e.getMessage(), null);
+    }
+
+    /**
+     * 없는 경로(S4-H, H4/O9) — Spring 이 매핑되지 않은 요청을 이 예외로 던진다. 기존에는
+     * {@link #handleUnexpected} 로 떨어져 500 + ERROR 로그였다(옛 탭이 지운 경로를 폴링하며 로그가
+     * 쌓인 원인). 클라이언트 쪽 실수이므로 404로 응답하고 로그는 남기지 않는다.
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(NoResourceFoundException e) {
+        return build(ErrorCode.NOT_FOUND, "요청한 경로를 찾을 수 없습니다.", null);
     }
 
     @ExceptionHandler(UnauthorizedException.class)

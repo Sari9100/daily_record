@@ -17,6 +17,10 @@ import com.familyos.ledger.service.AccountService;
 import com.familyos.ledger.service.CategoryService;
 import com.familyos.ledger.service.TransactionService;
 import com.familyos.ledger.service.TransactionStatisticsService;
+import com.familyos.person.dto.FamilyOverviewResponse;
+import com.familyos.person.entity.StatsBasis;
+import com.familyos.person.service.FamilyService;
+import com.familyos.person.service.PersonSettingService;
 import com.familyos.timeline.dto.TimelineResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +63,8 @@ class AgentApiServiceTest {
     @Mock com.familyos.schedule.service.ScheduleService scheduleService;
     @Mock AccountService accountService;
     @Mock CategoryService categoryService;
+    @Mock PersonSettingService personSettingService;
+    @Mock FamilyService familyService;
 
     AgentApiService service;
 
@@ -66,7 +72,7 @@ class AgentApiServiceTest {
     void setUp() {
         service = new AgentApiService(actorResolver,
                 transactionService, statisticsService, timelineService, scheduleService,
-                accountService, categoryService);
+                accountService, categoryService, personSettingService, familyService);
     }
 
     @AfterEach
@@ -125,6 +131,8 @@ class AgentApiServiceTest {
             return accounts;
         });
         when(categoryService.list(null)).thenReturn(categories);
+        when(familyService.getCurrentFamily()).thenReturn(
+                new FamilyOverviewResponse(new FamilyOverviewResponse.FamilyDto(FAMILY_ID, "우리집"), List.of()));
 
         AgentLedgerLookupResponse res = service.ledgerLookup();
 
@@ -136,6 +144,26 @@ class AgentApiServiceTest {
         verify(accountService).list();
         verify(categoryService).list(null);
         assertThat(FamilyContext.getOrNull()).isNull();
+    }
+
+    // ---- 구성원 조회(S4-H, H3) ----
+
+    @Test
+    void ledgerLookup은_가족_구성원을_personId_name_role만_담아_돌려준다() {
+        when(actorResolver.resolve()).thenReturn(ACTOR);
+        when(accountService.list()).thenReturn(List.of());
+        when(categoryService.list(null)).thenReturn(List.of());
+        when(familyService.getCurrentFamily()).thenReturn(new FamilyOverviewResponse(
+                new FamilyOverviewResponse.FamilyDto(FAMILY_ID, "우리집"),
+                List.of(
+                        new FamilyOverviewResponse.MemberDto(PERSON_ID, "사용자", FamilyRole.PARENT, true, null, null, null),
+                        new FamilyOverviewResponse.MemberDto(9L, "배우자", FamilyRole.PARENT, true, null, null, null))));
+
+        AgentLedgerLookupResponse res = service.ledgerLookup();
+
+        assertThat(res.members()).containsExactly(
+                new AgentLedgerLookupResponse.Member(PERSON_ID, "사용자", "PARENT"),
+                new AgentLedgerLookupResponse.Member(9L, "배우자", "PARENT"));
     }
 
     // ---- 타임라인 PHOTO 제외(F4, 1.5) ----
@@ -208,18 +236,46 @@ class AgentApiServiceTest {
         assertThat(resultItem.photoCount()).isEqualTo(3);
     }
 
-    // ---- (C-4 §3.4) 레거시 시그니처 유지 — 다른 도메인 서비스로의 3/11인자 호출 확인 ----
+    // ---- 통계 기준(S4-H, H1·H2) — §5 자가 확인 ①②③ ----
 
     @Test
-    void statistics는_statisticsService의_3인자_레거시_메서드를_그대로_부른다() {
+    void basis_없으면_resolveStatsBasis_값으로_5인자_호출한다() {
+        when(actorResolver.resolve()).thenReturn(ACTOR);
+        when(personSettingService.resolveStatsBasis(PERSON_ID)).thenReturn(StatsBasis.ACCOUNT_OWNER);
+        Instant from = Instant.parse("2026-06-01T00:00:00Z");
+        Instant to = Instant.parse("2026-06-30T23:59:59Z");
+
+        service.statistics(from, to, "ALL", null, null);
+
+        verify(personSettingService).resolveStatsBasis(PERSON_ID);
+        verify(statisticsService).statistics(from, to, "ALL", "ACCOUNT_OWNER", null);
+    }
+
+    @Test
+    void basis가_ALL이면_레거시와_같은_null_null로_5인자_호출한다() {
         when(actorResolver.resolve()).thenReturn(ACTOR);
         Instant from = Instant.parse("2026-06-01T00:00:00Z");
         Instant to = Instant.parse("2026-06-30T23:59:59Z");
 
-        service.statistics(from, to, "ALL");
+        service.statistics(from, to, "ALL", "ALL", 9L);
 
-        verify(statisticsService).statistics(from, to, "ALL");
+        verify(statisticsService).statistics(from, to, "ALL", null, null);
+        verify(personSettingService, org.mockito.Mockito.never()).resolveStatsBasis(any());
     }
+
+    @Test
+    void basis와_memberId가_있으면_그대로_넘긴다() {
+        when(actorResolver.resolve()).thenReturn(ACTOR);
+        Instant from = Instant.parse("2026-06-01T00:00:00Z");
+        Instant to = Instant.parse("2026-06-30T23:59:59Z");
+
+        service.statistics(from, to, "ALL", "ACTOR", 9L);
+
+        verify(statisticsService).statistics(from, to, "ALL", "ACTOR", 9L);
+        verify(personSettingService, org.mockito.Mockito.never()).resolveStatsBasis(any());
+    }
+
+    // ---- (C-4 §3.4) 레거시 시그니처 유지 — 다른 도메인 서비스로의 11인자 호출 확인 ----
 
     @Test
     void searchTransactions는_transactionService의_11인자_레거시_list를_그대로_부른다() {

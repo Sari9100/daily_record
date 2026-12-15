@@ -47,13 +47,18 @@ public class AgentApiController {
         return ApiResponse.ok(agentApiService.registerTransaction(request.transaction()));
     }
 
-    /** 조회 질의(통계). 예: "이번 달 식비 얼마?" → from/to 범위 집계. */
+    /**
+     * 조회 질의(통계). 예: "이번 달 식비 얼마?" → from/to 범위 집계.
+     * {@code basis}·{@code memberId}(S4-H, H1·H2) — 비어 있으면 앱과 같은 사용자 설정 기준.
+     */
     @GetMapping("/query")
     public ApiResponse<StatisticsResponse> query(
             @RequestParam(required = false) @Nullable Instant from,
             @RequestParam(required = false) @Nullable Instant to,
-            @RequestParam(required = false) @Nullable String scope) {
-        return ApiResponse.ok(agentApiService.statistics(from, to, scope));
+            @RequestParam(required = false) @Nullable String scope,
+            @RequestParam(required = false) @Nullable String basis,
+            @RequestParam(required = false) @Nullable Long memberId) {
+        return ApiResponse.ok(agentApiService.statistics(from, to, scope, basis, memberId));
     }
 
     /** 거래 검색(개별 목록, memo 자유텍스트). 예: "스타벅스 거래 찾아줘". 통계가 아닌 목록. */

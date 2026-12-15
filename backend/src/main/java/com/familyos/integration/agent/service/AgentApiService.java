@@ -12,6 +12,8 @@ import com.familyos.ledger.service.AccountService;
 import com.familyos.ledger.service.CategoryService;
 import com.familyos.ledger.service.TransactionService;
 import com.familyos.ledger.service.TransactionStatisticsService;
+import com.familyos.person.service.FamilyService;
+import com.familyos.person.service.PersonSettingService;
 import com.familyos.schedule.dto.ScheduleResponse;
 import com.familyos.schedule.entity.ScheduleType;
 import com.familyos.schedule.service.ScheduleService;
@@ -31,12 +33,15 @@ import java.util.stream.Collectors;
  * {@link AgentActorResolver}(X-Agent-Token)가 결정한 Person 으로 행동 주체를 정한 뒤 FamilyContext 를
  * 세팅하고 기존 도메인 서비스를 호출한다. family/visibility/거래규칙은 그대로 적용된다.
  *
- * <p>(C-4 §3.4) 다른 도메인 서비스로의 호출 중 일부는 **레거시 시그니처를 그대로 쓴다** — 이번 범위가
- * 아니다: {@link #statistics} 의 3인자 {@code statisticsService.statistics(from,to,scope)}(S4,
- * basis 없음), {@link #timeline} 의 3인자 {@code timelineService.timeline(date,from,to)} +
+ * <p>(C-4 §3.4, S4-H §2로 일부 갱신) 다른 도메인 서비스로의 호출 중 일부는 **레거시 시그니처를 그대로
+ * 쓴다** — 이번 범위가 아니다: {@link #timeline} 의 3인자 {@code timelineService.timeline(date,from,to)} +
  * {@link #stripPhotos} 의 {@code TimelineItem} 9인자 보조 생성자, {@link #searchTransactions} 의
  * {@code transactionService.list(...)} 11인자, {@link #ledgerLookup} 의 {@code accountService.list()}·
- * {@code categoryService.list(null)}.
+ * {@code categoryService.list(null)}. {@link #statistics} 는 S4-H로 **5인자** 오버로드
+ * {@code statisticsService.statistics(from,to,scope,basis,memberId)} 를 쓰도록 바뀌었다(앱과 같은
+ * 기준) — basis 가 비어 있으면 {@link PersonSettingService#resolveStatsBasis} 로 채우고, {@code "ALL"}
+ * 이면 레거시와 같은 결과가 되도록 basis·memberId 를 null 로 보낸다. 3인자 레거시 메서드 자체는
+ * {@code TransactionStatisticsService}에 남아 있다(이 클래스가 더는 쓰지 않을 뿐).
  */
 @Service
 public class AgentApiService {
@@ -48,6 +53,8 @@ public class AgentApiService {
     private final ScheduleService scheduleService;
     private final AccountService accountService;
     private final CategoryService categoryService;
+    private final PersonSettingService personSettingService;
+    private final FamilyService familyService;
 
     public AgentApiService(AgentActorResolver actorResolver,
                            TransactionService transactionService,
@@ -55,7 +62,9 @@ public class AgentApiService {
                            TimelineService timelineService,
                            ScheduleService scheduleService,
                            AccountService accountService,
-                           CategoryService categoryService) {
+                           CategoryService categoryService,
+                           PersonSettingService personSettingService,
+                           FamilyService familyService) {
         this.actorResolver = actorResolver;
         this.transactionService = transactionService;
         this.statisticsService = statisticsService;
@@ -63,6 +72,8 @@ public class AgentApiService {
         this.scheduleService = scheduleService;
         this.accountService = accountService;
         this.categoryService = categoryService;
+        this.personSettingService = personSettingService;
+        this.familyService = familyService;
     }
 
     /** Hermes 거래 등록. source 는 TELEGRAM 으로 강제. 매핑된 Person 으로 동작. */
@@ -71,9 +82,27 @@ public class AgentApiService {
         return actingAs(() -> transactionService.create(forced));
     }
 
-    /** Hermes 조회(통계). 매핑된 Person 권한 범위로 집계. */
-    public StatisticsResponse statistics(@Nullable Instant from, @Nullable Instant to, @Nullable String scope) {
-        return actingAs(() -> statisticsService.statistics(from, to, scope));
+    /**
+     * Hermes 조회(통계). 매핑된 Person 권한 범위로 집계(S4-H, H2).
+     *
+     * <p>{@code basis} 가 비어 있으면 앱과 같은 기준({@link PersonSettingService#resolveStatsBasis} —
+     * 저장값, 없으면 부모 ACCOUNT_OWNER·자녀 ACTOR)으로 5인자 호출한다. {@code "ALL"} 이면 "볼 수 있는
+     * 거래 전부"(레거시 3인자와 같은 결과)가 되도록 basis·memberId 를 null 로 보낸다. 그 밖의 값은 그대로
+     * 넘기고, {@code memberId} 검증(부모만·가족 구성원만)은 {@code TransactionStatisticsService} 의
+     * 기존 {@code resolveSubject} 가 한다 — 여기서 새로 검증하지 않는다.
+     */
+    public StatisticsResponse statistics(@Nullable Instant from, @Nullable Instant to, @Nullable String scope,
+                                         @Nullable String basis, @Nullable Long memberId) {
+        return actingAs(() -> {
+            if (basis == null || basis.isBlank()) {
+                String resolved = personSettingService.resolveStatsBasis(FamilyContext.require().personId()).name();
+                return statisticsService.statistics(from, to, scope, resolved, memberId);
+            }
+            if (basis.equalsIgnoreCase("ALL")) {
+                return statisticsService.statistics(from, to, scope, null, null);
+            }
+            return statisticsService.statistics(from, to, scope, basis, memberId);
+        });
     }
 
     /**
@@ -131,10 +160,18 @@ public class AgentApiService {
         return actingAs(() -> scheduleService.list(from, to, type, scope, null));
     }
 
-    /** Hermes 조회(계좌·카테고리). 매핑된 Person 권한 범위(LedgerAccessPolicy)로 계좌 목록 + usable 플래그. */
+    /**
+     * Hermes 조회(계좌·카테고리·구성원). 매핑된 Person 권한 범위(LedgerAccessPolicy)로 계좌 목록 +
+     * usable 플래그. {@code members}(H3)는 "{배우자} 계좌에서 얼마" 같은 질문에서 이름→personId
+     * 매핑에 쓴다(이메일 등 다른 정보는 담지 않는다).
+     */
     public AgentLedgerLookupResponse ledgerLookup() {
-        return actingAs(() -> new AgentLedgerLookupResponse(
-                accountService.list(), categoryService.list(null)));
+        return actingAs(() -> {
+            List<AgentLedgerLookupResponse.Member> members = familyService.getCurrentFamily().members().stream()
+                    .map(m -> new AgentLedgerLookupResponse.Member(m.personId(), m.name(), m.role().name()))
+                    .toList();
+            return new AgentLedgerLookupResponse(accountService.list(), categoryService.list(null), members);
+        });
     }
 
     // ---- 내부 ----

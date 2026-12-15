@@ -137,7 +137,7 @@ class AgentApiAuthFilterChainTest {
     void 서비스_토큰과_에이전트_토큰_모두_유효하면_통과한다() throws Exception {
         AuthUser resolved = new AuthUser(1L, null, 1L, FamilyRole.PARENT);
         when(agentIdentityResolver.resolveByToken("valid-agent-token")).thenReturn(Optional.of(resolved));
-        when(agentApiService.ledgerLookup()).thenReturn(new AgentLedgerLookupResponse(List.of(), List.of()));
+        when(agentApiService.ledgerLookup()).thenReturn(new AgentLedgerLookupResponse(List.of(), List.of(), List.of()));
 
         mockMvc.perform(get("/api/v1/integrations/agent/ledger-lookup")
                         .header("X-Service-Token", "expected-service-token")

@@ -563,17 +563,28 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
 - `POST /api/v1/integrations/google/sync` — 수동 동기화 트리거
 - 양방향 충돌·증분 동기화는 **별도 상세설계 문서 필요**(Open)
 
-### 8-2. 텔레그램 / Hermes (V1 단계)
-- 입력은 Hermes(봇)가 내부 API 호출 형태 → `POST /api/v1/transactions` (source=TELEGRAM)
+### 8-2. 에이전트(Hermes) — `/api/v1/integrations/agent/**` (C-4로 `telegram` 경로에서 이름 변경)
+- 입력은 Hermes(텔레그램 봇 또는 앱 채팅)가 내부 API 호출 형태 → `POST /integrations/agent/transactions` (source=TELEGRAM)
 - 영수증 이미지: Hermes가 비전 추출 → 확인 게이트 후 등록
-- 조회 질의: Hermes가 통계/타임라인 API 호출
+- 조회 질의: Hermes가 통계(`/query`)/검색(`/transactions`)/타임라인(`/timeline`)/일정(`/schedules`) API 호출
+- 인증: 서비스 토큰(`X-Service-Token`, 모든 경로 공통) + 에이전트 토큰(`X-Agent-Token`, 행동 주체 결정) 둘 다 필수.
+  JWT 아님(06-auth-design §6-2). 토큰이 없거나 무효면 401(폴백 없음, C-4 §3.1) — 본문/쿼리의 식별자는 무시한다.
 
-#### GET /api/v1/integrations/telegram/ledger-lookup (2026-12 가계부 재설계 S1 추가)
-- Hermes 계좌·카테고리 조회 — 거래 등록 전 "계좌 이름 → accountId" 매핑용. **accountId 추측(1, 2, 3…) 금지**가 목적
-- 쿼리: `?telegramUserId=999`
-- 인증: 다른 `/integrations/telegram/*`와 동일하게 서비스 토큰(`X-Service-Token`), JWT 아님(06-auth-design §6-2)
-- 매핑된 Person 권한 범위로 `AccountService.list()`/`CategoryService.list(null)`를 그대로 호출 — 계좌 권한 필터가 자동 적용
-- 응답: `{ accounts: AccountResponse[] (§2-1, usable 포함), categories: CategoryResponse[] }`
+#### GET /api/v1/integrations/agent/query (가계부 통계, 2026-12 S4-H 추가)
+- 쿼리: `from`·`to`(Instant, 선택) · `scope`(`ALL`/`PRIVATE`/`PARENTS`, 선택, 기본 `ALL`) ·
+  `basis`(`ACCOUNT_OWNER`/`ACTOR`/`ALL`, 선택) · `memberId`(Long, 선택)
+- `basis`가 비어 있으면 **앱과 같은 사용자 설정 기준**(`PersonSettingService.resolveStatsBasis` — 저장값, 없으면
+  부모 `ACCOUNT_OWNER`·자녀 `ACTOR`)으로 집계한다. `"ALL"`이면 기준 구분 없이 볼 수 있는 거래 전부를 합친다
+  (그 경우 `basis`/`ownSpending`/`spentByOthers`/`byActor`는 응답에서 비거나 null). `memberId`는 부모가 특정
+  구성원 기준으로 볼 때만 쓰고, 자녀가 쓰면 422(`가족 구성원을 선택해 주세요` 류, `TransactionStatisticsService.resolveSubject`가 검증).
+- 응답은 `StatisticsResponse`(§2-?, `basis`·`ownSpending`·`spentByOthers`·`familyAccountSpending`·`byActor` 포함) 그대로.
+
+#### GET /api/v1/integrations/agent/ledger-lookup (2026-12 가계부 재설계 S1 추가, S4-H로 members 추가)
+- Hermes 계좌·카테고리·구성원 조회 — 거래 등록 전 "계좌 이름 → accountId" 매핑, "{배우자} 계좌" 같은 질문에서
+  이름 → personId 매핑용. **accountId 추측(1, 2, 3…) 금지**가 목적
+- 매핑된 Person 권한 범위로 `AccountService.list()`/`CategoryService.list(null)`를 그대로 호출 — 계좌 권한 필터가 자동 적용.
+  `members`는 `FamilyService.getCurrentFamily().members()`를 `{personId, name, role}`로 축약(이메일 등 다른 정보 없음)
+- 응답: `{ accounts: AccountResponse[] (§2-1, usable 포함), categories: CategoryResponse[], members: {personId, name, role}[] }`
 ```json
 { "success": true, "data": {
   "accounts": [ { "id": 5, "name": "신한카드", "assetType": "BANK",
@@ -581,9 +592,14 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
                   "relation": "OWNER", "canManage": true,
                   "usable": { "expense": { "ok": true, "reason": null }, "income": { "ok": true, "reason": null },
                               "transferSource": { "ok": true, "reason": null }, "transferTarget": { "ok": true, "reason": null } } } ],
-  "categories": [ { "id": 3, "name": "식비", "type": "EXPENSE", "parentId": null, "isSystem": true } ]
+  "categories": [ { "id": 3, "name": "식비", "type": "EXPENSE", "parentId": null, "isSystem": true } ],
+  "members": [ { "personId": 10, "name": "사용자", "role": "PARENT" }, { "personId": 11, "name": "배우자", "role": "PARENT" } ]
 }}
 ```
+
+#### 매핑되지 않은 경로 (2026-12 S4-H, O9)
+- 존재하지 않는 경로는 500이 아니라 **404**(`NOT_FOUND`, 메시지 "요청한 경로를 찾을 수 없습니다.")로 응답한다.
+  Spring이 던지는 `NoResourceFoundException`을 `GlobalExceptionHandler`가 처리 — 서버 로그에 ERROR로 남기지 않는다.
 
 ---
 
