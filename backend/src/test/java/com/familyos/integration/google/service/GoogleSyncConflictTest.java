@@ -101,7 +101,7 @@ class GoogleSyncConflictTest {
         Schedule local = org.mockito.Mockito.mock(Schedule.class);
         when(local.getSyncStatus()).thenReturn(SyncStatus.PENDING);
         when(local.getUpdatedAt()).thenReturn(Instant.parse("2026-06-01T00:00:00Z"));
-        when(scheduleRepository.findByGoogleEventIdAndFamilyId("g1", FAMILY)).thenReturn(Optional.of(local));
+        when(scheduleRepository.findByGoogleEventIdAndFamilyIdIncludingDeleted("g1", FAMILY)).thenReturn(Optional.of(local));
 
         syncService.syncForCurrentUser();
 
@@ -118,7 +118,7 @@ class GoogleSyncConflictTest {
         Schedule local = org.mockito.Mockito.mock(Schedule.class);
         when(local.getSyncStatus()).thenReturn(SyncStatus.PENDING);
         when(local.getUpdatedAt()).thenReturn(Instant.parse("2026-06-10T00:00:00Z"));
-        when(scheduleRepository.findByGoogleEventIdAndFamilyId("g1", FAMILY)).thenReturn(Optional.of(local));
+        when(scheduleRepository.findByGoogleEventIdAndFamilyIdIncludingDeleted("g1", FAMILY)).thenReturn(Optional.of(local));
 
         syncService.syncForCurrentUser();
 
@@ -134,7 +134,7 @@ class GoogleSyncConflictTest {
 
         Schedule local = org.mockito.Mockito.mock(Schedule.class);
         when(local.getSyncStatus()).thenReturn(SyncStatus.SYNCED);
-        when(scheduleRepository.findByGoogleEventIdAndFamilyId("g1", FAMILY)).thenReturn(Optional.of(local));
+        when(scheduleRepository.findByGoogleEventIdAndFamilyIdIncludingDeleted("g1", FAMILY)).thenReturn(Optional.of(local));
 
         syncService.syncForCurrentUser();
 
