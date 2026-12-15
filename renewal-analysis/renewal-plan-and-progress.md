@@ -1505,3 +1505,124 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
     고리를 끊었음을 확인)은 이미 설계 단계에서 반영돼 있어 고칠 것이 없었다.
 - CONCERN·FAIL 수정 후 재검증: `./gradlew test` 236건 중 3건 실패(동일), `./gradlew integrationTest` 89건
   중 18건 실패(동일, 신규 5건 전부 통과), `npx tsc --noEmit` 클린. 리그레션 없음.
+
+---
+
+## 24. C-4 완료 (2026-12-15, 텔레그램 경로 제거)
+
+> 근거: `architecture/24_execution_spec_c4_telegram_retire.md`. 기준 커밋 `4833e11`(2026-12-15 2차
+> 재확인). 범위: 백엔드(`integration/telegram` → `integration/agent` 전면 교체, M1 Hermes 호출 취소,
+> M3 limit 보정, O6 `RequestContextHolder` 리졸버, O8 `GoogleSyncConflictTest` stub 수정) + MCP(토큰
+> 전용화) + 프론트(텔레그램 폴링 위젯·연결화면 제거, M2, T14 문구) + compose(sender 서비스 제거). C-4.0
+> (호스트 `~/.hermes` 설정 변경·게이트웨이 재기동)은 저장소 밖 작업으로 사용자 승인 후 별도 진행.
+> 마이그레이션·의존성·nginx 변경 없음. `telegram-sender/` 디렉터리는 지우지 않음(컨테이너만 내림).
+> 의존성 추가·린트·Expo 개발 서버 실행 금지. **아직 커밋하지 않음**(사용자 지시 — 구현·보고만).
+
+### 24-1. 무엇을 만들었나
+
+- **C-4.0(호스트, 저장소 밖, 사용자 승인 후 진행)** — `ledger` Hermes 프로필이 자신만의 고정 텔레그램 id
+  대신 **같은 사람의 `fos-p1` 프로필과 동일한 `FAMILYOS_AGENT_TOKEN`** 을 쓰도록 전환(`~/.hermes/profiles/
+  ledger/.env`·`config.yaml` 수정, 백업 `config.yaml.bak-20261215`, 값 자체는 화면·보고·커밋 어디에도
+  남기지 않고 동등성만 확인). `ledger`의 `skills.external_dirs`를 `fos-p1`/`fos-p2`와 같은 모양으로
+  맞추고, 전용 스킬 사본(`profiles/ledger/skills/productivity/family-os/`)은 삭제 대신
+  `skills-backup-20261215/`로 이동(사용자 결정 12-15 — 공유 사본 `~/.hermes/shared-skills/family-os/`
+  하나로 통합). 세 프로필(`ledger`/`fos-p1`/`fos-p2`) `config.yaml`의 `tools.include`에 `ledger_lookup`·
+  `ledger_search`를 추가(원래 `ledger`에만 빠져 있었음). 세 게이트웨이 `launchctl kickstart -k`로
+  재기동해 전부 "9 tools" 등록 로그 확인.
+- **백엔드 패키지 이동(`git mv`)** — `integration/telegram/**` → `integration/agent/**`(메인·테스트 모두).
+  `TelegramSenderProperties`·`client/TelegramSenderClient`·`controller/MeTelegramController`·
+  `dto/TelegramLinkRequest`·`dto/TelegramSendRequest`·`entity/TelegramPersonMap`·
+  `repository/TelegramPersonMapRepository`·`service/TelegramSenderService`(+테스트)는 삭제. 나머지는
+  `Telegram*` → `Agent*`로 이름도 바꿔 이동: `TelegramController`→`AgentApiController`,
+  `TelegramScheduleController`→`AgentScheduleController`, `TelegramService`→`AgentApiService`,
+  `TelegramScheduleService`→`AgentScheduleService`, `TelegramActorResolver`→`AgentActorResolver`,
+  DTO 4종 `Telegram*`→`Agent*`. `HermesProperties`·`AgentTokenFilter`·`HermesServiceTokenFilter`는
+  이름은 그대로 두고 패키지만 옮김(`PATH_PREFIX`를 `/api/v1/integrations/agent/`로).
+- **§3.1 토큰 필수** — `AgentTokenFilter`가 헤더 없으면 통과시키던(텔레그램 경로 폴백용) 기존 동작을
+  없애고, 없거나 무효면 즉시 401(체인 미호출).
+- **§3.4 레거시 시그니처 유지** — `AgentApiService`는 다른 도메인(`TransactionStatisticsService.statistics`
+  3인자, `TimelineService.timeline` 3인자+`TimelineItem` 9인자 생성자, `TransactionService.list` 11인자,
+  `AccountService.list()`, `CategoryService.list(null)`)을 **원래 시그니처 그대로** 호출한다 — 그 파일들은
+  §7 허용 목록 밖이라 손대지 않는다. `AgentApiService`·`AgentActorResolver` 자신의 `telegramUserId`
+  파라미터만 뺐다.
+- **O6 — `AgentActorResolver` 생성자에서 `HttpServletRequest` 제거** — 대신 `resolve()` 호출 시점에
+  `RequestContextHolder.currentRequestAttributes()`로 조회(요청 밖이면 `IllegalStateException`, 속성
+  없으면 `null` — 둘 다 401로 매핑). `webEnvironment=NONE`으로 띄우는 통합 테스트(`TransactionQueryMapper`·
+  `MyBatisMapper`·`TagRepository`)가 빈 생성 단계에서 막히던 선행 결함이 이걸로 해소됨(실측: 89건 중
+  18건 실패 → 91건 중 0건 실패).
+- **M1 — Hermes 호출 즉시 취소** — `HermesChatClient.stream(...)`에 `Consumer<Runnable> cancelReceiver`
+  8번째 인자 추가, 블로킹 전에 동기 호출해 진짜 취소 핸들(응답 스트림 강제 종료, 응답 수립 전 취소되는
+  레이스는 `AtomicBoolean cancelled`로 처리)을 건넨다. `AssistantService.runChat`은 `AtomicReference
+  <Runnable> cancelHandle`을 두고, `emitter.onCompletion`/`onTimeout`/`onError`·하트비트 실패·delta 전송
+  실패 5곳 전부가 공유 `onGone`(최초 1회만 발동)을 호출해 Hermes 호출을 그 즉시 끊는다 — 이전에는
+  델타가 하나도 안 와 블로킹 중이면 끊김 신호가 `hermesTimeout`까지 묵혀졌다.
+- **M3 — limit 보정** — `AssistantService.messages`가 `Math.clamp(limit, 1, 100)`으로 0·음수·100초과를
+  조용히 보정.
+- **O8** — `GoogleSyncConflictTest`가 옛 메서드명 `findByGoogleEventIdAndFamilyId`를 stub하던 테스트
+  결함(실제 코드는 `037f2fd`부터 `…IncludingDeleted`) 수정 — 테스트 파일 3곳 `sed` 치환만, google 운영
+  코드 diff 0.
+- **MCP(`mcp/src/server.ts`)** — `Identity` 유니온·`identityQuery`/`identityBody`/`agentTokenOf` 헬퍼와
+  `X-Telegram-User-Id` 폴백 분기 전부 제거. `X-Agent-Token` 없으면 401. 도구 이름·스키마 9개(`ledger_add`·
+  `ledger_lookup`·`ledger_search`·`ledger_stats`·`timeline_get`·`schedule_list`·`schedule_create`·
+  `schedule_update`·`schedule_delete`) 불변.
+- **프론트** — 삭제: `api/hermesChat.ts`·`api/telegram.ts`·`components/standby/TelegramSendWidget.tsx`.
+  `store/standby.ts`에서 `lastSeenMessageId`·`waitingForReply`·`markSent`·`markSeen` 제거(`draftText`는
+  유지). `useHermesChatWidget.ts`에서 `useLegacyHermesChat` 분기 제거, `available` 상태 추가.
+  `HermesChatWidget.tsx`는 `!available`이면 "아직 비서가 연결되지 않았어요" 안내 한 줄만(겉모양은
+  그대로). **M2** — 전송 실패 시 `send()`가 `throw`해 기존 `onSend`의 `catch`가 입력 글을 복원, 실패한
+  빈 비서 말풍선은 지움. `app/integrations.tsx`에서 텔레그램 연결/해제 섹션 전체 제거(구글 캘린더는
+  그대로). **T14** — `TransactionHistoryList.tsx`의 HERMES CREATE 문구 "텔레그램으로 입력"→"비서로
+  입력"(서버 enum·`TransactionSource.TELEGRAM` 값은 안 바꿈).
+- **compose** — `docker-compose.yml`에서 `family-os-telegram-sender` 서비스 블록 제거(`telegram-sender/`
+  디렉터리 자체는 보존, 삭제는 이번 범위 아님).
+- **문서** — `docs/10-deploy-hermes-integration.md`(§3 경로·헤더, §4 "폐기됨" 표시, §10, §11.1/11.3/11.5
+  갱신), `deploy/README.md`(.env 중 sender 전용 키 안내 + 재배포 순서 §8 추가), `backend/CLAUDE.md`
+  (패키지명 `integration/agent`).
+
+### 24-2. 임의로 정한 것
+
+- **`webEnvironment=MOCK` 8개 우회를 되돌리지 않음** — O6으로 `TelegramActorResolver`(이제
+  `AgentActorResolver`) 생성 문제가 해소돼 `GrantAccessIntegrationTest`·`StatisticsBasisIntegrationTest`·
+  `LedgerLimitIntegrationTest`·`CollectionEventsIntegrationTest`·`NotificationIntegrationTest`·
+  `NotificationListenerFailureIntegrationTest`·`TransactionHistoryIntegrationTest`·
+  `TransactionHistoryFailureIntegrationTest`의 `webEnvironment=MOCK` 오버라이드는 더 이상 필요 없지만,
+  스펙이 "그대로 둬도 된다(동작에 무해)"고 명시적으로 선택지를 열어뒀다(§3.5, 선택) — 되돌리는 건
+  순수 축소 작업이라 이번 범위를 넓히지 않기로 했다. 4개 파일(`GrantAccessIntegrationTest` 등)의
+  주석이 옛 클래스명 `TelegramActorResolver`를 그대로 참조하는 것도 같은 이유로(§7 허용 목록이 이
+  파일들에서 `webEnvironment=MOCK` 줄만 열어뒀음) 고치지 않았다 — 리뷰어도 이를 "C-4 결함이 아닌
+  범위상 불가피한 과거 문서 노후화"로 확인했다(24-3).
+- **§9-6 grep 패턴(`hermesChat`)의 자체 오탐 보고** — 스펙이 적은 grep 문자열 `hermesChat`은
+  `HermesChatClient`/`hermesChatClient`(새 앱 채팅 SSE 클라이언트, 텔레그램과 무관, 11.2 C트랙에서
+  이미 만든 클래스)와도 매치된다. 이걸 "텔레그램 잔재"로 오인해 지우거나 이름을 바꾸는 대신, 매치
+  결과를 하나씩 읽어 분류하는 방식으로 처리했다(검증 결과에 기록).
+- **`AgentScheduleDeleteRequest`를 빈 레코드로** — 유일한 필드이던 `telegramUserId`를 빼고 나니 본문에
+  실을 값이 없다. MCP 토큰 모드는 이미 `{}`만 보내고 있었으므로(기존 운영 트래픽과 100% 호환), 새
+  본문 타입도 빈 `{}` 그대로 받는 레코드로 설계했다 — 동작 변화 없음.
+- **문서 4개는 "역사적 기록 유지 + 현재 상태만 고침" 방식** — `docs/10-deploy-hermes-integration.md`의
+  §1~§10(원래 텔레그램 모드 B 설계)은 전부 지우지 않고, 더 이상 유효하지 않은 §4(구성원별 귀속)에는
+  "폐기됨(C-4)" 머리말만 추가해 §11로 안내했다. §3 표의 경로·헤더처럼 지금도 사실을 서술하는 줄은
+  직접 고쳤다(그대로 두면 SSOT가 틀린 정보가 됨). 이 문서가 이미 §11을 "C트랙"으로 덧붙여 온 선례를
+  따른 판단이다.
+
+### 24-3. 검증
+
+- `./gradlew test`: 239건 전부 통과(O8 해소로 기존 `GoogleSyncConflictTest` 3건 실패가 사라짐 — S5부터
+  이어지던 유일한 실패 집합이 이번에 없어짐).
+- `./gradlew integrationTest`: 91건 전부 통과(O6 해소로 기존 18건 실패 — `TransactionQueryMapper`·
+  `MyBatisMapper`·`TagRepository`, `webEnvironment=NONE` 선행 결함 — 가 전부 사라짐. S5부터 알려져 있던
+  기존 실패 집합이 이번에 완전히 없어진 것을 확인).
+- `npx tsc --noEmit`(frontend·mcp 둘 다): 클린.
+- `grep -rn "telegramUserId\|integrations/telegram\|hermesChat\|TelegramActorResolver" backend/src
+  mcp/src frontend/src`: 결과는 있으나 전부 분류 확인됨 — (a) 신규 `Agent*` 클래스의 "옛 …폴백 없음"
+  설명 주석, (b) `HermesChatClient`/`hermesChatClient`(24-2 기록), (c) §7 밖이라 손대지 않은 8개
+  `webEnvironment=MOCK` 파일 중 4개의 옛 클래스명 주석. 진짜 잔재(동작 코드)는 0건.
+- 리뷰어 서브에이전트(architecture/24 §11.2 체크리스트 11항목): **11 PASS**, FAIL·CONCERN(동작 결함)
+  없음. 정보성 CONCERN 1건(§7 밖 테스트 4개의 주석이 옛 클래스명을 참조 — 24-2에서 이미 의도한 대로
+  남겨둔 것과 동일 건, 수정 불필요로 확인)만 기록됐다. 확인 항목: 금지 파일(마이그레이션·의존성·
+  nginx·`telegram-sender/` 디렉터리) diff 0, 토큰 없으면 401(필터 순서 포함, 실제 필터체인 테스트로
+  검증), 잔재 grep 분류, `hermesChat` 오탐 확인, M1 취소가 5개 지점 전부에서 실제 HTTP 스트림을
+  끊는지, 사생활 테스트 2건, `AgentActorResolver` 생성자에 `HttpServletRequest` 없음, 레거시 3/11인자
+  호출 유지(다른 도메인 diff 0), O8이 stub만(google 운영 코드 diff 0), MCP 토큰 전용·도구 9개 불변,
+  compose diff가 sender 블록 하나뿐.
+- 허용 파일(§7) 밖 변경 없음 — `git status` 기준 수정/이동/삭제 전부가 §7 목록과 정확히 일치(표준 제외
+  3종 `backend/.gradle` lock·`backend/bin/`·`frontend/eslint.config.js` 제외).

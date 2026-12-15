@@ -58,21 +58,30 @@
 - Hermes가 MCP 다중 등록을 지원하므로 분리 단점 없음.
 - 스택: **공식 MCP SDK (TypeScript), Streamable HTTP `/mcp`**. (기존 게이트웨이와 전송 호환)
 
-family-os-mcp 도구(Family OS REST 매핑):
+family-os-mcp 도구(Family OS REST 매핑, **C-4(2026-12-15) 이후 경로** — `/integrations/telegram/**`는
+`/integrations/agent/**`로 이름이 바뀌었다. 도구 이름·스키마 자체는 그대로다):
 | 도구 | → family-os-api |
 |------|------|
-| `ledger_add` | POST `/integrations/telegram/transactions` |
-| `ledger_lookup` (2026-12 가계부 재설계 S1 추가) | GET `/integrations/telegram/ledger-lookup` — 계좌·카테고리 조회(입력 없음). 거래 등록 전 "계좌 이름 → accountId" 매핑에 사용, accountId 추측(1,2,3…) 금지. `ledger_add` 등록보다 **먼저** 호출 |
-| `ledger_stats` | GET `/integrations/telegram/query` |
-| `timeline_get` | GET `/integrations/telegram/timeline` |
-| `schedule_list` | GET `/integrations/telegram/schedules` |
-| `schedule_create/update/delete` | POST/PUT/DELETE `/integrations/telegram/schedules` ✅ 구현됨(TelegramScheduleController/Service) |
+| `ledger_add` | POST `/integrations/agent/transactions` |
+| `ledger_lookup` (2026-12 가계부 재설계 S1 추가) | GET `/integrations/agent/ledger-lookup` — 계좌·카테고리 조회(입력 없음). 거래 등록 전 "계좌 이름 → accountId" 매핑에 사용, accountId 추측(1,2,3…) 금지. `ledger_add` 등록보다 **먼저** 호출 |
+| `ledger_stats` | GET `/integrations/agent/query` |
+| `timeline_get` | GET `/integrations/agent/timeline` |
+| `schedule_list` | GET `/integrations/agent/schedules` |
+| `schedule_create/update/delete` | POST/PUT/DELETE `/integrations/agent/schedules` ✅ 구현됨(AgentScheduleController/Service) |
 
-요청마다 헤더 `X-Telegram-User-Id` → `telegramUserId` 주입(헤더 없으면 401 fail-closed), 아웃바운드 `X-Service-Token`.
+요청마다 헤더 `X-Agent-Token` 필수(없거나 틀리면 401 fail-closed) — 토큰→Person 환원은
+`AgentActorResolver`가 처리. 아웃바운드 `X-Service-Token`. (C-4 이전에는 `X-Telegram-User-Id` →
+`telegramUserId` 주입 방식이었다 — §4·§11 참고.)
 
 ---
 
-## 4. 구성원별 귀속 (모드 B)
+## 4. 구성원별 귀속 (모드 B) — ⚠️ **폐기됨(C-4, 2026-12-15)**
+
+> 이 절은 텔레그램 정적 헤더(`X-Telegram-User-Id`) 기반 귀속 방식의 **역사적 기록**이다. C-4로
+> `telegram_person_map`·연결 화면·이 헤더 경로가 모두 제거되고, §11의 `X-Agent-Token` 방식(사람마다
+> Hermes 프로필 + 고정 토큰)으로 완전히 대체됐다. ledger 프로필도 이제 자신의 `fos-p{personId}`
+> 프로필과 동일한 토큰을 쓴다(§11.5). 아래 내용은 더 이상 유효하지 않다 — 새 구성원 연결은 §11.4
+> (C-0 호스트 준비)를 따른다.
 
 목표: 텔레그램 발신자마다 본인 Person 으로 기록·visibility 분리.
 
@@ -200,7 +209,8 @@ daily_record/
 
 ## 10. 보안/시크릿
 - `.env` 커밋 금지(.gitignore). 시크릿 `openssl rand -hex 32`. JWT 2종/STORAGE_URL_SECRET/서비스토큰/DB비번 = 기계 생성.
-- `HERMES_SERVICE_TOKEN` == `FAMILYOS_SERVICE_TOKEN`(api↔mcp 동일). family-os-mcp 는 X-Telegram-User-Id 없으면 401.
+- `HERMES_SERVICE_TOKEN` == `FAMILYOS_SERVICE_TOKEN`(api↔mcp 동일). family-os-mcp 는 X-Agent-Token
+  없으면 401(C-4 — 텔레그램 폴백 제거, §11.1).
 - 부트스트랩 비번은 첫 로그인용 — 초기값 사용 후 변경 권장.
 
 ---
@@ -217,15 +227,15 @@ Hermes 프로필 fos-p{personId}(호스트, api_server 켬, 텔레그램 없음)
     /integrations/telegram/** (경로명은 C-4 전까지 유지) — 토큰으로 신원 결정, telegramUserId 는 무시
 ```
 
-### 11.1 신원 — X-Agent-Token
+### 11.1 신원 — X-Agent-Token (C-4 이후: **유일한** 경로)
 - `family-os-api`: `familyos.assistant.agents[]`(.env `FAMILYOS_ASSISTANT_AGENTS_{N}_PERSON_ID/BASE_URL/API_KEY/MCP_TOKEN`).
   `AgentIdentityResolver`가 상수시간 비교로 토큰→Person 환원, 중복 토큰/존재하지 않는 person-id 항목은
-  경고 로그 후 무시(기동은 막지 않음). `/integrations/telegram/**` 요청에 `X-Agent-Token`이 있으면
-  **그 토큰으로만** 신원을 정한다(본문/쿼리의 `telegramUserId`는 무시 — 위조 방지). 헤더가 없으면 기존
-  `telegramUserId` 경로(텔레그램 호환). 둘 다 없으면 400, 서비스 토큰(`X-Service-Token`)은 그대로 먼저
-  필수.
-- `family-os-mcp`: `POST /mcp`가 `X-Agent-Token` 또는 `X-Telegram-User-Id` 중 하나를 요구(둘 다 있으면
-  토큰). 토큰 모드는 API 호출에 `telegramUserId` 인자를 보내지 않고 헤더만 전달.
+  경고 로그 후 무시(기동은 막지 않음). `/integrations/agent/**`(C-4 전 경로명은 `/integrations/telegram/**`)
+  요청은 `X-Agent-Token`이 **반드시** 있어야 한다 — 없으면 401(폴백 없음, §3.1). 서비스 토큰
+  (`X-Service-Token`)은 그대로 먼저 필수. (C-4 전에는 헤더가 없을 때 `telegramUserId` 경로로 폴백했으나,
+  그 경로와 `telegram_person_map` 테이블·연결 화면이 C-4로 모두 제거됐다.)
+- `family-os-mcp`: `POST /mcp`가 `X-Agent-Token`을 요구(없으면 401). `X-Telegram-User-Id` 폴백은 C-4로
+  제거— 토큰 외 인자 없이 헤더만 전달.
 - `docker-compose.yml`의 `family-os-mcp` 포트를 `127.0.0.1:8088:3000`으로 좁혔다(§3 발견 C2 — 인증 없는
   MCP가 LAN/Tailscale 전체에 열려 있던 문제). Hermes는 같은 호스트라 영향 없음.
 
@@ -242,8 +252,9 @@ Hermes 프로필 fos-p{personId}(호스트, api_server 켬, 텔레그램 없음)
 ### 11.3 프론트 — 채팅 화면
 `app/assistant.tsx`(탭 밖 Stack, "Hermes 비서") — 아바타 메뉴에 `available`일 때만 노출. 스트리밍
 클라이언트 `lib/sse.ts`는 `fetch`+`ReadableStream`(axios는 스트리밍 미지원) — **웹 전용**(네이티브는
-N-7). StandBy `HermesChatWidget`은 `available`이면 새 경로(폴링 없음), 아니면 기존 텔레그램 폴링
-경로(C-4 전 호환) — `useHermesChatWidget` 훅이 분기를 책임지고 위젯 겉모양은 그대로다.
+N-7). StandBy `HermesChatWidget`은 `available`이면 앱 채팅 경로(폴링 없음), 아니면 "아직 비서가
+연결되지 않았어요" 안내만 보인다 — 텔레그램 발신/수신 폴링 경로는 C-4로 완전히 제거됐다.
+`useHermesChatWidget` 훅이 분기를 책임지고 위젯 겉모양은 그대로다.
 
 ### 11.4 C-0 — 호스트 준비(사람마다 반복)
 1. 비밀값 2개(`openssl rand -hex 32`): `API_KEY_{pid}`, `AGENT_TOKEN_{pid}`.
@@ -265,6 +276,25 @@ N-7). StandBy `HermesChatWidget`은 `available`이면 새 경로(폴링 없음),
 
 운영 비용: 사람당 게이트웨이 1개 추가(≈165MB). `ANTHROPIC_API_KEY`는 clone 으로 그대로 공유.
 
-### 11.5 C-4(예정) — 텔레그램 제거
-직접 연결을 사용자가 확인한 뒤 별도 스펙으로: 08:00 알림 이전 방식(앱 알림/사람별 cron/폐지), ledger
-프로필·봇 정리, `telegram_person_map`/연결 화면 제거, `/integrations/telegram/**` → `/integrations/agent/**`.
+### 11.5 C-4(완료, 2026-12-15) — 텔레그램 제거
+직접 연결(§11.1~11.4) 1주 병행 확인 후 시행. 완료된 변경:
+- `ledger` Hermes 프로필이 자신만의 고정 텔레그램 id 대신, **같은 사람의 `fos-p{personId}` 프로필과
+  동일한 `FAMILYOS_AGENT_TOKEN`** 을 쓰도록 전환(호스트 `~/.hermes/profiles/ledger/.env`·`config.yaml`
+  수정, 값 자체는 어디에도 출력하지 않고 동등성만 확인). `ledger` 전용 스킬 사본은 삭제하지 않고
+  `skills-backup-20261215/`로 이동, `~/.hermes/shared-skills/family-os/` 공유 사본 하나만 쓰도록 통합.
+- 백엔드: `/integrations/telegram/**` → `/integrations/agent/**`, 패키지 `integration.telegram` →
+  `integration.agent`, `Telegram*` 클래스 → `Agent*`(예: `TelegramController`→`AgentApiController`).
+  `telegram_person_map` 테이블 의존 코드·`TelegramSenderService`·`/me/telegram` 연결 엔드포인트 전부
+  제거. `X-Agent-Token` 없으면 401(폴백 없음, §3.1·§11.1). `AgentActorResolver`는 생성자에
+  `HttpServletRequest`를 받지 않고 `RequestContextHolder`로 요청마다 조회(O6 — `webEnvironment=NONE`
+  통합 테스트에서도 빈 안정적으로 생성되게 함).
+- MCP: `X-Telegram-User-Id` 폴백·`telegramUserId` 인자 주입 완전 제거. `ledger_lookup`/`ledger_search`를
+  Hermes 프로필 3개(`ledger`/`fos-p1`/`fos-p2`) 모두의 `tools.include`에 추가(원래 `ledger`에만 없었음).
+- 프론트: 텔레그램 발신/수신 폴링 위젯·연결 화면(`app/integrations.tsx`의 텔레그램 절)·관련 훅/스토어
+  필드 제거. StandBy 위젯은 `available=false`면 안내 한 줄만 보임(§11.3). 비서로 만든 거래 내역 문구는
+  "텔레그램으로 입력" → "비서로 입력"(T14 — 텔레그램 봇과 앱 채팅이 같은 Hermes 경로라 서버가 둘을
+  구분 못 함. 서버 enum 값 자체는 안 바뀜).
+- `docker-compose.yml`에서 `family-os-telegram-sender` 서비스 블록 제거(`telegram-sender/` 디렉터리
+  자체는 보존).
+- 배포 순서는 `README.md`(deploy/) 참고 — 호스트(C-4.0) → 컨테이너 3개 재빌드 → `--remove-orphans` →
+  게이트웨이 3개 재기동 → 각 9 tools 로그 확인.

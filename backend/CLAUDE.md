@@ -65,7 +65,7 @@ com.familyos
 │   ├── service/
 │   └── mapper/
 ├── storage/           (StorageService 인터페이스 + LocalSsdStorage 구현)
-└── integration/       (2·3단계: google/, telegram/ — 코어 완료 전 작업 금지)
+└── integration/       (2·3단계: google/, agent/(C-4 전 이름은 telegram/) — 코어 완료 전 작업 금지)
 ```
 
 규칙:
