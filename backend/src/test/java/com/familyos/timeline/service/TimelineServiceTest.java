@@ -1,6 +1,7 @@
 package com.familyos.timeline.service;
 
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
@@ -52,12 +53,14 @@ class TimelineServiceTest {
     @Mock LedgerAccessPolicy policy;
     @Mock PhotoRepository photoRepository;
     @Mock CollectionRepository collectionRepository;
+    @Mock CommentRepository commentRepository;
 
     TimelineService service;
 
     @BeforeEach
     void setUp() {
-        service = new TimelineService(timelineMapper, personRepository, urlSigner, policy, photoRepository, collectionRepository);
+        service = new TimelineService(timelineMapper, personRepository, urlSigner, policy, photoRepository,
+                collectionRepository, commentRepository);
         FamilyContext.set(new AuthUser(1L, 10L, 1L, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(
                 new ViewerContext(1L, 1L, true, Set.of(1L), Set.of(), Set.of(), java.util.Map.of()));

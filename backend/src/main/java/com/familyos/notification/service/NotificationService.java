@@ -1,20 +1,30 @@
 package com.familyos.notification.service;
 
+import com.familyos.collection.entity.Collection;
+import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.access.CommentAccessPolicy;
+import com.familyos.comment.entity.Comment;
+import com.familyos.comment.entity.CommentTargetType;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.error.NotFoundException;
+import com.familyos.diary.entity.Diary;
+import com.familyos.diary.repository.DiaryRepository;
 import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
 import com.familyos.ledger.dto.LimitWarning;
 import com.familyos.ledger.dto.TransactionRow;
 import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.AccountGrant;
+import com.familyos.ledger.entity.AccountOwnerType;
 import com.familyos.ledger.entity.Category;
 import com.familyos.ledger.entity.Transaction;
 import com.familyos.ledger.mapper.TransactionQueryMapper;
 import com.familyos.ledger.repository.AccountGrantRepository;
 import com.familyos.ledger.repository.AccountRepository;
 import com.familyos.ledger.repository.CategoryRepository;
+import com.familyos.ledger.repository.TransactionRepository;
 import com.familyos.notification.dto.NotificationResponse;
 import com.familyos.notification.entity.Notification;
 import com.familyos.notification.entity.NotificationType;
@@ -27,6 +37,8 @@ import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.PersonRepository;
 import com.familyos.person.repository.PersonSettingRepository;
 import com.familyos.person.repository.UserAccountRepository;
+import com.familyos.schedule.entity.Schedule;
+import com.familyos.schedule.repository.ScheduleRepository;
 import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -38,9 +50,11 @@ import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -65,6 +79,12 @@ public class NotificationService {
     private final LedgerAccessPolicy policy;
     private final TransactionQueryMapper queryMapper;
     private final ObjectMapper objectMapper;
+    private final TransactionRepository transactionRepository;
+    private final ScheduleRepository scheduleRepository;
+    private final DiaryRepository diaryRepository;
+    private final CollectionRepository collectionRepository;
+    private final CommentRepository commentRepository;
+    private final CommentAccessPolicy commentAccessPolicy;
 
     public NotificationService(NotificationRepository notificationRepository,
                                FamilyMembershipRepository membershipRepository,
@@ -76,7 +96,13 @@ public class NotificationService {
                                CategoryRepository categoryRepository,
                                LedgerAccessPolicy policy,
                                TransactionQueryMapper queryMapper,
-                               ObjectMapper objectMapper) {
+                               ObjectMapper objectMapper,
+                               TransactionRepository transactionRepository,
+                               ScheduleRepository scheduleRepository,
+                               DiaryRepository diaryRepository,
+                               CollectionRepository collectionRepository,
+                               CommentRepository commentRepository,
+                               CommentAccessPolicy commentAccessPolicy) {
         this.notificationRepository = notificationRepository;
         this.membershipRepository = membershipRepository;
         this.userAccountRepository = userAccountRepository;
@@ -88,6 +114,12 @@ public class NotificationService {
         this.policy = policy;
         this.queryMapper = queryMapper;
         this.objectMapper = objectMapper;
+        this.transactionRepository = transactionRepository;
+        this.scheduleRepository = scheduleRepository;
+        this.diaryRepository = diaryRepository;
+        this.collectionRepository = collectionRepository;
+        this.commentRepository = commentRepository;
+        this.commentAccessPolicy = commentAccessPolicy;
     }
 
     // ---- 조회·읽음 (본인, N12) ----
@@ -132,7 +164,8 @@ public class NotificationService {
     private NotificationResponse toResponse(Notification n) {
         JsonNode payload = parsePayload(n.getPayloadJson());
         return NotificationResponse.of(n, textField(payload, "message", ""),
-                longField(payload, "actorPersonId"), stringField(payload, "personName"), stringField(payload, "detail"));
+                longField(payload, "actorPersonId"), stringField(payload, "personName"), stringField(payload, "detail"),
+                stringField(payload, "targetType"), longField(payload, "targetId"));
     }
 
     /** [UX-7 U3] 빈 객체 트리로 통일 — 아래 *Field 헬퍼들이 null 체크를 반복하지 않도록. */
@@ -316,6 +349,160 @@ public class NotificationService {
             case "collectionId" -> "이벤트";
             default -> "";
         };
+    }
+
+    /**
+     * [S8, architecture/39 K9·K10] 코멘트 등록 — {@code COMMENT_ADDED}. 받는 사람은 대상 작성자, 거래면
+     * 개인(PERSON) 계좌 소유자(공용 계좌는 넓히지 않는다 — 배우자가 모든 공용 지출 코멘트를 받지 않게),
+     * 그리고 그 대상에 코멘트한 적 있는 사람(대화 참여자). 작성자 본인·이번 코멘트로 멘션된 사람은 뺀다
+     * (멘션이 우선). 받는 시점에 대상을 볼 수 있는 사람만, {@code notify_comments}가 켜진 사람만 받는다.
+     */
+    @Transactional
+    public void commentAdded(Long familyId, Long commentId, CommentTargetType targetType, Long targetId,
+                             Long actorPersonId, List<Long> mentionPersonIds) {
+        Comment comment = commentRepository.findByIdAndFamilyId(commentId, familyId).orElse(null);
+        if (comment == null) {
+            return; // 방어적 — 커밋 사이 삭제됐으면 조용히 무시.
+        }
+        Set<Long> candidates = new LinkedHashSet<>();
+        Long targetAuthor = targetAuthorOf(targetType, targetId, familyId);
+        if (targetAuthor != null) {
+            candidates.add(targetAuthor);
+        }
+        if (targetType == CommentTargetType.TRANSACTION) {
+            candidates.addAll(personAccountOwnersOf(targetId, familyId));
+        }
+        candidates.addAll(commentRepository.findDistinctAuthorsByTarget(familyId, targetType, targetId));
+        candidates.remove(actorPersonId);
+        candidates.removeAll(mentionPersonIds);
+        if (candidates.isEmpty()) {
+            return;
+        }
+
+        String actorName = nameOf(actorPersonId);
+        String label = targetLabel(targetType, targetId, familyId);
+        String detail = truncateBody(comment.getBody());
+        String message = actorName + subjectJosa(actorName) + " '" + label + "'에 코멘트를 남겼어요";
+        Long transactionIdForPayload = targetType == CommentTargetType.TRANSACTION ? targetId : null;
+
+        for (Long recipientId : candidates) {
+            if (!eligibleRecipient(familyId, recipientId, actorPersonId)) {
+                continue;
+            }
+            PersonSetting setting = settingRepository.findByPersonId(recipientId).orElse(null);
+            boolean notifyOn = setting == null || setting.isNotifyComments();
+            if (!notifyOn) {
+                continue;
+            }
+            if (!commentAccessPolicy.canSee(targetType, targetId, familyId, recipientId)) {
+                continue;
+            }
+            String payload = toPayloadJson(payload("message", message, "personName", actorName,
+                    "actorPersonId", actorPersonId, "detail", detail,
+                    "targetType", targetType.name(), "targetId", targetId, "commentId", commentId));
+            notificationRepository.save(new Notification(familyId, recipientId, NotificationType.COMMENT_ADDED,
+                    transactionIdForPayload, null, payload, null, Instant.now()));
+        }
+    }
+
+    /**
+     * [S8, K9·K10] 멘션 — {@code COMMENT_MENTION}. 설정과 무관하게 항상 보낸다(끌 수 없음). 생성 시(전체
+     * 멘션 목록)와 수정으로 새로 추가된 멘션 둘 다 이 메서드를 쓴다(호출부가 대상 목록만 다르게 넘긴다).
+     */
+    @Transactional
+    public void commentMention(Long familyId, Long commentId, CommentTargetType targetType, Long targetId,
+                               Long actorPersonId, List<Long> mentionPersonIds) {
+        if (mentionPersonIds.isEmpty()) {
+            return;
+        }
+        Comment comment = commentRepository.findByIdAndFamilyId(commentId, familyId).orElse(null);
+        if (comment == null) {
+            return;
+        }
+        String actorName = nameOf(actorPersonId);
+        String detail = truncateBody(comment.getBody());
+        String message = actorName + subjectJosa(actorName) + " 코멘트에서 나를 언급했어요";
+        Long transactionIdForPayload = targetType == CommentTargetType.TRANSACTION ? targetId : null;
+
+        for (Long recipientId : mentionPersonIds) {
+            if (!eligibleRecipient(familyId, recipientId, actorPersonId)) {
+                continue;
+            }
+            if (!commentAccessPolicy.canSee(targetType, targetId, familyId, recipientId)) {
+                continue;
+            }
+            String payload = toPayloadJson(payload("message", message, "personName", actorName,
+                    "actorPersonId", actorPersonId, "detail", detail,
+                    "targetType", targetType.name(), "targetId", targetId, "commentId", commentId));
+            notificationRepository.save(new Notification(familyId, recipientId, NotificationType.COMMENT_MENTION,
+                    transactionIdForPayload, null, payload, null, Instant.now()));
+        }
+    }
+
+    /** [K10] 대상 작성자(created_by). */
+    private @Nullable Long targetAuthorOf(CommentTargetType targetType, Long targetId, Long familyId) {
+        return switch (targetType) {
+            case TRANSACTION -> transactionRepository.findByIdAndFamilyId(targetId, familyId)
+                    .map(Transaction::getCreatedBy).orElse(null);
+            case SCHEDULE -> scheduleRepository.findByIdAndFamilyId(targetId, familyId)
+                    .map(Schedule::getCreatedBy).orElse(null);
+            case DIARY -> diaryRepository.findByIdAndFamilyId(targetId, familyId)
+                    .map(Diary::getCreatedBy).orElse(null);
+            case EVENT -> collectionRepository.findByIdAndFamilyId(targetId, familyId)
+                    .map(Collection::getCreatedBy).orElse(null);
+        };
+    }
+
+    /** [K9] 거래의 개인(PERSON) 계좌 소유자만(공용 계좌는 제외 — 부모 전원으로 넓히지 않는다). */
+    private Set<Long> personAccountOwnersOf(Long transactionId, Long familyId) {
+        Transaction tx = transactionRepository.findByIdAndFamilyId(transactionId, familyId).orElse(null);
+        if (tx == null) {
+            return Set.of();
+        }
+        Set<Long> owners = new LinkedHashSet<>();
+        addPersonAccountOwner(owners, tx.getSourceAccountId(), familyId);
+        addPersonAccountOwner(owners, tx.getTargetAccountId(), familyId);
+        return owners;
+    }
+
+    private void addPersonAccountOwner(Set<Long> owners, @Nullable Long accountId, Long familyId) {
+        if (accountId == null) {
+            return;
+        }
+        Account account = accountRepository.findByIdAndFamilyId(accountId, familyId).orElse(null);
+        if (account != null && account.getOwnerType() == AccountOwnerType.PERSON && account.getOwnerPersonId() != null) {
+            owners.add(account.getOwnerPersonId());
+        }
+    }
+
+    /** [K10] 거래=메모→카테고리→"거래"(S6 labelOf 와 같은 규칙), 일정=제목, 기록=제목(없으면 "M월 d일 기록"), 이벤트=이름. */
+    private String targetLabel(CommentTargetType targetType, Long targetId, Long familyId) {
+        return switch (targetType) {
+            case TRANSACTION -> transactionRepository.findByIdAndFamilyId(targetId, familyId)
+                    .map(tx -> transactionLabel(tx, familyId)).orElse("거래");
+            case SCHEDULE -> scheduleRepository.findByIdAndFamilyId(targetId, familyId)
+                    .map(Schedule::getTitle).orElse("일정");
+            case DIARY -> diaryRepository.findByIdAndFamilyId(targetId, familyId)
+                    .map(d -> d.getTitle() != null && !d.getTitle().isBlank() ? d.getTitle()
+                            : d.getRecordedOn().getMonthValue() + "월 " + d.getRecordedOn().getDayOfMonth() + "일 기록")
+                    .orElse("기록");
+            case EVENT -> collectionRepository.findByIdAndFamilyId(targetId, familyId)
+                    .map(Collection::getName).orElse("이벤트");
+        };
+    }
+
+    /** [K10] 거래 이름(메모 → 카테고리명 → "거래", S6 labelOf 와 같은 규칙). */
+    private String transactionLabel(Transaction tx, Long familyId) {
+        if (tx.getMemo() != null && !tx.getMemo().isBlank()) {
+            return tx.getMemo();
+        }
+        String category = categoryNameOf(familyId, tx.getCategoryId());
+        return category != null ? category : "거래";
+    }
+
+    /** [K10] 코멘트 본문 앞 40자, 넘으면 "…". */
+    private String truncateBody(String body) {
+        return body.length() <= 40 ? body : body.substring(0, 40) + "…";
     }
 
     /** [N8] 그 거래의 "아직 안 보이는" 알림을 취소(soft-delete + dedupe 키 해제). */

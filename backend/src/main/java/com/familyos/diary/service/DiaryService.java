@@ -1,6 +1,9 @@
 package com.familyos.diary.service;
 
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.dto.CommentCountRow;
+import com.familyos.comment.entity.CommentTargetType;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
@@ -54,6 +57,7 @@ public class DiaryService {
     private final UrlSigner urlSigner;
     private final VisibilityGuard visibilityGuard;
     private final SoftDeleteSupport softDeleteSupport;
+    private final CommentRepository commentRepository;
 
     public DiaryService(DiaryRepository diaryRepository,
                         DiarySubjectRepository subjectRepository,
@@ -64,7 +68,8 @@ public class DiaryService {
                         PhotoRepository photoRepository,
                         UrlSigner urlSigner,
                         VisibilityGuard visibilityGuard,
-                        SoftDeleteSupport softDeleteSupport) {
+                        SoftDeleteSupport softDeleteSupport,
+                        CommentRepository commentRepository) {
         this.diaryRepository = diaryRepository;
         this.subjectRepository = subjectRepository;
         this.diaryTagRepository = diaryTagRepository;
@@ -75,6 +80,7 @@ public class DiaryService {
         this.urlSigner = urlSigner;
         this.visibilityGuard = visibilityGuard;
         this.softDeleteSupport = softDeleteSupport;
+        this.commentRepository = commentRepository;
     }
 
     public List<DiaryResponse> list(@Nullable LocalDate from, @Nullable LocalDate to, @Nullable String scope,
@@ -98,7 +104,7 @@ public class DiaryService {
                 .map(d -> toResponse(d,
                         subjectsByDiary.getOrDefault(d.getId(), List.of()),
                         tagsByDiary.getOrDefault(d.getId(), List.of()),
-                        photosByDiary.getOrDefault(d.getId(), List.of())))
+                        photosByDiary.getOrDefault(d.getId(), List.of()), null))
                 .toList();
     }
 
@@ -116,7 +122,10 @@ public class DiaryService {
 
         Set<Long> tagIds = diaryTagRepository.findByDiaryIdAndFamilyId(id, familyId).stream()
                 .map(DiaryTag::getTagId).collect(Collectors.toCollection(LinkedHashSet::new));
-        return toResponse(diary, List.copyOf(subjects), resolveTagNames(familyId, tagIds), photosFor(familyId, id));
+        int commentCount = commentRepository.countByTargets(familyId, CommentTargetType.DIARY, List.of(id)).stream()
+                .findFirst().map(CommentCountRow::count).map(Long::intValue).orElse(0);
+        return toResponse(diary, List.copyOf(subjects), resolveTagNames(familyId, tagIds), photosFor(familyId, id),
+                commentCount);
     }
 
     @Transactional
@@ -139,7 +148,7 @@ public class DiaryService {
         tagIds.forEach(tid -> diaryTagRepository.save(new DiaryTag(familyId, diary.getId(), tid)));
 
         // 신규 기록은 사진이 아직 없음(사진은 presign 시 diaryId 로 연결)
-        return toResponse(diary, List.copyOf(subjects), resolveTagNames(familyId, tagIds), List.of());
+        return toResponse(diary, List.copyOf(subjects), resolveTagNames(familyId, tagIds), List.of(), null);
     }
 
     @Transactional
@@ -166,7 +175,7 @@ public class DiaryService {
         syncTags(familyId, id, tagIds);
 
         return toResponse(diary, List.copyOf(subjects), resolveTagNames(familyId, tagIds),
-                photosFor(familyId, id));
+                photosFor(familyId, id), null);
     }
 
     @Transactional
@@ -234,10 +243,11 @@ public class DiaryService {
 
     // ---- 응답 ----
 
-    private DiaryResponse toResponse(Diary d, List<Long> subjects, List<String> tags, List<PhotoRef> photos) {
+    private DiaryResponse toResponse(Diary d, List<Long> subjects, List<String> tags, List<PhotoRef> photos,
+                                     @Nullable Integer commentCount) {
         return new DiaryResponse(
                 d.getId(), d.getTitle(), d.getContent(), d.getVisibility(),
-                d.getRecordedAt(), d.getRecordedOn(), subjects, d.getCollectionId(), tags, photos);
+                d.getRecordedAt(), d.getRecordedOn(), subjects, d.getCollectionId(), tags, photos, commentCount);
     }
 
     /** 단건 기록의 사진(서명 URL 포함). */

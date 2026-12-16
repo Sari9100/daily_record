@@ -60,6 +60,9 @@ Authorization: Bearer {accessToken}
 - 가계부 이력·복원 사유 코드(S6, architecture/36 추가): `OWNER_EDIT_RESTRICTED`(소유자(작성자 아님)가 유형·계좌·
   visibility·visibleToGrantees·subjectPersonId 중 하나라도 바꾸려 함, §2-3) · `RESTORE_EXPIRED`(삭제 후 30일 경과) ·
   `RESTORE_REFERENCE_GONE`(계좌·카테고리·대상인물·이벤트 중 참조가 더 이상 alive 상태가 아님, 태그는 제외).
+- 코멘트 사유 코드(`comment/access/CommentRejectReason`, S8·architecture/39 추가, §6-2): `COMMENT_RATE_LIMITED`
+  (같은 작성자가 같은 대상에 60초 안에 10건 초과) · `MENTION_NOT_ALLOWED`(멘션하려는 사람이 그 대상을 볼 수 없음 —
+  본인을 멘션해도 이 사유).
 
 ---
 
@@ -219,7 +222,7 @@ Authorization: Bearer {accessToken}
   "settlementStatus": "PENDING", "occurredAt": "2026-06-19T08:30:00Z",
   "memo": "마트", "collectionId": null, "tags": ["#장보기"],
   "createdBy": 1, "canEdit": true, "editRole": "AUTHOR", "modifiedBy": null,
-  "masked": false, "visibleToGrantees": false }
+  "masked": false, "visibleToGrantees": false, "commentCount": 2 }
 ```
 마스킹 행의 예(날짜 외 전부 `null`/기본값):
 ```json
@@ -228,7 +231,7 @@ Authorization: Bearer {accessToken}
   "subjectPersonId": null, "visibility": null, "settlementStatus": null,
   "occurredAt": "2026-06-20T01:00:00Z", "memo": null, "collectionId": null, "tags": null,
   "createdBy": null, "canEdit": false, "editRole": null, "modifiedBy": null,
-  "masked": true, "visibleToGrantees": false }
+  "masked": true, "visibleToGrantees": false, "commentCount": null }
 ```
 - `createdBy`(작성자 person id)·`canEdit`(2026-12 S2 추가): `canEdit`은 **작성자 본인에게만 true**(마스킹 행은 항상
   `canEdit:false`). `category.icon`은 `CategoryResponse`와 동일(nullable, 없으면 클라가 유형별 기본 아이콘 사용).
@@ -236,6 +239,8 @@ Authorization: Bearer {accessToken}
   소유자 — §2-3 PUT/DELETE 참고) | `null`(수정·삭제 불가, 마스킹 행도 항상 `null`). `canEdit`은 `editRole != null`과
   동치로 유지(필드 삭제 없이 의미만 확장). `modifiedBy`는 작성자가 아닌 사람이 마지막으로 수정한 경우 그 person id,
   아니면 `null`(마스킹 행은 항상 `null`) — 목록에 "{이름}가 수정" 배지로 표시.
+- `commentCount`(S8, architecture/39 추가, §6-2): 보는 사람 기준 코멘트 수. **마스킹 행은 항상 `null`**
+  (민감 집계 금지). 목록·단건 둘 다 채운다. 단일 GROUP BY로 집계(N+1 금지).
 
 #### GET /api/v1/transactions/{id}  (2026-12 가계부 재설계 S2 추가)
 - 단건 조회. 응답은 목록 item과 동일한 `TransactionResponse`(마스킹 포함).
@@ -353,8 +358,9 @@ Authorization: Bearer {accessToken}
 쿼리: `?from=...&to=...&type=EVENT&scope=ALL&q=검색어`
 - 권한 범위 내 일정. SHARED_PERSONAL 타인 일정은 PersonSetting=SUMMARY면 title 일부/시간만
 - `q`(2026-07 리뉴얼 추가): title/description/location 부분일치(대소문자 무시). from/to 없이 `q`만 보내면 전체기간 검색(일정 화면 검색 UI에서 사용).
-- 응답 item: `{ id, title, location, startedAt, endedAt, startDate, endDate, allDay, visibility, scheduleType, isDone, recurrenceRule, subjects:[personId], participants:[personId], collectionId, syncStatus }`
+- 응답 item: `{ id, title, location, startedAt, endedAt, startDate, endDate, allDay, visibility, scheduleType, isDone, recurrenceRule, subjects:[personId], participants:[personId], collectionId, syncStatus, commentCount }`
   - allDay=true → startDate/endDate 사용(startedAt/endedAt null), allDay=false → 반대
+  - `commentCount`(S8, architecture/39 §6-2 추가): **단건 조회**(`GET /schedules/{id}`)만 채운다. 목록은 항상 `null`.
 
 #### POST /api/v1/schedules
 ```json
@@ -408,13 +414,18 @@ Authorization: Bearer {accessToken}
 - 같은 가족의 **다른 구성원이 현재 실제로 쓰는 색**(resolver 결과)과 같으면 422, `details.reason = "MEMBER_COLOR_TAKEN"`.
 - 성공 시 갱신된 `PersonSetting`(또는 동등한 응답) 반환.
 
-#### PUT /api/v1/me/settings/notifications (S5, architecture/35 N13 추가)
+#### PUT /api/v1/me/settings/notifications (S5, architecture/35 N13 추가; S8, architecture/39 K15로 notifyComments 추가)
 ```json
-{ "notifySharedSpend": true, "notifyMinAmount": 5000 }
+{ "notifySharedSpend": true, "notifyMinAmount": 5000, "notifyComments": true }
 ```
-- 전체 교체(부분 업데이트 아님). `notifyMinAmount=null`은 하한 없음(모든 금액 알림).
+- `notifySharedSpend`/`notifyMinAmount`는 전체 교체(부분 업데이트 아님, 기존과 동일). `notifyMinAmount=null`은
+  하한 없음(모든 금액 알림).
+- `notifyComments`(S8 추가)는 **nullable** — `null`이면 **기존 값을 유지**한다(S5·S6 때부터 이 필드 없이
+  PUT하던 기존 클라이언트가 깨지지 않도록, K15). 코멘트 알림(`COMMENT_ADDED`)만 끈다 — 멘션(`COMMENT_MENTION`)
+  알림은 이 설정과 무관하게 항상 온다(끌 수 없음).
 - 기존 `PUT /me/settings`와 별도 엔드포인트(두 요청 다 `null`을 "유지"로 쓰면 의미가 겹쳐 분리).
-- 성공 시 갱신된 `PersonSetting`(`notifySharedSpend`/`notifyMinAmount` 포함) 반환. `GET /me/settings` 응답에도 이 두 필드가 항상 포함된다.
+- 성공 시 갱신된 `PersonSetting`(`notifySharedSpend`/`notifyMinAmount`/`notifyComments` 포함) 반환.
+  `GET /me/settings` 응답에도 이 세 필드가 항상 포함된다.
 
 ---
 
@@ -424,8 +435,9 @@ Authorization: Bearer {accessToken}
 - view: feed | calendar | album (응답 형태 동일, 클라가 렌더 구분)
 - `collectionId`(2026-07 리뉴얼 추가): 지정 시 해당 묶음에 연결된 기록만(날짜 범위와 무관하게 전체 기간) 반환 — 기록 화면의 "묶음 선택" 진입점에서 사용.
 - `q`(2026-07 리뉴얼 추가): title/content/연결된 tag명 부분일치(대소문자 무시). from/to 없이 `q`만 보내면 전체기간 검색(기록 화면 검색 UI에서 사용).
-- item: `{ id, title, content, visibility, recordedAt, recordedOn, subjects:[personId], collectionId, tags:[], photos:[{id, storageKey→signedUrl, width, height, takenAt}] }`
+- item: `{ id, title, content, visibility, recordedAt, recordedOn, subjects:[personId], collectionId, tags:[], photos:[{id, storageKey→signedUrl, width, height, takenAt}], commentCount }`
   - recordedOn(날짜)이 타임라인 정렬 기준, recordedAt은 작성 시각
+  - `commentCount`(S8, architecture/39 §6-2 추가): **단건 조회**(`GET /diaries/{id}`)만 채운다. 목록은 항상 `null`.
 
 #### POST /api/v1/diaries
 ```json
@@ -462,6 +474,8 @@ Authorization: Bearer {accessToken}
 - POST/PUT: `{ "name": "2026 여름휴가", "description": null, "startedAt": ..., "endedAt": ..., "tagIds": [5] }`
 - 응답에 `tags: string[]` 포함(2026-07 리뉴얼 추가 — `collection_tag`, `tag` 도메인 재사용). 태그로 검색하면 그 묶음에 연결된 일정·가계부·기록까지 요약 화면에서 확인 가능.
 - 묶음 생성은 일정(Schedule) 작성 화면을 베이스로 함 — 그 일정의 날짜가 묶음 `startedAt/endedAt`에도 반영됨.
+- `commentCount`(S8, architecture/39 §6-2 추가): 이벤트(이 묶음) 자체에 달린 코멘트 수(타임라인 항목이 아니라
+  이벤트 자체). **목록·단건 둘 다** 채운다(거래·일정·기록과 달리 목록도 포함). 생성·수정 응답은 0(재계산 불필요).
 
 #### GET /api/v1/collections/{id}/summary
 - 묶음 리뷰: `{ collection, totalExpense, transactionCount, photoCount, diaryCount, scheduleCount }`
@@ -484,15 +498,18 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
 - `unread`(선택, boolean): true면 미읽음만.
 - `cursor`(선택): 마지막으로 받은 알림의 `id` — 그보다 작은 id부터(id 내림차순, 다음 페이지).
 - `limit`(선택): 기본 20, 최대 50.
-- 응답 item: `{ id, type, message, transactionId, accountId, createdAt, read, actorPersonId, actorName, detail }`
-  - `type`: `SHARED_ACCOUNT_SPEND | LIMIT_NEAR | LIMIT_EXCEEDED | GRANT_CHANGED | TX_EDITED_BY_OWNER | TX_DELETED_BY_OWNER`
-    (뒤 2종은 S6·architecture/36 추가 — 아래 참고)
+- 응답 item: `{ id, type, message, transactionId, accountId, createdAt, read, actorPersonId, actorName, detail, targetType, targetId }`
+  - `type`: `SHARED_ACCOUNT_SPEND | LIMIT_NEAR | LIMIT_EXCEEDED | GRANT_CHANGED | TX_EDITED_BY_OWNER | TX_DELETED_BY_OWNER | COMMENT_ADDED | COMMENT_MENTION`
+    (`TX_*` 2종은 S6·architecture/36 추가, `COMMENT_*` 2종은 S8·architecture/39 추가 — 아래 참고)
   - `message`: 서버가 생성 시점에 만들어 저장한 한국어 문장(예: "지아가 신한카드로 4,500원 썼어요")
   - `transactionId`/`accountId`: 있으면 클릭 시 이동 대상(거래 유형은 `/transaction/[id]`, 한도·공유 유형은 가계부 [계좌] 세그먼트)
   - `createdAt`: `visible_after`(실제 생성시각이 아니라 "보이기 시작한 시각")
   - `actorPersonId`·`actorName`·`detail`(UX-7, architecture/37 U3 추가): 알림을 발생시킨 사람(아래 표의
     "actor" 열)의 id·이름, 그리고 문장에서 뺀 세부 정보(아래 표). **이 3필드를 추가하기 전에 만들어진 기존
     알림 행은 payload에 키가 없어 전부 `null`**이다 — 화면은 그때 아바타 없이 문장만 그린다.
+  - `targetType`·`targetId`(S8, architecture/39 K11 추가): 코멘트 알림의 대상(`EVENT|TRANSACTION|SCHEDULE|DIARY`
+    + 그 id) — payload에서 꺼낸다, 없으면(이 두 키를 추가하기 전 행) `null`. 프론트는 아직(S8) 쓰지 않는다(UX-9에서
+    코멘트 알림 클릭 이동에 쓴다).
 
 #### 유형별 문장·세부·actor (UX-7, architecture/37 §1.1)
 
@@ -504,6 +521,20 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
 | `GRANT_CHANGED` | 그대로(공유함/해제함) | `null` | 공유를 바꾼 사람 |
 | `TX_EDITED_BY_OWNER` | "{소유자}가 '{label}' {바뀐 필드 한글}을 수정했어요"("거래의"가 빠졌다 — U4) | 금액이 바뀌었으면 "8,000 → 8,500원", 아니면 `null` | 소유자 |
 | `TX_DELETED_BY_OWNER` | 그대로 | `null` | 소유자 |
+| `COMMENT_ADDED` | "{작성자}가 '{대상 이름}'에 코멘트를 남겼어요" | 코멘트 본문 앞 40자(넘으면 "…") | 코멘트 작성자 |
+| `COMMENT_MENTION` | "{작성자}가 코멘트에서 나를 언급했어요" | 코멘트 본문 앞 40자(넘으면 "…") | 코멘트 작성자 |
+
+#### `COMMENT_ADDED` · `COMMENT_MENTION` (S8, architecture/39 K9·K10 추가, §6-2)
+- `COMMENT_ADDED` 수신자: 대상 작성자, 거래면 **개인(PERSON) 계좌 소유자**(공용 계좌는 "소유자"를 부모 전원으로
+  넓히지 않는다 — 배우자가 모든 공용 지출 코멘트 알림을 받지 않도록), 그리고 그 대상에 코멘트한 적 있는 사람
+  (대화 참여자). 코멘트 작성자 본인은 제외. 받는 시점에 대상을 볼 수 있는 사람만, `notifyComments`가 켜진
+  사람만 받는다.
+- `COMMENT_MENTION` 수신자: 멘션된 사람. **설정과 무관하게 항상 발송**(끌 수 없음).
+- 공통: 한 사람은 한 코멘트에서 알림을 1건만 받는다(멘션이 우선 — 멘션됐으면 `COMMENT_ADDED`는 만들지 않는다).
+  코멘트 **수정**으로 새로 추가된 멘션에는 `COMMENT_MENTION`만 보낸다(수정만으로는 `COMMENT_ADDED`를 다시
+  보내지 않는다).
+- `transactionId`는 대상이 TRANSACTION일 때만 채운다. 대상 자체가 삭제되었거나 더는 볼 수 없게 됐으면,
+  클릭해서 열람할 때 **404**(찾을 수 없는 항목)로 응답한다.
 
 #### `TX_EDITED_BY_OWNER` · `TX_DELETED_BY_OWNER` (S6, architecture/36 추가)
 - 수신자는 항상 **거래 작성자**. §2-3의 "수정자 역할"이 **OWNER**(작성자 본인이 아닌 계좌 소유자)일 때만 발송 —
@@ -533,6 +564,55 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
 
 ---
 
+## 6-2. 코멘트 (Comment, S8·architecture/39 추가)
+
+대상(target): `EVENT`(이벤트/Collection) · `TRANSACTION`(거래) · `SCHEDULE`(일정) · `DIARY`(기록).
+**코멘트 자체에는 visibility가 없다** — 권한은 전부 대상에 위임한다(`CommentAccessPolicy.canSee`).
+위반(없음·못 봄·삭제됨)은 모두 **404**(존재 숨김) — 설계 문서가 적은 422 `COMMENT_TARGET_DELETED`는
+쓰지 않는다. 쓰기는 대상을 볼 수 있는 사람 누구나(부모의 R3 자동 열람 거래도 포함).
+
+#### POST /api/v1/comments
+```json
+{ "targetType": "TRANSACTION", "targetId": 10, "body": "이거 뭐 샀어?", "mentionPersonIds": [2] }
+```
+- 본문은 앞뒤 공백 제거 후 **1~1000자**(어기면 400 `VALIDATION_ERROR`). 본문은 로그에 남기지 않는다.
+- `mentionPersonIds`(선택): 멘션할 사람. **그 대상을 볼 수 있는 같은 가족 구성원만, 본인 제외** — 위반 시
+  422 `details.reason = "MENTION_NOT_ALLOWED"`.
+- 레이트 리밋: 같은 작성자가 같은 대상에 **60초 안에 10건**을 넘기면 422 `details.reason = "COMMENT_RATE_LIMITED"`.
+- 응답(201): `{ id, author:{personId,name}, body, mentions:[{personId,name}], createdAt, editedAt, canEdit, canDelete }`
+
+#### GET /api/v1/comments?targetType=TRANSACTION&targetId=10&cursor=&limit=
+- 오래된 순(대화 흐름, id 오름차순). `cursor`(마지막으로 받은 항목의 id) 초과분부터. `limit` 기본 30, 최대 100(넘으면 clamp).
+- 대상을 볼 수 없으면(없음·권한 밖·삭제됨) **404**.
+- 응답 item 모양은 POST 응답과 동일. `canEdit`은 작성자 본인에게만 `true`. `canDelete`는 작성자 본인 또는
+  (그 대상을 볼 수 있는) **부모**에게 `true`.
+
+#### PATCH /api/v1/comments/{id}
+```json
+{ "body": "수정된 내용", "mentionPersonIds": [2] }
+```
+- **작성자 본인만**(위반 404). 수정하면 `editedAt`이 채워진다("수정됨" 표시).
+- `mentionPersonIds`는 전체 교체 — 빠진 멘션은 soft-delete, 새로 들어온 멘션은 새 행(재사용 아님). 새로
+  추가된 멘션에는 `COMMENT_MENTION` 알림만 간다(§6-1 — 수정만으로는 `COMMENT_ADDED`를 다시 보내지 않는다).
+
+#### DELETE /api/v1/comments/{id}
+- **작성자 본인, 또는 그 대상을 볼 수 있는 부모**(관리 목적)만. 위반 404. soft-delete — 목록에서 사라진다
+  (삭제된 코멘트를 "삭제된 코멘트입니다"로 남기지 않는다).
+
+#### GET /api/v1/comments/mentionable?targetType=TRANSACTION&targetId=10
+- 멘션 가능한 구성원 — **그 대상을 볼 수 있는 같은 가족 구성원만, 본인 제외**. 응답:
+  `[{personId, name, role}]`. UI는 이 결과만 보여주므로, 직접 API를 호출한 경우에만 `MENTION_NOT_ALLOWED`가 난다.
+
+#### 대상 삭제·복원
+- 대상이 soft-delete되면 코멘트도 조회에서 제외(위 전부 404), 복원하면 다시 보인다. 코멘트 자체는
+  지워지지 않는다.
+
+#### 권한이 바뀐 경우
+- 자녀가 "부모에게 공개"(`shareLedgerWithParents`)를 끄면, 부모는 그 자녀 거래와 그 코멘트(부모가 쓴
+  것 포함)를 못 본다. 코멘트는 지워지지 않고, 권한이 돌아오면 다시 보인다.
+
+---
+
 ## 7. 통합 타임라인 (핵심)
 
 #### GET /api/v1/timeline?date=2026-06-19  (단일 날짜)
@@ -541,12 +621,16 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
 - 응답: 날짜별 그룹, 각 항목에 type 태그
 ```json
 { "days": [ { "date": "2026-06-19", "items": [
-    { "type": "SCHEDULE", "id": 3, "time": "09:00", "title": "예방접종", "...": "..." },
-    { "type": "TRANSACTION", "id": 10, "time": "11:30", "amount": 35000, "...": "..." },
-    { "type": "PHOTO", "id": 55, "time": "13:00", "thumbnailUrl": "...", "...": "..." },
-    { "type": "DIARY", "id": 7, "time": "18:00", "title": "...", "...": "..." }
+    { "type": "SCHEDULE", "id": 3, "time": "09:00", "title": "예방접종", "commentCount": 0, "...": "..." },
+    { "type": "TRANSACTION", "id": 10, "time": "11:30", "amount": 35000, "commentCount": 2, "...": "..." },
+    { "type": "PHOTO", "id": 55, "time": "13:00", "thumbnailUrl": "...", "commentCount": null, "...": "..." },
+    { "type": "DIARY", "id": 7, "time": "18:00", "title": "...", "commentCount": 0, "...": "..." }
 ] } ] }
 ```
+- `commentCount`(S8, architecture/39 K13·K14 추가): TRANSACTION·SCHEDULE·DIARY 항목은 보는 사람 기준
+  코멘트 수(0 이상). **PHOTO는 코멘트 대상이 아니라 항상 `null`.** 대상 종류별 id 묶음으로 GROUP BY 최대
+  3번(N+1 금지) — 이 타임라인의 항목은 이미 권한 필터를 통과한 것들이라 개수를 그대로 붙여도 권한 밖
+  정보가 아니다(이벤트 타임라인, `?collectionId=`도 동일).
 - 정렬: 같은 날짜 그룹 내에서 시각(UTC) 기준. 사진은 takenAt 우선
   - **종일 일정·DATE 기록(시각 없음)**: 해당 날짜 그룹의 **맨 위**에 배치(시각 항목보다 앞). 그룹 내 부 정렬은 type 우선순위(일정→기록→거래→사진)
   - 시각 있는 항목은 그 아래 시각순

@@ -7,6 +7,7 @@ import com.familyos.collection.mapper.CollectionSummaryMapper;
 import com.familyos.collection.repository.CollectionGuestRepository;
 import com.familyos.collection.repository.CollectionMemberRepository;
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
@@ -56,13 +57,15 @@ class CollectionServiceTest {
     @Mock PersonRepository personRepository;
     @Mock SoftDeleteSupport softDeleteSupport;
     @Mock LedgerAccessPolicy policy;
+    @Mock CommentRepository commentRepository;
 
     CollectionService service;
 
     @BeforeEach
     void setUp() {
         service = new CollectionService(collectionRepository, summaryMapper, collectionTagRepository, tagRepository,
-                memberRepository, guestRepository, membershipRepository, personRepository, softDeleteSupport, policy);
+                memberRepository, guestRepository, membershipRepository, personRepository, softDeleteSupport, policy,
+                commentRepository);
         FamilyContext.set(new AuthUser(10L, 1L, FAMILY_ID, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(
                 new ViewerContext(10L, FAMILY_ID, true, Set.of(10L), Set.of(), Set.of(), java.util.Map.of()));

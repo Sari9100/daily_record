@@ -1,5 +1,7 @@
 package com.familyos.notification.service;
 
+import com.familyos.comment.event.CommentCreatedEvent;
+import com.familyos.comment.event.CommentMentionAddedEvent;
 import com.familyos.ledger.dto.LimitWarning;
 import com.familyos.ledger.entity.Account;
 import com.familyos.ledger.entity.Transaction;
@@ -80,6 +82,36 @@ public class NotificationListener {
                     e.authorPersonId(), e.kind(), e.changedFields(), e.label(), e.amount(), e.previousAmount());
         } catch (Exception ex) {
             log.warn("알림 생성 실패(TransactionModifiedByOwner familyId={}, txId={})", e.familyId(), e.transactionId(), ex);
+        }
+    }
+
+    /** [S8, architecture/39 K9·K12] 코멘트 생성 — COMMENT_ADDED 와 COMMENT_MENTION 둘 다, 각자 try/catch. */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onCommentCreated(CommentCreatedEvent e) {
+        try {
+            notificationService.commentAdded(e.familyId(), e.commentId(), e.targetType(), e.targetId(),
+                    e.actorPersonId(), e.mentionPersonIds());
+        } catch (Exception ex) {
+            log.warn("알림 생성 실패(CommentAdded familyId={}, commentId={})", e.familyId(), e.commentId(), ex);
+        }
+        try {
+            notificationService.commentMention(e.familyId(), e.commentId(), e.targetType(), e.targetId(),
+                    e.actorPersonId(), e.mentionPersonIds());
+        } catch (Exception ex) {
+            log.warn("알림 생성 실패(CommentMention familyId={}, commentId={})", e.familyId(), e.commentId(), ex);
+        }
+    }
+
+    /** [S8, K9] 코멘트 수정으로 새로 추가된 멘션 — COMMENT_MENTION만(ADDED 는 다시 안 보낸다). */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onCommentMentionAdded(CommentMentionAddedEvent e) {
+        try {
+            notificationService.commentMention(e.familyId(), e.commentId(), e.targetType(), e.targetId(),
+                    e.actorPersonId(), e.newMentionPersonIds());
+        } catch (Exception ex) {
+            log.warn("알림 생성 실패(CommentMentionAdded familyId={}, commentId={})", e.familyId(), e.commentId(), ex);
         }
     }
 

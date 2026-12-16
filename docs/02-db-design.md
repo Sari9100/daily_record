@@ -434,6 +434,7 @@
 | member_color | VARCHAR(20) NULL | 본인이 고른 구성원 색 팔레트 키(V5). NULL = `MemberColorResolver`가 기본 배정 |
 | notify_shared_spend | TINYINT(1) NOT NULL DEFAULT 1 | (S5, V12) 공유 계좌 사용 알림(SHARED_ACCOUNT_SPEND) 수신 여부 |
 | notify_min_amount | BIGINT NULL | (S5, V12) 위 알림의 금액 하한(원). NULL = 하한 없음(모두 알림). LIMIT_* 경고는 이 설정과 무관(항상 옴) |
+| notify_comments | TINYINT(1) NOT NULL DEFAULT 1 | (S8, V14) 코멘트 알림(COMMENT_ADDED) 수신 여부. 멘션(COMMENT_MENTION)은 이 설정과 무관(항상 옴) |
 | (+ BaseEntity) | | |
 
 > **단순화 근거**: 부부 2명 규모에선 "배우자 일정 상세/요약" 전역 설정 하나로 충분.
@@ -454,10 +455,10 @@
 | id | BIGINT PK | |
 | family_id | BIGINT FK→Family | |
 | recipient_person_id | BIGINT FK→Person | 받는 사람 |
-| type | VARCHAR(40) | `SHARED_ACCOUNT_SPEND`/`LIMIT_NEAR`/`LIMIT_EXCEEDED`/`GRANT_CHANGED` |
+| type | VARCHAR(40) | `SHARED_ACCOUNT_SPEND`/`LIMIT_NEAR`/`LIMIT_EXCEEDED`/`GRANT_CHANGED`/`TX_EDITED_BY_OWNER`/`TX_DELETED_BY_OWNER`/`COMMENT_ADDED`/`COMMENT_MENTION`(S8, V14) |
 | transaction_id | BIGINT NULL | 관련 거래(있으면). 실행 취소 대상 식별에도 쓴다 |
 | account_id | BIGINT NULL | 관련 계좌(있으면) |
-| payload_json | JSON NULL | `{message, personName, accountName, amount?, limit?, used?}` — 문장은 생성 시점 이름으로 고정 저장 |
+| payload_json | JSON NULL | `{message, personName, accountName, amount?, limit?, used?, actorPersonId?, detail?, targetType?, targetId?, commentId?}` — 문장은 생성 시점 이름으로 고정 저장. `targetType`/`targetId`/`commentId`는 S8(V14) 코멘트 알림에만 있다 |
 | dedupe_key | VARCHAR(100) NULL | `LIMIT_*`만 `"{code}:{grantId}:{YYYY-MM}"`. 취소 시 NULL로 해제 |
 | visible_after | DATETIME(6) UTC | 이 시각 이후에만 목록·개수에 보인다(`SHARED_ACCOUNT_SPEND`·`LIMIT_*`는 +10초, `GRANT_CHANGED`는 즉시) |
 | read_at | DATETIME(6) NULL | |
@@ -474,6 +475,47 @@
 > 공유 저장은 그대로 커밋된다.
 > **받는 사람 자격(N9)**: 같은 가족 alive 멤버십 + `UserAccount`가 있으면 `ACTIVE`(계정 없으면 안 만든다).
 > 작성자 본인에게는 보내지 않는다.
+
+---
+
+### 3-9. 코멘트
+
+#### Comment (S8, V14, architecture/39 추가)
+> `account_grant`(V7)·`collection_member`(V11)와 같은 축: FamilyScopedEntity 상속(BaseEntity 6컬럼 +
+> family_id), `@SoftDelete`. **visibility 컬럼이 없다** — 권한은 전부 대상(target)에 위임한다(K1,
+> `CommentAccessPolicy`). `target_type`+`target_id`는 다형 참조라 FK가 없다 — 서비스가 대상의 alive·
+> family를 검증한다.
+
+| 컬럼 | 타입 | 설명 |
+|------|------|------|
+| id | BIGINT PK | |
+| family_id | BIGINT FK→Family | |
+| target_type | VARCHAR(20) | `EVENT`/`TRANSACTION`/`SCHEDULE`/`DIARY`(enum은 엔티티가 검증. 알림 `type`과 같은 관례로 VARCHAR — 값이 늘 때 ALTER 불필요) |
+| target_id | BIGINT | |
+| body | VARCHAR(1000) | 앞뒤 공백 제거 후 1~1000자(서비스 검증). 로그에 남기지 않는다 |
+| edited_at | DATETIME(6) NULL | 수정 시 채움("수정됨" 표시용) |
+| (+ BaseEntity) | | created_by = 작성자 |
+
+> **인덱스**: `(family_id, target_type, target_id, created_at)`(대상별 목록), `(family_id, created_by)`(작성자별).
+> **집계**: commentCount는 저장하지 않고 조회 때 대상 id 묶음에 대한 단일 GROUP BY로 구한다(N+1 금지, K13).
+> **레이트 리밋**(K6): 같은 작성자가 같은 대상에 60초 안에 10건을 넘기면 422 — DB 카운트로 판정(메모리 상태 없음).
+
+#### CommentMention (S8, V14 — BaseEntity 미상속 예외)
+> `notification`(V12)과 같은 축: soft-delete 대상이지만 `@SoftDelete` 대신
+> `@SQLRestriction("deleted_at IS NULL")` + 서비스가 직접 `deleted_at`을 채운다. 멘션이 수정으로 빠지면
+> 물리 삭제하지 않고 soft-delete, 다시 넣으면 새 행을 만든다(재생성 — `alive_uk`).
+
+| 컬럼 | 타입 | 설명 |
+|------|------|------|
+| id | BIGINT PK | |
+| comment_id | BIGINT FK→Comment | |
+| person_id | BIGINT FK→Person | 멘션된 사람 — 그 코멘트의 대상을 볼 수 있는 사람만 들어간다(K7) |
+| created_at | DATETIME(6) | 엔티티가 직접 채움(디폴트 없음) |
+| deleted_at | DATETIME(6) NULL | |
+| alive_uk | BIGINT STORED | `IF(deleted_at IS NULL, 0, TIMESTAMPDIFF(MICROSECOND,'1970-01-01',deleted_at))` |
+
+> **유니크**: `(comment_id, person_id, alive_uk)` — alive_uk 생성컬럼 방식(프로젝트 규칙 1-3)으로 "같은
+> 코멘트에 같은 사람을 중복 멘션(동시에 2번 살아있음) 금지"를 보장하면서, soft-delete 후 재멘션은 허용한다.
 
 ---
 
@@ -495,6 +537,8 @@
 | Tag | (family_id, name) | 태그 검색 (V1.5) |
 | Notification | (family_id, recipient_person_id, read_at, visible_after) | 목록·개수(S5, V12) |
 | TransactionHistory | (family_id, transaction_id, changed_at) | 단건 이력·변경 내역 목록(S6, V13) |
+| Comment | (family_id, target_type, target_id, created_at) | 대상별 목록·코멘트 수 집계(S8, V14) |
+| Comment | (family_id, created_by) | 작성자별(S8, V14) |
 | * 전체 | deleted_at | Soft Delete 필터 |
 
 ---

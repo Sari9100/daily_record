@@ -33,6 +33,8 @@ public record TimelineResponse(
      *                     타이브레이크로 정렬. 사진이 0장이면 빈 리스트({@code List.of()}) — null 아님.
      *                     그 외 타입은 null.
      * @param createdBy    [R-b V9] 작성자 Person.id. E2 항목 옆 아바타에 쓴다.
+     * @param commentCount [S8, architecture/39 K13·K14] TRANSACTION·SCHEDULE·DIARY 항목의 보는 사람
+     *                     기준 코멘트 수. PHOTO 는 코멘트 대상이 아니라 항상 {@code null}.
      */
     public record TimelineItem(
             String type,
@@ -44,11 +46,19 @@ public record TimelineResponse(
             @Nullable Instant takenAt,
             @Nullable Integer photoCount,
             @Nullable List<PhotoThumb> photos,
-            @Nullable Long createdBy
+            @Nullable Long createdBy,
+            @Nullable Integer commentCount
     ) {
+        /** [K14] 10인자 — commentCount=null 위임. 기존 10인자 호출부 호환용. */
+        public TimelineItem(String type, Long id, @Nullable String time, @Nullable String title,
+                            @Nullable BigDecimal amount, @Nullable String thumbnailUrl, @Nullable Instant takenAt,
+                            @Nullable Integer photoCount, @Nullable List<PhotoThumb> photos, @Nullable Long createdBy) {
+            this(type, id, time, title, amount, thumbnailUrl, takenAt, photoCount, photos, createdBy, null);
+        }
+
         /**
-         * [R-b §3.3, C-4 경계] {@code TelegramService.stripPhotos}가 9인자로 호출하고 있다
-         * (integration/** 무수정) — createdBy=null 로 위임하는 보조 생성자를 남긴다.
+         * [R-b §3.3, C-4 경계, K14] {@code AgentApiService.stripPhotos}가 9인자로 호출하고 있다
+         * (integration/** 무수정) — createdBy=null, commentCount=null 로 위임하는 보조 생성자를 남긴다.
          */
         public TimelineItem(String type, Long id, @Nullable String time, @Nullable String title,
                             @Nullable BigDecimal amount, @Nullable String thumbnailUrl, @Nullable Instant takenAt,

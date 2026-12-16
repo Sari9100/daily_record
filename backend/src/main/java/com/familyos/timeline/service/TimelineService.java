@@ -1,6 +1,8 @@
 package com.familyos.timeline.service;
 
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.entity.CommentTargetType;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
 import com.familyos.ledger.access.LedgerAccessPolicy;
@@ -48,16 +50,18 @@ public class TimelineService {
     private final LedgerAccessPolicy policy;
     private final PhotoRepository photoRepository;
     private final CollectionRepository collectionRepository;
+    private final CommentRepository commentRepository;
 
     public TimelineService(TimelineMapper timelineMapper, PersonRepository personRepository, UrlSigner urlSigner,
                            LedgerAccessPolicy policy, PhotoRepository photoRepository,
-                           CollectionRepository collectionRepository) {
+                           CollectionRepository collectionRepository, CommentRepository commentRepository) {
         this.timelineMapper = timelineMapper;
         this.personRepository = personRepository;
         this.urlSigner = urlSigner;
         this.policy = policy;
         this.photoRepository = photoRepository;
         this.collectionRepository = collectionRepository;
+        this.commentRepository = commentRepository;
     }
 
     /**
@@ -104,10 +108,14 @@ public class TimelineService {
                 : photoRepository.findByDiaryIdInAndFamilyId(diaryIds, v.familyId()).stream()
                         .collect(Collectors.groupingBy(Photo::getDiaryId));
 
+        // [S8, K13·K14] 코멘트 수 — 대상 종류별 id 묶음으로 GROUP BY 최대 3번(거래·일정·기록, N+1 금지).
+        Map<String, Integer> commentCounts = commentCountsByRow(v.familyId(), rows);
+
         // 매퍼가 (group_date, 시각없음 우선, 시각, type) 순으로 정렬해 반환 → 순서 유지하며 날짜로 그룹핑
         Map<LocalDate, List<TimelineItem>> byDate = new LinkedHashMap<>();
         for (TimelineRow row : rows) {
-            byDate.computeIfAbsent(row.groupDate(), d -> new ArrayList<>()).add(toItem(row, zone, photosByDiaryId));
+            byDate.computeIfAbsent(row.groupDate(), d -> new ArrayList<>())
+                    .add(toItem(row, zone, photosByDiaryId, commentCounts));
         }
 
         List<TimelineDay> days = byDate.entrySet().stream()
@@ -116,7 +124,8 @@ public class TimelineService {
         return new TimelineResponse(days);
     }
 
-    private TimelineItem toItem(TimelineRow row, ZoneId zone, Map<Long, List<Photo>> photosByDiaryId) {
+    private TimelineItem toItem(TimelineRow row, ZoneId zone, Map<Long, List<Photo>> photosByDiaryId,
+                                Map<String, Integer> commentCounts) {
         String time = row.sortInstant() == null ? null : row.sortInstant().atZone(zone).format(HHMM);
         String thumbnailUrl = "PHOTO".equals(row.type()) ? signedPhotoUrl(row.id()) : null;
         Instant takenAt = "PHOTO".equals(row.type()) ? row.sortInstant() : null;
@@ -133,9 +142,36 @@ public class TimelineService {
                     .map(photo -> new PhotoThumb(photo.getId(), signedPhotoUrl(photo.getId()), photo.getTakenAt()))
                     .toList();
         }
+        // [K13] PHOTO 는 코멘트 대상이 아니다 — 항상 null. 그 외 3종은 맵에 없으면(코멘트 0건) 0.
+        Integer commentCount = "PHOTO".equals(row.type())
+                ? null : commentCounts.getOrDefault(commentCountKey(row.type(), row.id()), 0);
 
         return new TimelineItem(row.type(), row.id(), time, row.title(), row.amount(), thumbnailUrl,
-                takenAt, photoCount, photos, row.createdBy());
+                takenAt, photoCount, photos, row.createdBy(), commentCount);
+    }
+
+    /**
+     * [K13·K14] TRANSACTION·SCHEDULE·DIARY 각각 id 묶음으로 단일 GROUP BY(최대 3번, N+1 금지). 세 종류의
+     * id 공간이 겹칠 수 있어(같은 숫자 id가 거래에도 일정에도 있을 수 있다) type을 섞은 키로 보관한다.
+     */
+    private Map<String, Integer> commentCountsByRow(Long familyId, List<TimelineRow> rows) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        for (CommentTargetType type : List.of(CommentTargetType.TRANSACTION, CommentTargetType.SCHEDULE, CommentTargetType.DIARY)) {
+            List<Long> ids = rows.stream()
+                    .filter(r -> type.name().equals(r.type()))
+                    .map(TimelineRow::id)
+                    .toList();
+            if (ids.isEmpty()) {
+                continue;
+            }
+            commentRepository.countByTargets(familyId, type, ids)
+                    .forEach(row -> result.put(commentCountKey(type.name(), row.targetId()), row.count().intValue()));
+        }
+        return result;
+    }
+
+    private String commentCountKey(String type, Long id) {
+        return type + ":" + id;
     }
 
     private String signedPhotoUrl(Long photoId) {

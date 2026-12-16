@@ -68,18 +68,30 @@ public class VisibilityGuard {
     }
 
     private boolean canView(Visible resource, AuthUser user) {
+        return canView(resource, user.personId(), user.isParent());
+    }
+
+    /**
+     * [architecture/39 K2] 다른 사람(지금 로그인한 AuthUser가 아닌 personId) 기준 판정. 규칙은 기존과
+     * 완전히 같다 — {@code CommentAccessPolicy}(S8)가 멘션·알림 수신자 판정에 이 메서드를 쓴다.
+     */
+    public boolean canView(Visible resource, Long personId, boolean isParent) {
         return switch (resource.getVisibility()) {
-            case PRIVATE -> isAuthor(resource, user);
-            case SHARED_PERSONAL -> isAuthor(resource, user)
-                    || resource.getSubjectPersonIds().contains(user.personId());
-            case PARENTS -> user.isParent();
+            case PRIVATE -> isAuthor(resource, personId);
+            case SHARED_PERSONAL -> isAuthor(resource, personId)
+                    || resource.getSubjectPersonIds().contains(personId);
+            case PARENTS -> isParent;
             case FAMILY -> true;
         };
     }
 
     private boolean isAuthor(Visible resource, AuthUser user) {
+        return isAuthor(resource, user.personId());
+    }
+
+    private boolean isAuthor(Visible resource, Long personId) {
         Long author = resource.getCreatedBy();
-        return author != null && author.equals(user.personId());
+        return author != null && author.equals(personId);
     }
 
     private NotFoundException hidden() {

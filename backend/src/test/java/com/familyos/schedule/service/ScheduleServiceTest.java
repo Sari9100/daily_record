@@ -1,5 +1,6 @@
 package com.familyos.schedule.service;
 
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
@@ -57,6 +58,7 @@ class ScheduleServiceTest {
     @Mock PersonSettingRepository personSettingRepository;
     @Mock VisibilityGuard visibilityGuard;
     @Mock SoftDeleteSupport softDeleteSupport;
+    @Mock CommentRepository commentRepository;
 
     ScheduleService service;
 
@@ -64,7 +66,7 @@ class ScheduleServiceTest {
     void setUp() {
         service = new ScheduleService(scheduleRepository, subjectRepository, participantRepository,
                 membershipRepository, collectionRepository, personRepository, personSettingRepository,
-                visibilityGuard, softDeleteSupport);
+                visibilityGuard, softDeleteSupport, commentRepository);
         FamilyContext.set(new AuthUser(VIEWER, 10L, FAMILY_ID, FamilyRole.PARENT));
     }
 

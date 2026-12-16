@@ -176,7 +176,7 @@ class NotificationIntegrationTest extends AbstractIntegrationTest {
         grant(acc, writer, true, null);
 
         PersonSetting setting = settingRepository.findByPersonId(owner).orElseGet(() -> new PersonSetting(owner, DetailLevel.FULL));
-        setting.changeNotificationSettings(false, null);
+        setting.changeNotificationSettings(false, null, null);
         settingRepository.saveAndFlush(setting);
 
         actAs(writer);
@@ -184,7 +184,7 @@ class NotificationIntegrationTest extends AbstractIntegrationTest {
         assertThat(notificationsFor(owner)).isEmpty();
 
         actAs(owner);
-        setting.changeNotificationSettings(true, 10_000L);
+        setting.changeNotificationSettings(true, 10_000L, null);
         settingRepository.saveAndFlush(setting);
 
         actAs(writer);

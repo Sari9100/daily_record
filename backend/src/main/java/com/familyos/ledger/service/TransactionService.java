@@ -9,6 +9,9 @@ import com.familyos.common.error.NotFoundException;
 import com.familyos.common.security.VisibilityGuard;
 import com.familyos.common.web.PageResponse;
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.dto.CommentCountRow;
+import com.familyos.comment.entity.CommentTargetType;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.LedgerRejectReason;
 import com.familyos.ledger.access.ViewerContext;
@@ -99,6 +102,7 @@ public class TransactionService {
     private final LedgerLimitService limitService;
     private final TransactionHistoryService historyService;
     private final ApplicationEventPublisher eventPublisher;
+    private final CommentRepository commentRepository;
 
     public TransactionService(TransactionRepository transactionRepository,
                               AccountRepository accountRepository,
@@ -114,7 +118,8 @@ public class TransactionService {
                               TransactionRestoreMapper restoreMapper,
                               LedgerLimitService limitService,
                               TransactionHistoryService historyService,
-                              ApplicationEventPublisher eventPublisher) {
+                              ApplicationEventPublisher eventPublisher,
+                              CommentRepository commentRepository) {
         this.transactionRepository = transactionRepository;
         this.accountRepository = accountRepository;
         this.categoryRepository = categoryRepository;
@@ -128,6 +133,7 @@ public class TransactionService {
         this.queryMapper = queryMapper;
         this.restoreMapper = restoreMapper;
         this.limitService = limitService;
+        this.commentRepository = commentRepository;
         this.historyService = historyService;
         this.eventPublisher = eventPublisher;
     }
@@ -167,6 +173,7 @@ public class TransactionService {
         Map<Long, Account> accounts = loadAccounts(v.familyId(), visibleOrdered);
         Map<Long, Category> categories = loadCategories(v.familyId(), visibleOrdered);
         Map<Long, List<String>> tagNames = loadTagNames(v.familyId(), visibleOrdered);
+        Map<Long, Integer> commentCounts = loadCommentCounts(v.familyId(), visibleIds);
 
         List<TransactionResponse> content = new ArrayList<>();
         for (TransactionRow row : rows) {
@@ -176,7 +183,8 @@ public class TransactionService {
             }
             Transaction t = byId.get(row.id());
             if (t != null) {
-                content.add(toResponse(t, v, accounts, categories, tagNames, row.modifiedBy()));
+                content.add(toResponse(t, v, accounts, categories, tagNames, row.modifiedBy(),
+                        commentCounts.getOrDefault(row.id(), 0)));
             }
         }
         return PageResponse.from(new PageImpl<>(content, PageRequest.of(page, size), total));
@@ -198,8 +206,10 @@ public class TransactionService {
         }
         Transaction tx = transactionRepository.findByIdAndFamilyId(id, v.familyId())
                 .orElseThrow(() -> NotFoundException.of("거래", id));
+        int commentCount = loadCommentCounts(v.familyId(), List.of(id)).getOrDefault(id, 0);
         return toResponse(tx, v, loadAccounts(v.familyId(), List.of(tx)),
-                loadCategories(v.familyId(), List.of(tx)), loadTagNames(v.familyId(), List.of(tx)), row.modifiedBy());
+                loadCategories(v.familyId(), List.of(tx)), loadTagNames(v.familyId(), List.of(tx)), row.modifiedBy(),
+                commentCount);
     }
 
     /** view 검증. MEMBER 는 부모만, memberId 는 같은 가족 구성원이어야 한다(위반 422). */
@@ -274,7 +284,7 @@ public class TransactionService {
 
         return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
-                loadTagNames(familyId, List.of(tx)), null).withWarnings(warnings);
+                loadTagNames(familyId, List.of(tx)), null, 0).withWarnings(warnings);
     }
 
     @Transactional
@@ -355,9 +365,10 @@ public class TransactionService {
                     before.amount()));
         }
 
+        int commentCount = loadCommentCounts(familyId, List.of(id)).getOrDefault(id, 0);
         return toResponse(tx, v,
                 loadAccounts(familyId, List.of(tx)), loadCategories(familyId, List.of(tx)),
-                loadTagNames(familyId, List.of(tx)), modifiedByOf(tx)).withWarnings(warnings);
+                loadTagNames(familyId, List.of(tx)), modifiedByOf(tx), commentCount).withWarnings(warnings);
     }
 
     /**
@@ -475,8 +486,10 @@ public class TransactionService {
         historyService.record(familyId, id, HistoryAction.RESTORE, v.personId(), ChangedVia.APP, null, after);
 
         // ⑨ 단건 GET과 같은 응답
+        int commentCount = loadCommentCounts(familyId, List.of(id)).getOrDefault(id, 0);
         return toResponse(restored, v, loadAccounts(familyId, List.of(restored)),
-                loadCategories(familyId, List.of(restored)), loadTagNames(familyId, List.of(restored)), modifiedByOf(restored));
+                loadCategories(familyId, List.of(restored)), loadTagNames(familyId, List.of(restored)),
+                modifiedByOf(restored), commentCount);
     }
 
     // ---- 규칙 검증 ----
@@ -648,7 +661,8 @@ public class TransactionService {
 
     private TransactionResponse toResponse(Transaction t, ViewerContext v,
                                            Map<Long, Account> accounts, Map<Long, Category> categories,
-                                           Map<Long, List<String>> tagNames, @Nullable Long modifiedBy) {
+                                           Map<Long, List<String>> tagNames, @Nullable Long modifiedBy,
+                                           @Nullable Integer commentCount) {
         Account src = account(t.getSourceAccountId(), accounts);
         Account tgt = account(t.getTargetAccountId(), accounts);
         LedgerAccessPolicy.EditRole role = policy.editRole(t.getCreatedBy(),
@@ -663,7 +677,16 @@ public class TransactionService {
                 t.getCreatedBy(),
                 role != null,
                 false, t.isVisibleToGrantees(), List.of(),
-                role == null ? null : role.name(), modifiedBy);
+                role == null ? null : role.name(), modifiedBy, commentCount);
+    }
+
+    /** [S8, architecture/39 K13] 단일 GROUP BY — N+1 금지. 마스킹 행 id 는 애초에 넘기지 않는다(그 행은 null로 응답). */
+    private Map<Long, Integer> loadCommentCounts(Long familyId, Collection<Long> transactionIds) {
+        if (transactionIds.isEmpty()) {
+            return Map.of();
+        }
+        return commentRepository.countByTargets(familyId, CommentTargetType.TRANSACTION, transactionIds).stream()
+                .collect(Collectors.toMap(CommentCountRow::targetId, row -> row.count().intValue()));
     }
 
     private @Nullable Account account(@Nullable Long id, Map<Long, Account> accounts) {

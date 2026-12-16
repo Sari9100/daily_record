@@ -1727,3 +1727,121 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
 - 허용 파일(§4) 밖 변경 없음 — `git status` 기준 수정 9개 파일이 §4 목록과 정확히 일치(표준 제외
   3종 제외). `frontend/**`·`ledger/**`·`person/**`·`schedule/**` 운영 코드·`db/migration/**`·
   compose·nginx·`package.json`·`build.gradle` 전부 diff 0.
+
+---
+
+## 26. S8 완료 (2026-12-16, 코멘트 백엔드)
+
+> 근거: `architecture/39_execution_spec_ledger_stage8_comments.md`(§1 결정 K1~K17이 설계 원문
+> `개선 검토/11-가계부-권한-계좌공유-재설계.md` 13장과 다르면 스펙이 우선). 기준 커밋 `695657f`(S4-H
+> 배포 시점). 범위: 백엔드만 — 이벤트·거래·일정·기록에 코멘트(@멘션·알림·수정·삭제)를 추가하고
+> 기존 응답에 `commentCount`만 붙인다. 쓰고 읽는 화면은 다음 단계 UX-9에서 만든다(이번 배포로 바뀌는
+> 화면은 없다). 마이그레이션: V14. 의존성 추가·린트·Expo 개발 서버 실행 금지. **아직 커밋하지
+> 않음**(사용자 지시 — 구현·보고만).
+
+### 26-1. 무엇을 만들었나
+
+- **`comment/**`(신규 패키지)** — `entity/Comment`(`FamilyScopedEntity` 상속, `@SoftDelete`,
+  visibility 컬럼 없음 — K1), `entity/CommentMention`(`notification`과 같은 축, BaseEntity
+  미상속·`@SQLRestriction`), `entity/CommentTargetType`(EVENT/TRANSACTION/SCHEDULE/DIARY),
+  `access/CommentAccessPolicy`(K1 — 대상 종류별 기존 정책에 위임하는 **단 하나의** 판정 메서드
+  `canSee(targetType, targetId, familyId, personId)`: TRANSACTION은 `TransactionQueryMapper.
+  findVisibleRow`+`!masked()`, SCHEDULE·DIARY는 새 `VisibilityGuard.canView`(아래 K2),
+  EVENT는 같은 가족 존재 확인뿐), `access/CommentRejectReason`(`COMMENT_RATE_LIMITED`,
+  `MENTION_NOT_ALLOWED`), `repository/CommentRepository`·`CommentMentionRepository`(GROUP BY
+  개수 쿼리·레이트리밋 카운트·대화참여자 조회 포함), `service/CommentService`(K3~K8: 쓰기·목록·
+  수정·삭제·멘션가능목록, 본문 1~1000자 검증, 60초/10건 레이트리밋, 멘션 재동기화),
+  `controller/CommentController`(`/api/v1/comments` 5개), `dto/*`(요청·응답·카운트행·멘션가능
+  멤버), `event/CommentCreatedEvent`·`CommentMentionAddedEvent`.
+- **`VisibilityGuard`(K2)** — 기존 private `canView(Visible, AuthUser)`를 새 public
+  `canView(Visible, Long personId, boolean isParent)`로 위임하는 순수 리팩터. 기존 3개 메서드
+  (`assertCanView`·`assertCanEdit`·`assertCanEditAllowingParentOnShared`)는 동작 불변.
+- **`notification/**`** — `NotificationType`에 `COMMENT_ADDED`·`COMMENT_MENTION` 추가.
+  `NotificationService.commentAdded`(수신자 = 대상 작성자 + 거래면 개인(PERSON) 계좌 소유자(공용
+  계좌는 제외, K9) + 이전 참여자, 작성자 본인·이번 멘션 대상 제외, 받는 시점에 `canSee`+
+  `notifyComments` 재확인)·`commentMention`(멘션된 사람에게 설정과 무관하게 항상, `canSee`만
+  재확인). `NotificationListener`에 전용 리스너 2개(`AFTER_COMMIT`+`REQUIRES_NEW`+try/catch,
+  생성 이�트는 ADDED·MENTION 각각 독립된 catch). `NotificationResponse`에 `targetType`·
+  `targetId`(payload에서, 없으면 null) 추가.
+- **`person/**`** — `PersonSetting.notifyComments`(기본 true), `UpdateNotificationSettingRequest.
+  notifyComments`(nullable — null이면 기존 값 유지, K15), `PersonSettingResponse.notifyComments`,
+  `PersonSettingService.updateNotificationSettings` 3번째 인자 추가.
+- **`commentCount`(K13·K14)** — `TransactionResponse`(목록·단건, 마스킹 행은 null, 생성은 0,
+  수정·복원은 단건과 같이 재조회), `TimelineResponse.TimelineItem`(11번째 필드, 10인자·9인자
+  보조 생성자 모두 유지 — 에이전트 `stripPhotos`(9인자) 무수정, 대상 종류별 최대 3번 GROUP BY),
+  `CollectionResponse`(이벤트 자체의 코멘트 수, 목록·단건은 실값·생성/수정은 0 — 기존 photoCount·
+  visibleExpense와 같은 관례), `ScheduleResponse`·`DiaryResponse`(단건 조회만 실값, 나머지는 null).
+  모든 집계는 `CommentRepository.countByTargets`의 단일 GROUP BY(대상 id 묶음)로, N+1 없음.
+- **`V14__comment.sql`** — `comment`(BaseEntity 6컬럼, V7·V11과 같은 타입·순서 관례), `comment_mention`
+  (BaseEntity 미상속, `alive_uk` STORED 생성컬럼 + 유니크), `person_setting.notify_comments` 추가.
+- **테스트**(`@Tag("integration")`, MOCK 우회 불필요 — C-4·O6로 NONE 컨텍스트가 뜬다) —
+  `CommentIntegrationTest`(22건: 권한 4유형+형제+R3토글+마스킹+타가족, 삭제·복원, 수정·삭제 권한,
+  본문검증, 레이트리밋, 멘션 3건, 알림 4건, commentCount 2건, 설정 1건), `CommentListenerFailureIntegrationTest`
+  (`@MockitoBean NotificationService`로 예외 강제 — S5 `NotificationListenerFailureIntegrationTest`와
+  같은 이유로 별도 클래스), `CommentCountQueryIntegrationTest`(`@MockitoSpyBean CommentRepository`로
+  거래 20건 목록에서 `countByTargets` 호출이 정확히 1번임을 verify).
+- **문서** — `docs/02-db-design.md`(§3-9 Comment·CommentMention 테이블, person_setting/notification
+  컬럼·타입 갱신, §4 인덱스), `docs/05-api-spec.md`(§6-2 코멘트 API 5개 신설, 세부 사유 코드,
+  `commentCount`를 거래/일정/기록/이벤트/타임라인 응답에, 알림 2종·`targetType`/`targetId`, 설정
+  `notifyComments`).
+
+### 26-2. 임의로 정한 것
+
+- **`CommentAccessPolicy.canSee`에 `familyId`를 명시 인자로 둠(스펙 원문은 3개 인자로 적음)** —
+  스펙 §1 K1 문장은 `canSee(targetType, targetId, personId)` 3개로 적었지만, 코드 전역에서
+  family 격리는 항상 명시 전달이 원칙이고(루트 CLAUDE.md 1-2), 알림 리스너처럼 `FamilyContext`
+  밖(AFTER_COMMIT)에서 다른 사람 기준으로 판정해야 하는 호출부가 실제로 있다(K-F2가 이미
+  `policy.viewerFor(familyId, personId)`로 같은 패턴을 쓴다). "정책 하나로 모은다"는 K1의 진짜
+  의도(권한 로직을 중복시키지 않음)는 familyId를 인자로 추가해도 전혀 어긋나지 않는다고 판단했다.
+- **`webEnvironment` MOCK 우회를 쓰지 않음** — 스펙이 명시한 대로, S8 테스트는
+  `AgentActorResolver`에 기대지 않는 순수 도메인 테스트라 O6(C-4) 이후 기본 NONE 컨텍스트로도
+  문제없이 뜬다. S5/S6 때부터 있던 8개 파일의 기존 MOCK 오버라이드는 이번에도 건드리지 않았다
+  (C-4 §25-2, S4-H 25-2에서 이미 "되돌리지 않는다"고 판단한 것과 같은 선상).
+- **"리스너가 예외를 던져도 코멘트는 저장된다"(§4-7) 검증 방식** — 진짜 런타임 예외를 자연스럽게
+  유발할 방법이 마땅치 않아, S5 `NotificationListenerFailureIntegrationTest` 선례를 그대로 따라
+  `@MockitoBean NotificationService`로 바꿔치기한 뒤 `doThrow`로 강제했다. 다른 코멘트 테스트와
+  같은 컨텍스트를 쓰면 그 테스트들의 알림도 전부 mock되어 버리므로 별도 클래스로 분리했다(같은
+  이유로 "쿼리 수 1번" 검증(`@MockitoSpyBean`)도 별도 클래스로 분리).
+- **쿼리 수 검증(§4-8 "Hibernate statistics나 mapper 호출 횟수 verify 중 리드가 고른다")은
+  `@MockitoSpyBean`으로 호출 횟수를 verify하는 쪽을 골랐다** — Hibernate 통계를 켜려면 테스트
+  설정을 추가로 바꿔야 해서(의존성 추가에 준하는 범위 확장), 이미 쓰고 있는 Mockito 스파이로
+  대체했다 — 거래 20건 중 5건에만 코멘트를 남겨 "집계에 없는 id는 0"도 같은 테스트에서 함께 확인했다.
+- **`TransactionService`의 commentCount를 update·restore에서도 실값으로 재조회**(create만 0) —
+  K13은 "목록·단건"이라고만 적었지만, 거래는 수정·복원 후에도 과거에 달린 코멘트가 그대로 남아
+  있어(코멘트는 거래를 따라 지워지지 않는다) update/restore 응답에까지 0을 돌려주면 "방금 수정한
+  거래인데 코멘트가 사라진 것처럼" 보이는 오탐이 생긴다고 판단했다. 추가 쿼리 비용은 단건 1회뿐이라
+  저렴하다. (반대로 `ScheduleResponse`·`DiaryResponse`·`CollectionResponse`의 create/update는
+  스펙·기존 관례(photoCount·visibleExpense도 update에서 0) 그대로 null/0을 유지했다 — 거래만
+  다르게 판단한 이유를 여기 남긴다.)
+
+### 26-3. 검증
+
+- `./gradlew test`: 243건 전부 통과(S8로 새로 추가된 단위 테스트는 없다 — 전부 통합 테스트로
+  커버했다. 기존 단위 테스트 6개 파일은 새 생성자 인자만 추가되어 영향 없음).
+- `./gradlew integrationTest`: 115건 전부 통과(S4-H까지의 91건 + S8 신규 24건 — `CommentIntegrationTest`
+  22건 + `CommentListenerFailureIntegrationTest` 1건 + `CommentCountQueryIntegrationTest` 1건).
+  리뷰어가 `--rerun`으로 독립 재확인(243/115, 0 실패).
+- 자가 확인(§6-2 ①~⑤):
+  - ① `TransactionService`·`ScheduleService`·`DiaryService`·`CollectionService`·`TimelineService`
+    diff(각 24~44줄)는 생성자 주입 + `commentCount` 붙이기 + 그에 필요한 헬퍼 메서드뿐임을
+    diff를 직접 읽어 확인(리뷰어도 항목 6에서 같은 결론).
+  - ② `VisibilityGuard`의 기존 3개 메서드는 한 글자도 안 바뀌었고, 그 메서드들이 의존하던 private
+    `canView(Visible, AuthUser)`만 새 public 오버로드로 위임하도록 리팩터 — 전체 테스트 스위트가
+    그대로 통과해 동작 불변을 실측으로도 확인.
+  - ③ 금지 파일(`LedgerAccessPolicy`·`LedgerAccessFragments.xml`·`TransactionQueryMapper.xml`·
+    타임라인 매퍼 XML·V1~V13·`build.gradle`·compose·nginx·`frontend/**`·`mcp/**`·`integration/**`)
+    `git diff --stat` 전부 0.
+  - ④ `grep -rn "log\.\|Logger\|System.out\|printStackTrace" comment/` 0건. `NotificationListener`의
+    코멘트 관련 catch 3곳도 familyId·commentId만 로그, 본문·메시지는 안 남김.
+  - ⑤ GROUP BY 개수 쿼리는 목록·단건 호출마다 1번(타임라인만 대상 종류별 최대 3번) —
+    `CommentCountQueryIntegrationTest`가 거래 20건 목록에서 `countByTargets` 호출 1번임을
+    `@MockitoSpyBean` verify로 직접 확인.
+- 리뷰어 서브에이전트(architecture/39 §7.2 체크리스트 9항목): **9 PASS**, FAIL·CONCERN 없음.
+  `CommentAccessPolicy`가 유일한 판정 경로인지(코멘트·알림 코드 전체에서 중복 권한 로직 없음),
+  404/400/422 규칙, 멘션 검증·재동기화(soft-delete+재생성, 되살리기 아님), 알림 수신자·중복·설정,
+  commentCount 5곳 전부(마스킹 null·9인자 유지·단건전용 2곳·목록포함 1곳), VisibilityGuard 불변+
+  실측 재검증, 본문 로그 없음, V14 DDL 관례 일치(V7·V11과 동일) 전부 확인. 독립적으로
+  `./gradlew test --rerun`·`./gradlew integrationTest --rerun`을 다시 돌려 243건/115건 모두 0
+  실패를 재확인했다.
+- 허용 파일(§5) 밖 변경 없음 — `git status` 기준 수정 26개·신규 3개(패키지 1개+마이그레이션 1개+
+  테스트 패키지 1개)가 §5 목록과 정확히 일치(표준 제외 3종 제외).

@@ -16,6 +16,7 @@ public record PersonSettingResponse(
         @Nullable MemberColor memberColor,
         StatsBasis statsDefaultBasis,
         boolean notifySharedSpend,
-        @Nullable Long notifyMinAmount
+        @Nullable Long notifyMinAmount,
+        boolean notifyComments
 ) {
 }

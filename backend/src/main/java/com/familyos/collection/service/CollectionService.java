@@ -13,6 +13,9 @@ import com.familyos.collection.mapper.CollectionSummaryMapper;
 import com.familyos.collection.repository.CollectionGuestRepository;
 import com.familyos.collection.repository.CollectionMemberRepository;
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.dto.CommentCountRow;
+import com.familyos.comment.entity.CommentTargetType;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.error.BusinessException;
@@ -64,6 +67,7 @@ public class CollectionService {
     private final PersonRepository personRepository;
     private final SoftDeleteSupport softDeleteSupport;
     private final LedgerAccessPolicy policy;
+    private final CommentRepository commentRepository;
 
     public CollectionService(CollectionRepository collectionRepository,
                              CollectionSummaryMapper summaryMapper,
@@ -74,7 +78,8 @@ public class CollectionService {
                              FamilyMembershipRepository membershipRepository,
                              PersonRepository personRepository,
                              SoftDeleteSupport softDeleteSupport,
-                             LedgerAccessPolicy policy) {
+                             LedgerAccessPolicy policy,
+                             CommentRepository commentRepository) {
         this.collectionRepository = collectionRepository;
         this.summaryMapper = summaryMapper;
         this.collectionTagRepository = collectionTagRepository;
@@ -85,6 +90,7 @@ public class CollectionService {
         this.personRepository = personRepository;
         this.softDeleteSupport = softDeleteSupport;
         this.policy = policy;
+        this.commentRepository = commentRepository;
     }
 
     /**
@@ -124,6 +130,7 @@ public class CollectionService {
         List<Long> finalIds = scored.stream().map(s -> s.collection().getId()).toList();
         Map<Long, BigDecimal> expenseByCollection = loadExpenseByCollection(v, finalIds);
         Map<Long, Integer> photoCountByCollection = loadPhotoCountByCollection(v, finalIds);
+        Map<Long, Integer> commentCountByCollection = loadCommentCounts(v.familyId(), finalIds);
 
         return scored.stream()
                 .map(s -> CollectionResponse.from(s.collection(),
@@ -132,7 +139,8 @@ public class CollectionService {
                         List.copyOf(membersByCollection.getOrDefault(s.collection().getId(), Set.of())),
                         guestsByCollection.getOrDefault(s.collection().getId(), List.of()),
                         expenseByCollection.getOrDefault(s.collection().getId(), BigDecimal.ZERO),
-                        photoCountByCollection.getOrDefault(s.collection().getId(), 0)))
+                        photoCountByCollection.getOrDefault(s.collection().getId(), 0),
+                        commentCountByCollection.getOrDefault(s.collection().getId(), 0)))
                 .toList();
     }
 
@@ -145,11 +153,12 @@ public class CollectionService {
         List<Long> ids = List.of(id);
         BigDecimal expense = loadExpenseByCollection(v, ids).getOrDefault(id, BigDecimal.ZERO);
         int photoCount = loadPhotoCountByCollection(v, ids).getOrDefault(id, 0);
+        int commentCount = loadCommentCounts(v.familyId(), ids).getOrDefault(id, 0);
 
         return CollectionResponse.from(c, resolveTagNames(v.familyId(), loadTagIdSet(v.familyId(), id)),
                 computeStatus(c, zone, Instant.now()),
                 List.copyOf(memberIdSet(v.familyId(), id)), guestNameList(v.familyId(), id),
-                expense, photoCount);
+                expense, photoCount, commentCount);
     }
 
     /** 묶음 요약 — 연결된 거래·일정·기록·사진 집계(MyBatis). 존재/가족 검증 후 조회. */
@@ -310,6 +319,15 @@ public class CollectionService {
         }
         return summaryMapper.selectPhotoCountByCollection(v.familyId(), v.personId(), v.isParent(), ids).stream()
                 .collect(Collectors.toMap(CollectionPhotoCountRow::collectionId, CollectionPhotoCountRow::photoCount));
+    }
+
+    /** [S8, architecture/39 K13] EVENT 자체의 코멘트 수 — 단일 GROUP BY(목록은 1번, N+1 금지). */
+    private Map<Long, Integer> loadCommentCounts(Long familyId, List<Long> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return commentRepository.countByTargets(familyId, CommentTargetType.EVENT, ids).stream()
+                .collect(Collectors.toMap(CommentCountRow::targetId, row -> row.count().intValue()));
     }
 
     // ---- 참여자(member, V2) ----

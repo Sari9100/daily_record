@@ -58,6 +58,10 @@ public class PersonSetting extends BaseEntity {
     @Column(name = "notify_min_amount")
     private @Nullable Long notifyMinAmount;
 
+    /** [S8, V14] 코멘트 알림(COMMENT_ADDED) 수신 여부. 기본 켜짐(DB 디폴트 1). 멘션(COMMENT_MENTION)은 이 설정과 무관(K9, 끌 수 없음). */
+    @Column(name = "notify_comments", nullable = false)
+    private boolean notifyComments = true;
+
     protected PersonSetting() {
     }
 
@@ -134,9 +138,20 @@ public class PersonSetting extends BaseEntity {
         return notifyMinAmount;
     }
 
-    /** [S5 N13] PUT /me/settings/notifications — 전체 교체. */
-    public void changeNotificationSettings(boolean notifySharedSpend, @Nullable Long notifyMinAmount) {
+    public boolean isNotifyComments() {
+        return notifyComments;
+    }
+
+    /**
+     * [S5 N13 + S8 K15] PUT /me/settings/notifications — notifySharedSpend·notifyMinAmount 는 전체
+     * 교체(기존과 동일). notifyComments 는 nullable — null 이면 기존 값을 유지한다(옛 프론트 호환, K-F6).
+     */
+    public void changeNotificationSettings(boolean notifySharedSpend, @Nullable Long notifyMinAmount,
+                                           @Nullable Boolean notifyComments) {
         this.notifySharedSpend = notifySharedSpend;
         this.notifyMinAmount = notifyMinAmount;
+        if (notifyComments != null) {
+            this.notifyComments = notifyComments;
+        }
     }
 }

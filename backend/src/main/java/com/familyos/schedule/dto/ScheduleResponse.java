@@ -31,6 +31,8 @@ public record ScheduleResponse(
         List<Long> subjects,
         List<Long> participants,
         @Nullable Long collectionId,
-        @Nullable SyncStatus syncStatus
+        @Nullable SyncStatus syncStatus,
+        /** [S8, architecture/39 K13] 보는 사람 기준 코멘트 수. 단건 조회만 채운다 — 목록은 null. */
+        @Nullable Integer commentCount
 ) {
 }

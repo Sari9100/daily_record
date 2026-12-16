@@ -1,6 +1,9 @@
 package com.familyos.schedule.service;
 
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.dto.CommentCountRow;
+import com.familyos.comment.entity.CommentTargetType;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.audit.SoftDeleteSupport;
@@ -60,6 +63,7 @@ public class ScheduleService {
     private final PersonSettingRepository personSettingRepository;
     private final VisibilityGuard visibilityGuard;
     private final SoftDeleteSupport softDeleteSupport;
+    private final CommentRepository commentRepository;
 
     public ScheduleService(ScheduleRepository scheduleRepository,
                            ScheduleSubjectRepository subjectRepository,
@@ -69,7 +73,8 @@ public class ScheduleService {
                            PersonRepository personRepository,
                            PersonSettingRepository personSettingRepository,
                            VisibilityGuard visibilityGuard,
-                           SoftDeleteSupport softDeleteSupport) {
+                           SoftDeleteSupport softDeleteSupport,
+                           CommentRepository commentRepository) {
         this.scheduleRepository = scheduleRepository;
         this.subjectRepository = subjectRepository;
         this.participantRepository = participantRepository;
@@ -79,6 +84,7 @@ public class ScheduleService {
         this.personSettingRepository = personSettingRepository;
         this.visibilityGuard = visibilityGuard;
         this.softDeleteSupport = softDeleteSupport;
+        this.commentRepository = commentRepository;
     }
 
     public List<ScheduleResponse> list(@Nullable Instant from, @Nullable Instant to,
@@ -109,7 +115,7 @@ public class ScheduleService {
                 .map(s -> toResponse(s,
                         subjectsBySchedule.getOrDefault(s.getId(), List.of()),
                         participantsBySchedule.getOrDefault(s.getId(), List.of()),
-                        user.personId(), level))
+                        user.personId(), level, null))
                 .toList();
     }
 
@@ -129,7 +135,9 @@ public class ScheduleService {
         List<Long> participants = personIdSet(participantRepository.findByScheduleIdAndFamilyId(id, familyId),
                 ScheduleParticipant::getPersonId).stream().toList();
         DetailLevel level = viewerDetailLevel(user.personId());
-        return toResponse(schedule, new ArrayList<>(subjects), participants, user.personId(), level);
+        int commentCount = commentRepository.countByTargets(familyId, CommentTargetType.SCHEDULE, List.of(id)).stream()
+                .findFirst().map(CommentCountRow::count).map(Long::intValue).orElse(0);
+        return toResponse(schedule, new ArrayList<>(subjects), participants, user.personId(), level, commentCount);
     }
 
     @Transactional
@@ -154,7 +162,7 @@ public class ScheduleService {
         insertParticipants(familyId, schedule.getId(), participants);
 
         return toResponse(schedule, new ArrayList<>(subjects), new ArrayList<>(participants),
-                user.personId(), DetailLevel.FULL); // 작성자 본인이므로 마스킹 없음
+                user.personId(), DetailLevel.FULL, null); // 작성자 본인이므로 마스킹 없음
     }
 
     @Transactional
@@ -185,7 +193,7 @@ public class ScheduleService {
         syncParticipants(familyId, id, participants);
 
         return toResponse(schedule, new ArrayList<>(subjects), new ArrayList<>(participants),
-                user.personId(), DetailLevel.FULL);
+                user.personId(), DetailLevel.FULL, null);
     }
 
     @Transactional
@@ -224,7 +232,7 @@ public class ScheduleService {
         List<Long> subjects = new ArrayList<>(currentSubjects);
         List<Long> participants = personIdSet(participantRepository.findByScheduleIdAndFamilyId(id, familyId),
                 ScheduleParticipant::getPersonId).stream().toList();
-        return toResponse(schedule, subjects, participants, user.personId(), DetailLevel.FULL);
+        return toResponse(schedule, subjects, participants, user.personId(), DetailLevel.FULL, null);
     }
 
     // ---- 검증 ----
@@ -307,7 +315,7 @@ public class ScheduleService {
     // ---- 응답/마스킹 ----
 
     private ScheduleResponse toResponse(Schedule s, List<Long> subjects, List<Long> participants,
-                                        Long viewerPersonId, DetailLevel level) {
+                                        Long viewerPersonId, DetailLevel level, @Nullable Integer commentCount) {
         boolean mask = s.getVisibility() == Visibility.SHARED_PERSONAL
                 && !viewerPersonId.equals(s.getCreatedBy())
                 && level == DetailLevel.SUMMARY;
@@ -319,7 +327,7 @@ public class ScheduleService {
                 mask ? null : s.getLocation(),
                 s.getStartedAt(), s.getEndedAt(), s.getStartDate(), s.getEndDate(), s.isAllDay(),
                 s.getVisibility(), s.getScheduleType(), s.isDone(), s.getRecurrenceRule(),
-                subjects, participants, s.getCollectionId(), s.getSyncStatus());
+                subjects, participants, s.getCollectionId(), s.getSyncStatus(), commentCount);
     }
 
     // ---- 헬퍼 ----

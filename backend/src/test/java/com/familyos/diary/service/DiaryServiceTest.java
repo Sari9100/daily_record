@@ -1,6 +1,7 @@
 package com.familyos.diary.service;
 
 import com.familyos.collection.repository.CollectionRepository;
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
@@ -48,6 +49,7 @@ class DiaryServiceTest {
     @Mock com.familyos.photo.repository.PhotoRepository photoRepository;
     @Mock com.familyos.storage.UrlSigner urlSigner;
     @Mock VisibilityGuard visibilityGuard;
+    @Mock CommentRepository commentRepository;
     @Mock SoftDeleteSupport softDeleteSupport;
 
     DiaryService service;
@@ -56,7 +58,7 @@ class DiaryServiceTest {
     void setUp() {
         service = new DiaryService(diaryRepository, subjectRepository, diaryTagRepository, tagRepository,
                 membershipRepository, collectionRepository, photoRepository, urlSigner,
-                visibilityGuard, softDeleteSupport);
+                visibilityGuard, softDeleteSupport, commentRepository);
         FamilyContext.set(new AuthUser(1L, 10L, FAMILY_ID, FamilyRole.PARENT));
     }
 

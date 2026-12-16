@@ -43,19 +43,21 @@ public record TransactionResponse(
         /** [S6 H6] "AUTHOR"/"OWNER"/null. {@code canEdit = editRole != null}(의미 확장, 필드는 유지). */
         @Nullable String editRole,
         /** [S6 H7] updated_by가 있고 created_by와 다르면 그 값, 아니면 null(마스킹 행 포함). */
-        @Nullable Long modifiedBy
+        @Nullable Long modifiedBy,
+        /** [S8, architecture/39 K13] 보는 사람 기준 코멘트 수. 마스킹 행은 null(민감 집계 금지). */
+        @Nullable Integer commentCount
 ) {
     /** 마스킹 행(architecture/25 §3.4 txMaskedCond) — 날짜만 보이고 나머지는 전부 null. */
     public static TransactionResponse masked(Long id, Instant occurredAt) {
         return new TransactionResponse(id, null, null, null, null, null, null, null, null, null,
-                occurredAt, null, null, null, null, false, true, false, List.of(), null, null);
+                occurredAt, null, null, null, null, false, true, false, List.of(), null, null, null);
     }
 
     /** [S7] create/update 에서 flush 뒤 계산한 한도 경고를 붙인다(목록·단건 조회는 항상 빈 리스트). */
     public TransactionResponse withWarnings(List<LimitWarning> warnings) {
         return new TransactionResponse(id, transactionType, amount, currency, category, sourceAccount, targetAccount,
                 subjectPersonId, visibility, settlementStatus, occurredAt, memo, collectionId, tags, createdBy,
-                canEdit, masked, visibleToGrantees, warnings, editRole, modifiedBy);
+                canEdit, masked, visibleToGrantees, warnings, editRole, modifiedBy, commentCount);
     }
 
     public record AccountRef(Long id, String name) {

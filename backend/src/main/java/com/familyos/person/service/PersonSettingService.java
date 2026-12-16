@@ -48,7 +48,7 @@ public class PersonSettingService {
                 .map(s -> toResponse(s, basis))
                 .orElseGet(() -> new PersonSettingResponse(
                         DetailLevel.FULL, ViewMode.CALENDAR, ViewMode.CALENDAR, ViewMode.CALENDAR, true, null, basis,
-                        true, null));
+                        true, null, true));
     }
 
     @Transactional
@@ -154,16 +154,18 @@ public class PersonSettingService {
                 setting.getMemberColor(),
                 resolvedBasis,
                 setting.isNotifySharedSpend(),
-                setting.getNotifyMinAmount());
+                setting.getNotifyMinAmount(),
+                setting.isNotifyComments());
     }
 
     /** [S5 N13] PUT /api/v1/me/settings/notifications — 전체 교체(null = 하한 없음). */
     @Transactional
-    public PersonSettingResponse updateNotificationSettings(boolean notifySharedSpend, @Nullable Long notifyMinAmount) {
+    public PersonSettingResponse updateNotificationSettings(boolean notifySharedSpend, @Nullable Long notifyMinAmount,
+                                                             @Nullable Boolean notifyComments) {
         Long personId = FamilyContext.getPersonId();
         PersonSetting setting = settingRepository.findByPersonId(personId)
                 .orElseGet(() -> new PersonSetting(personId, DetailLevel.FULL));
-        setting.changeNotificationSettings(notifySharedSpend, notifyMinAmount);
+        setting.changeNotificationSettings(notifySharedSpend, notifyMinAmount, notifyComments);
         settingRepository.save(setting); // upsert
         return toResponse(setting, resolvedBasisOf(setting.getStatsDefaultBasis(), personId));
     }

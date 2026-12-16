@@ -1,5 +1,6 @@
 package com.familyos.ledger.service;
 
+import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
@@ -88,6 +89,7 @@ class TransactionServiceTest {
     @Mock LedgerLimitService limitService;
     @Mock TransactionHistoryService historyService;
     @Mock org.springframework.context.ApplicationEventPublisher eventPublisher;
+    @Mock CommentRepository commentRepository;
 
     TransactionService service;
 
@@ -105,7 +107,7 @@ class TransactionServiceTest {
         service = new TransactionService(transactionRepository, accountRepository, categoryRepository,
                 collectionRepository, membershipRepository, tagRepository, transactionTagRepository,
                 visibilityGuard, softDeleteSupport, policy, queryMapper, restoreMapper, limitService,
-                historyService, eventPublisher);
+                historyService, eventPublisher, commentRepository);
         FamilyContext.set(new AuthUser(ME, 10L, FAMILY_ID, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(DEFAULT_VIEWER);
         // [S6] 기존(S5 이전) 테스트는 전부 "작성자 본인" 시나리오 — editRole 은 기본 AUTHOR.
