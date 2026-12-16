@@ -1845,3 +1845,93 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   실패를 재확인했다.
 - 허용 파일(§5) 밖 변경 없음 — `git status` 기준 수정 26개·신규 3개(패키지 1개+마이그레이션 1개+
   테스트 패키지 1개)가 §5 목록과 정확히 일치(표준 제외 3종 제외).
+
+---
+
+## 27. HF-1 완료 (2026-12-17, 비서 시각 핫픽스)
+
+> 근거: `architecture/40_execution_spec_hf1_assistant_time.md`. 기준 커밋 `06dc6a8`(S8 배포 시점,
+> `origin/main` 동일). 계기: 사용자 보고 — 앱 채팅 비서로 등록한 거래·일정 시각이 09:00/19:00으로
+> 들어간다. 원인은 모델이 시간대 계산을 직접 하는 구조(날짜만 받고 "지금 몇 시"는 스스로 추정,
+> KST→UTC 변환도 스스로 계산) — 이 계산을 모델에서 빼서 MCP가 한다. UX-9보다 먼저 하는 핫픽스.
+> 범위: MCP만(백엔드·DB·앱 화면 무수정). 의존성 추가·린트·Expo 개발 서버 실행 금지. **아직 커밋하지
+> 않음**(사용자 지시 — 구현·보고만).
+
+### 27-1. 무엇을 만들었나
+
+- **`mcp/src/time.ts`(신규, 순수 함수, 새 패키지 없음 — 고정 오프셋 산술)** —
+  `normalizeInstant(v)`(H1: 오프셋 없는 `YYYY-MM-DDTHH:mm[:ss]`는 한국 시각으로 해석해 UTC로, `Z`·
+  `±HH:MM`이 붙은 값은 그대로, 그 밖은 `TimeFormatError`), `normalizeOccurredAt(v, now)`(H2: 생략→지금,
+  `YYYY-MM-DD`→그 날짜+지금의 한국 시:분, 그 외는 `normalizeInstant`로 위임), `toKstDeep(json)`(H3:
+  재귀로 돌며 `...Z` 형식 문자열만 같은 순간의 `+09:00` 표기로, 그 외(날짜·숫자·id 등)는 그대로),
+  `nowKst(now)`(H4: `{now, date, weekday, tomorrow, yesterday}`). 시간대 계산은 전부 "UTC millis에
+  오프셋(분)을 더한 뒤 그 결과를 UTC getter로 읽는다"는 한 가지 트릭(고정 오프셋 산술, Intl/타임존 DB
+  의존 없음) — 오프셋은 환경 변수 `FAMILYOS_TIMEZONE_OFFSET`(기본 `+09:00`)로 두되 compose는 바꾸지
+  않았다(기본값으로 충분).
+- **`mcp/src/server.ts`** — `ledger_add.occurredAt`을 선택 입력으로(H2), 6개 시각 필드(`ledger_add.
+  occurredAt`, `ledger_search`·`ledger_stats`·`schedule_list`의 `from`/`to`, `schedule_create`·
+  `schedule_update`의 `startedAt`/`endedAt`)의 zod `describe`를 "한국 시각 YYYY-MM-DDTHH:mm(오프셋
+  없이)"로, 각 핸들러가 `callApi` 직전에 정규화(H1·H2). `ok()`에 `toKstDeep` 적용(JSON 파싱 실패 시
+  원문 그대로, H3). 새 도구 `now_kst`(입력 없음) 등록(H4) — 9개→10개, **기존 9개 도구의 이름·인자
+  이름·그 밖의 스키마는 전부 그대로**.
+- **`mcp/scripts/time-check.ts`(신규, 테스트 프레임워크 없이 직접 단언)** — 26개 단언: 오프셋 없는
+  KST→UTC(자정 경계 포함), 기존 `Z`·다른 오프셋 입력 호환, `occurredAt` 생략/날짜만(자정 막 지난
+  경계 포함), 잘못된 형식 오류 4종, `toKstDeep` 중첩 배열·객체·날짜·숫자·id, `nowKst`의 요일(독립
+  계산과 교차검증)·월말·연말 경계.
+- **저장소 밖(사용자 승인 후, 백업 `*.bak-20261217`)**:
+  - 공유 스킬(`~/.hermes/shared-skills/family-os/SKILL.md`, H5) — "Timezone Conversion(KST↔UTC)" 절을
+    "시각은 한국 시각 그대로 보낸다(오프셋·Z 없이), 변환은 MCP가 한다"로 다시 씀. 가계부 등록 워크플로에
+    "occurredAt 설정" 단계 추가(생략/날짜만/시각 세 경우). "날짜 계산 전에는 `now_kst`를 먼저 부른다"를
+    여러 지점(Time Format 절, Shared Pitfalls, cron 워크플로)에 추가. 모든 예시의 `…Z`·"Subtract 9"
+    직접계산을 한국 시각 표기로 교체(Ledger/Schedule Quick Start, Common Patterns, Monthly Calendar,
+    Pitfalls, cron Python 예제). cron Python 예제는 수동 `timezone(timedelta(hours=9))` 계산을
+    `now_kst` 호출로 교체.
+  - 세 프로필(`ledger`·`fos-p1`·`fos-p2`) `config.yaml`의 `tools.include`에 `now_kst` 한 줄씩 추가
+    (9→10개, H6).
+- **문서** — `docs/10-deploy-hermes-integration.md`(도구 표에 `now_kst` 행 추가, "시각 규칙" 절 신설 —
+  H1~H4 요약).
+
+### 27-2. 임의로 정한 것
+
+- **스킬의 RRULE `UNTIL` 예시와 Pitfalls의 "옛 실수" 문장에 남은 `...Z`는 고치지 않음** — 자가 확인
+  ④(UTC 직접 계산 예시 0건)의 문자 그대로("Subtract 9", "T00:00:00Z")는 만족하지만, 느슨한 `00Z`
+  문자열 검색으로는 2곳이 걸린다. (a) `recurrenceRule`의 `UNTIL=...Z`는 RFC 5545 관례상 원래 UTC다 —
+  Family OS 시각 필드가 아니라고 그 줄에 명시했다. (b) Pitfalls의 "subtracting 9 hours and appending
+  `Z`... 하지 마라"는 옛 버그를 설명하는 반례 문장이지, 하라는 지시가 아니다. 리뷰어도 같은 결론.
+- **`toKstDeep`의 초 미만 정밀도는 버림** — 입력이 `...ss.SSSZ`(밀리초 포함)여도 출력은 항상
+  `...ss+09:00`(초까지만)로 정규화한다. H3 예시(`06:00:00Z`→`15:00:00+09:00`)도 초 단위이고, 스펙의
+  목적("모델이 시:분을 그대로 읽으면 된다")에 밀리초는 불필요하다고 판단했다.
+- **`normalizeInstant`가 `Z`가 아닌 다른 오프셋(예: `-05:00`)도 그대로 통과시킨다** — H1 원문이 "`Z`나
+  `±HH:MM`이 붙은 값 → 그대로 둔다"고 명시해 `+09:00` 하나만이 아니라 모든 유효 오프셋을 호환
+  대상으로 읽었다. 그 결과 자가 확인 ②("callApi로 가는 시각이 모두 Z로 끝나는가")는 엄밀히는 100%가
+  아니다 — 스킬이 오프셋을 보내라고 안내하는 곳이 전혀 없어 실제로는 발생하지 않는 경로이고, 리뷰어도
+  "결함이 아니라 스펙을 정확히 읽은 결과"로 확인했다.
+- **cron Python 예제의 요일 매핑을 `now_kst`의 한 글자 요일("수")을 완전한 한국어 명칭("수요일")으로
+  바꾸는 딕셔너리로 교체** — 스펙이 요구한 범위는 아니지만, `now_kst` 응답 형식(H4의 한 글자 요일)과
+  cron 예제가 쓰던 기존 변수명(`day_name_kr`, 완전한 명칭)을 그대로 유지하려면 필요한 자연스러운
+  연결이라 범위 확장으로 보지 않았다.
+
+### 27-3. 검증
+
+- `npx tsc --noEmit`(mcp): 클린.
+- `npx tsx scripts/time-check.ts`: **26건 전부 통과**.
+- 자가 확인(§4-2 ①~④):
+  - ① 도구 이름 = 기존 9개(`ledger_lookup`·`ledger_add`·`ledger_search`·`ledger_stats`·`timeline_get`·
+    `schedule_list`·`schedule_create`·`schedule_update`·`schedule_delete`) + `now_kst` = 10개.
+    `ledger_lookup`·`timeline_get`·`schedule_delete`는 diff 0.
+  - ② `callApi`로 가는 시각 값은 bare-KST 입력·기존 `Z` 입력에서는 전부 `Z`로 끝난다. 정확히는: H1이
+    "`Z`나 `±HH:MM`이 붙은 값은 그대로 둔다"고 명시해, 모델이 `Z`가 아닌 다른 오프셋을 직접 보내면
+    그 오프셋 그대로 전달된다(위 27-2 기록) — 스킬이 그런 입력을 유도하지 않아 실제 경로는 아니다.
+  - ③ `toKstDeep`은 `yyyy-MM-dd`·숫자·id·boolean·null을 건드리지 않는다 — time-check.ts ⑧로 확인.
+  - ④ 스킬에 "Subtract 9"·"T00:00:00Z" 문자열은 0건(`grep` 직접 확인). 느슨한 검색으로 걸리는 2곳은
+    27-2에 기록한 대로 문제 없음.
+- 리뷰어 서브에이전트(architecture/40 §4-3 체크리스트 9항목): **9 PASS**, FAIL·CONCERN 없음. 금지
+  파일 diff 0, 도구 인벤토리·인자 이름 불변, 시각 정규화 경로, `toKstDeep` 비시각 데이터 보존(직접
+  재실행 확인), 스킬 UTC 직접계산 0건(판단 포함), 자정·연말·월말 경계 독립 재계산으로 교차검증,
+  기존 `Z` 입력 호환, 토큰 관련 코드가 `time.ts`에 전혀 없음·`/mcp` 핸들러의 토큰 검증·로그 미남김
+  동작 불변을 전부 확인. `npx tsc --noEmit`·`npx tsx scripts/time-check.ts`를 독립적으로 재실행해
+  같은 결과(클린, 26/26)를 재확인했고, 자정 넘김·기존 Z 호환·연말 롤오버를 번들 스크립트 밖에서
+  직접 재계산해 교차검증했다.
+- 허용 파일(§3) 밖 변경 없음 — `git status` 기준 수정 2개(`mcp/src/server.ts`, `docs/10-...md`)·
+  신규 2개(`mcp/src/time.ts`, `mcp/scripts/time-check.ts`)가 §3 목록과 정확히 일치(표준 제외 3종
+  제외). `backend/**`·`frontend/**`·`mcp/package.json`(·lock)·compose·DB 마이그레이션 전부 diff 0.

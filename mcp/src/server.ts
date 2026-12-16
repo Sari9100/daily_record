@@ -12,6 +12,7 @@ import express from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { normalizeInstant, normalizeOccurredAt, nowKst, toKstDeep } from "./time.js";
 
 const API_BASE = process.env.FAMILYOS_API_BASE_URL ?? "http://family-os-api:8080/api/v1";
 const SERVICE_TOKEN = process.env.FAMILYOS_SERVICE_TOKEN ?? "";
@@ -48,8 +49,18 @@ async function callApi(
   return text || `{"success":false,"error":{"message":"empty response (${res.status})"}}`;
 }
 
+/**
+ * [architecture/40, H3] 응답 JSON의 `...Z` 시각을 전부 `+09:00` 표기로 바꾼다(같은 순간, 정보
+ * 손실 없음) — 모델이 시:분을 그대로 읽게 하기 위함. JSON이 아닌 응답은 그대로 둔다.
+ */
 function ok(text: string) {
-  return { content: [{ type: "text" as const, text }] };
+  let transformed = text;
+  try {
+    transformed = JSON.stringify(toKstDeep(JSON.parse(text)));
+  } catch {
+    // JSON 파싱 실패 — 그대로 둔다.
+  }
+  return { content: [{ type: "text" as const, text: transformed }] };
 }
 
 // 발신자 신원(요청 헤더)으로 고정된 도구 세트를 가진 MCP 서버를 요청마다 생성(stateless)
@@ -83,17 +94,20 @@ function buildServer(agentToken: string): McpServer {
         categoryId: z.number().optional(),
         subjectPersonId: z.number().optional().describe("이 거래의 대상 인물(subject) person id — 단일. 예: 자녀 용돈 기록 시 그 자녀의 person id"),
         visibility: z.enum(["PRIVATE", "PARENTS", "FAMILY"]),
-        occurredAt: z.string().describe("ISO-8601 UTC"),
+        occurredAt: z.string().optional()
+          .describe("한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이). 생략하면 지금, YYYY-MM-DD만 주면 그 날짜의 지금 시각."),
         memo: z.string().optional(),
         collectionId: z.number().optional().describe("이 거래를 묶을 Collection(모음) id"),
         tagIds: z.array(z.number()).optional().describe("태그 ID 목록(기존 태그 참조, alive 검증은 백엔드가 수행)"),
       },
     },
-    async (args) =>
-      ok(await callApi("POST", "/integrations/agent/transactions", {
-        body: { transaction: args },
+    async (args) => {
+      const occurredAt = normalizeOccurredAt(args.occurredAt, new Date());
+      return ok(await callApi("POST", "/integrations/agent/transactions", {
+        body: { transaction: { ...args, occurredAt } },
         agentToken,
-      })),
+      }));
+    },
   );
 
   server.registerTool(
@@ -102,14 +116,14 @@ function buildServer(agentToken: string): McpServer {
       description: "가계부 거래 전체기간 검색(memo 자유텍스트 부분일치). 통계가 아닌 개별 거래 목록(최신순 최대 20건) 반환.",
       inputSchema: {
         q: z.string().describe("memo 부분일치 검색어(대소문자 무시)"),
-        from: z.string().optional().describe("ISO-8601 UTC"),
-        to: z.string().optional().describe("ISO-8601 UTC"),
+        from: z.string().optional().describe("한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이)"),
+        to: z.string().optional().describe("한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이)"),
         scope: z.string().optional(),
       },
     },
     async (a) =>
       ok(await callApi("GET", "/integrations/agent/transactions", {
-        query: a,
+        query: { ...a, from: normalizeInstant(a.from), to: normalizeInstant(a.to) },
         agentToken,
       })),
   );
@@ -121,8 +135,8 @@ function buildServer(agentToken: string): McpServer {
         "가계부 통계 조회 (TRANSFER 제외, 서버 집계). basis 를 생략하면 사용자 설정 기준(앱과 같음) " +
         "— 'ALL' 은 볼 수 있는 거래 전부(우리 집 전체)를 합친다.",
       inputSchema: {
-        from: z.string().optional().describe("ISO-8601 UTC"),
-        to: z.string().optional().describe("ISO-8601 UTC"),
+        from: z.string().optional().describe("한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이)"),
+        to: z.string().optional().describe("한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이)"),
         scope: z.string().optional(),
         basis: z.enum(["ACCOUNT_OWNER", "ACTOR", "ALL"]).optional()
           .describe("생략하면 사용자 설정 기준(앱과 같음). 'ALL'=우리 집 전체."),
@@ -132,7 +146,7 @@ function buildServer(agentToken: string): McpServer {
     },
     async (a) =>
       ok(await callApi("GET", "/integrations/agent/query", {
-        query: a,
+        query: { ...a, from: normalizeInstant(a.from), to: normalizeInstant(a.to) },
         agentToken,
       })),
   );
@@ -159,15 +173,15 @@ function buildServer(agentToken: string): McpServer {
     {
       description: "일정 조회.",
       inputSchema: {
-        from: z.string().optional().describe("ISO-8601 UTC"),
-        to: z.string().optional().describe("ISO-8601 UTC"),
+        from: z.string().optional().describe("한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이)"),
+        to: z.string().optional().describe("한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이)"),
         type: z.string().optional(),
         scope: z.string().optional().describe("보기 필터(예: PRIVATE/PARENTS/FAMILY 등 — 백엔드 유효값 기준)"),
       },
     },
     async (a) =>
       ok(await callApi("GET", "/integrations/agent/schedules", {
-        query: a,
+        query: { ...a, from: normalizeInstant(a.from), to: normalizeInstant(a.to) },
         agentToken,
       })),
   );
@@ -179,8 +193,8 @@ function buildServer(agentToken: string): McpServer {
     title: z.string(),
     description: z.string().optional(),
     location: z.string().optional(),
-    startedAt: z.string().optional().describe("시점일정 시작(ISO-8601 UTC)"),
-    endedAt: z.string().optional().describe("시점일정 종료(ISO-8601 UTC)"),
+    startedAt: z.string().optional().describe("시점일정 시작 — 한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이)"),
+    endedAt: z.string().optional().describe("시점일정 종료 — 한국 시각 YYYY-MM-DDTHH:mm(오프셋 없이)"),
     startDate: z.string().optional().describe("종일일정 시작(yyyy-MM-dd)"),
     endDate: z.string().optional().describe("종일일정 종료(yyyy-MM-dd)"),
     allDay: z.boolean(),
@@ -197,7 +211,7 @@ function buildServer(agentToken: string): McpServer {
     { description: "일정 등록 (백엔드 에이전트 일정 쓰기 엔드포인트 필요).", inputSchema: scheduleShape },
     async (a) =>
       ok(await callApi("POST", "/integrations/agent/schedules", {
-        body: { schedule: a },
+        body: { schedule: { ...a, startedAt: normalizeInstant(a.startedAt), endedAt: normalizeInstant(a.endedAt) } },
         agentToken,
       })),
   );
@@ -207,7 +221,7 @@ function buildServer(agentToken: string): McpServer {
     { description: "일정 수정.", inputSchema: { id: z.number(), ...scheduleShape } },
     async ({ id, ...rest }) =>
       ok(await callApi("PUT", `/integrations/agent/schedules/${id}`, {
-        body: { schedule: rest },
+        body: { schedule: { ...rest, startedAt: normalizeInstant(rest.startedAt), endedAt: normalizeInstant(rest.endedAt) } },
         agentToken,
       })),
   );
@@ -220,6 +234,17 @@ function buildServer(agentToken: string): McpServer {
         body: {},
         agentToken,
       })),
+  );
+
+  // [architecture/40, H4] "오늘/내일/어제/이번 주/요일" 계산 전에는 항상 이 도구를 먼저 부른다 —
+  // 세션이 며칠 이어지면 시스템 프롬프트의 "Conversation started" 날짜가 옛날로 남을 수 있다(T4).
+  server.registerTool(
+    "now_kst",
+    {
+      description: "지금 한국 시각·날짜·요일·내일·어제. 오늘/내일/어제/이번 주/요일 계산 전에 항상 먼저 부른다.",
+      inputSchema: {},
+    },
+    async () => ok(JSON.stringify(nowKst(new Date()))),
   );
 
   return server;

@@ -68,10 +68,27 @@ family-os-mcp 도구(Family OS REST 매핑, **C-4(2026-12-15) 이후 경로** �
 | `timeline_get` | GET `/integrations/agent/timeline` |
 | `schedule_list` | GET `/integrations/agent/schedules` |
 | `schedule_create/update/delete` | POST/PUT/DELETE `/integrations/agent/schedules` ✅ 구현됨(AgentScheduleController/Service) |
+| `now_kst`(2026-12 HF-1 추가, 입력 없음) | family-os-api 호출 없음 — MCP가 자체 계산. 지금 한국 시각·날짜·요일·내일·어제를 반환. "오늘/내일/어제/이번 주/요일" 계산 전에 항상 먼저 부르도록 스킬이 안내 |
 
 요청마다 헤더 `X-Agent-Token` 필수(없거나 틀리면 401 fail-closed) — 토큰→Person 환원은
 `AgentActorResolver`가 처리. 아웃바운드 `X-Service-Token`. (C-4 이전에는 `X-Telegram-User-Id` →
 `telegramUserId` 주입 방식이었다 — §4·§11 참고.)
+
+### 시각 규칙(2026-12 HF-1 — architecture/40)
+비서(Hermes)가 보내는/받는 시각은 전부 **한국 시각(KST, 서머타임 없음)**으로 MCP가 직접 정규화한다 —
+모델이 시간대 계산을 하지 않는다(이전엔 모델이 직접 UTC 변환을 하다가 09:00/19:00으로 잘못 들어가는
+버그가 있었다).
+- 입력(`ledger_add.occurredAt`, `ledger_search`·`ledger_stats`·`schedule_list`의 `from`/`to`,
+  `schedule_create`·`schedule_update`의 `startedAt`/`endedAt`): 오프셋 없는 `YYYY-MM-DDTHH:mm`은
+  한국 시각으로 해석해 MCP가 UTC로 바꾼다. `Z`나 `±HH:MM`이 붙어 있으면 그대로 둔다(기존 호환). 그 밖의
+  형식은 도구 오류.
+- `ledger_add.occurredAt`은 선택 입력 — 생략하면 지금 시각, `YYYY-MM-DD`(날짜만)이면 그 날짜 + 지금의
+  한국 시:분.
+- 응답: 모든 도구 응답의 `...Z` 시각은 MCP가 같은 순간의 `+09:00` 표기로 바꿔서 돌려준다(정보 손실 없음,
+  날짜·금액·id는 그대로).
+- 시간대는 환경 변수 `FAMILYOS_TIMEZONE_OFFSET`(기본 `+09:00`)로 둔다 — compose는 바꾸지 않는다.
+- 구현: `mcp/src/time.ts`(고정 오프셋 산술, 새 패키지 없음). 백엔드·DB는 그대로(백엔드는 항상 UTC
+  `...Z`만 받는다).
 
 ---
 
