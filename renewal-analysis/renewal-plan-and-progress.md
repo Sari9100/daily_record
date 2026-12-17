@@ -1935,3 +1935,53 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
 - 허용 파일(§3) 밖 변경 없음 — `git status` 기준 수정 2개(`mcp/src/server.ts`, `docs/10-...md`)·
   신규 2개(`mcp/src/time.ts`, `mcp/scripts/time-check.ts`)가 §3 목록과 정확히 일치(표준 제외 3종
   제외). `backend/**`·`frontend/**`·`mcp/package.json`(·lock)·compose·DB 마이그레이션 전부 diff 0.
+
+### 27-4. HF-1b 추가 수정(2026-12-17, HF-1 배포 후 재발)
+
+> 근거: `architecture/40_execution_spec_hf1_assistant_time.md` §8. 기준 커밋 `74eadf5`(HF-1 배포
+> 시점). 증상: HF-1 배포 후에도 앱 채팅 등록이 09:00으로 들어갔다 — fos-p1 `agent.log` 확인 결과
+> `now_kst`를 부르지 않고 바로 `ledger_add`를 호출했고(세션 `history=211`, 며칠째 이어 쓰는 오래된
+> 세션), 소거법으로 남는 유일한 입력은 옛 습관대로의 `…T00:00:00Z`뿐이었다. HF-1의 H1("Z·오프셋
+> 입력은 기존 호환을 위해 그대로 통과")이 이 틀린 값을 막지 못했다. 범위: `mcp/src/time.ts`·
+> `mcp/scripts/time-check.ts`만(스킬·config.yaml·백엔드·프론트 무수정). **아직 커밋하지 않음**
+> (사용자 지시 — 구현·보고만).
+
+**무엇을 만들었나:**
+- **H1'** — `normalizeInstant`가 `Z`나 `±HH:MM` 오프셋이 붙은 입력을 더는 통과시키지 않고
+  `TimeFormatError`로 거절한다. 오류 문구는 스펙 원문 그대로: "시각에 Z나 +09:00을 붙이지 마세요.
+  한국 시각 그대로 YYYY-MM-DDTHH:mm로 보내고, 시각을 모르면 occurredAt을 빼세요. 지금 시각은
+  now_kst로 확인하세요." MCP를 부르는 쪽이 Hermes 모델뿐이라 호환해야 할 다른 호출자가 없다는 점이
+  근거(H1 당시엔 "혹시 모를 기존 호출자 호환"을 남겨뒀던 것을 이번에 뺐다).
+- **H9** — 대상 필드는 H1과 동일(`ledger_add.occurredAt`, `ledger_search`·`ledger_stats`·
+  `schedule_list`의 `from`/`to`, `schedule_create`·`schedule_update`의 `startedAt`/`endedAt`).
+  `normalizeOccurredAt`도 같은 규칙(Z/오프셋 입력이면 `normalizeInstant`로 위임해 같은 오류).
+- **problems/37 N1** — 달력에 없는 값(`2026-13-40T10:00`, `2026-02-30T10:00` 등)이 `Date.parse`의
+  네이티브 `RangeError`로 새는 대신 같은 `TimeFormatError`(형식 오류 메시지)로 거절된다.
+  `isValidCalendarDateTime`(월 1~12, 일은 그 달의 실제 일수까지, 시 0~23, 분·초 0~59)을 Date 산술에
+  넘기기 전에 직접 검증한다 — `Date.parse("2026-02-30T10:00Z")`가 조용히 "3월 2일"로 굴러가며
+  `NaN`도 `RangeError`도 내지 않는 걸 직접 확인하고(13월·40일은 `NaN`이 되지만 2월 30일은 그렇지
+  않다 — 둘이 일관되지 않다), `Date.parse`/`Date.UTC`의 검증을 신뢰하지 않기로 했다.
+- **H10(불변 확인)** — 응답 변환(`toKstDeep`, H3)과 `now_kst`(H4)는 손대지 않았다. 스킬 본문은 이미
+  "Z 금지"를 안내하고 있어(HF-1 H5) 다시 고치지 않았다 — 스킬 안내와 MCP 쪽 강제가 이제 같은 말을
+  한다.
+- **`mcp/src/server.ts`는 무수정** — 호출 시그니처(`normalizeInstant(v)`/`normalizeOccurredAt(v, now)`)가
+  그대로라 호출부를 고칠 이유가 없었다. 동작 변화는 전부 `time.ts` 내부에 있다.
+- **`time-check.ts`**: 기존 ③("Z·오프셋은 그대로") 단언을 "오류"로 뒤집고, `occurredAt=…Z` 거절
+  2건, 달력에 없는 값 5건(13월, 2월 30일, 25시, 61분, occurredAt 날짜만 경로)을 추가 — 총 26→33건.
+
+**임의로 정한 것:**
+- **달력 오류 메시지를 새로 만들지 않고 기존 형식-오류 메시지(`FORMAT_MESSAGE`)를 재사용** — "같은
+  TimeFormatError 문구로"(리드 프롬프트 표현)를 "Z 거절 메시지(H1')를 그대로 재사용"이 아니라 "기존에
+  이미 쓰던 형식-오류 메시지를 그대로 재사용"으로 읽었다. Z 거절 메시지는 "Z나 +09:00을 붙이지
+  말라"는 내용이라 13월·40일 같은 달력 오류에는 맞지 않는 조언이기 때문 — 형식이 비슷해 보여도
+  실제로는 "유효한 YYYY-MM-DDTHH:mm가 아니다"가 맞는 설명이라고 판단했다.
+- **`daysInMonth`를 `Date.UTC(year, month, 0)`로 구현** — `month`를 1-based로 받아 그 값을
+  `Date.UTC`의 0-based 월 인자로 그대로 넘기면 "`month`(1-based)의 0일" = "그 전달의 마지막 날" =
+  "`month`(1-based) 달의 실제 일수"가 된다(윤년도 Date 자체가 맞게 계산). 별도 윤년 공식을 손으로
+  적지 않았다 — 이 산술 자체도 Date 산술이라 "타임존에는 기대지 않는다"는 제약과 다른 층위의
+  얘기다(캘린더 길이 계산일 뿐, 시간대 변환이 아니다).
+
+**검증:**
+- `npx tsc --noEmit`(mcp): 클린.
+- `npx tsx scripts/time-check.ts`: **33건 전부 통과**(기존 26건 + 신규 7건).
+- 완료 조건(tsc 클린 + 전부 통과) 충족.

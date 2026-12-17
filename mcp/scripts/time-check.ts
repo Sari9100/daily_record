@@ -40,11 +40,11 @@ eq(normalizeInstant("2026-12-16T10:00"), "2026-12-16T01:00:00.000Z", "10:00 KST 
 console.log("② 자정 근처 — 전날로 넘어감");
 eq(normalizeInstant("2026-12-16T00:30"), "2026-12-15T15:30:00.000Z", "00:30 KST → 전날 15:30:00.000Z");
 
-console.log("③ 기존 Z·오프셋 입력은 그대로(호환)");
-eq(normalizeInstant("2026-12-16T01:00:00Z"), "2026-12-16T01:00:00Z", "...Z 그대로");
-eq(normalizeInstant("2026-12-16T10:00:00+09:00"), "2026-12-16T10:00:00+09:00", "...+09:00 그대로");
-eq(normalizeInstant("2026-12-16T10:00:00-05:00"), "2026-12-16T10:00:00-05:00", "...-05:00 그대로(다른 오프셋도 통과)");
-eq(normalizeInstant(undefined), undefined, "undefined는 undefined");
+console.log("③ [HF-1b, H1'] Z·오프셋 입력은 거절(호환 중단 — 기존 '그대로' 단언을 뒤집는다)");
+throwsTimeFormatError(() => normalizeInstant("2026-12-16T01:00:00Z"), "...Z는 오류");
+throwsTimeFormatError(() => normalizeInstant("2026-12-16T10:00:00+09:00"), "...+09:00은 오류");
+throwsTimeFormatError(() => normalizeInstant("2026-12-16T10:00:00-05:00"), "...-05:00도 오류(다른 오프셋도 거절)");
+eq(normalizeInstant(undefined), undefined, "undefined는 undefined(선택 필드 자체는 그대로)");
 
 console.log("④ occurredAt 생략 → now");
 {
@@ -72,6 +72,17 @@ throwsTimeFormatError(() => normalizeInstant("2026/12/16 10:00"), "구분자가 
 throwsTimeFormatError(() => normalizeInstant("오늘 오후 3시"), "자연어");
 throwsTimeFormatError(() => normalizeInstant("2026-12-16"), "날짜만은 normalizeInstant 에선 오류(occurredAt 전용 규칙이 아님)");
 throwsTimeFormatError(() => normalizeInstant("2026-12-16T10"), "분이 없는 불완전한 시각");
+
+console.log("⑥-b [HF-1b] occurredAt=…Z 는 오류(H9 — 대상 필드는 H1과 같은 규칙)");
+throwsTimeFormatError(() => normalizeOccurredAt("2026-12-16T01:00:00Z", new Date()), "occurredAt에 Z를 붙이면 오류");
+throwsTimeFormatError(() => normalizeOccurredAt("2026-12-16T10:00:00+09:00", new Date()), "occurredAt에 +09:00을 붙이면 오류");
+
+console.log("⑥-c [HF-1b, problems/37 N1] 달력에 없는 값은 RangeError가 아니라 TimeFormatError로");
+throwsTimeFormatError(() => normalizeInstant("2026-13-40T10:00"), "13월 40일 — 형식은 맞지만 달력에 없음");
+throwsTimeFormatError(() => normalizeInstant("2026-02-30T10:00"), "2월 30일 — Date.parse가 조용히 3월로 굴리는 값(가장 위험한 케이스)");
+throwsTimeFormatError(() => normalizeInstant("2026-12-16T25:00"), "25시");
+throwsTimeFormatError(() => normalizeInstant("2026-12-16T10:61"), "61분");
+throwsTimeFormatError(() => normalizeOccurredAt("2026-13-40", new Date()), "occurredAt 날짜만 경로도 달력 검증");
 
 console.log("⑦ toKstDeep — 중첩 배열·객체");
 {

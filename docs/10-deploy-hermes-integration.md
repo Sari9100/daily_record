@@ -80,8 +80,9 @@ family-os-mcp 도구(Family OS REST 매핑, **C-4(2026-12-15) 이후 경로** �
 버그가 있었다).
 - 입력(`ledger_add.occurredAt`, `ledger_search`·`ledger_stats`·`schedule_list`의 `from`/`to`,
   `schedule_create`·`schedule_update`의 `startedAt`/`endedAt`): 오프셋 없는 `YYYY-MM-DDTHH:mm`은
-  한국 시각으로 해석해 MCP가 UTC로 바꾼다. `Z`나 `±HH:MM`이 붙어 있으면 그대로 둔다(기존 호환). 그 밖의
-  형식은 도구 오류.
+  한국 시각으로 해석해 MCP가 UTC로 바꾼다. `Z`나 `±HH:MM`이 붙어 있으면 **도구 오류로 거절**한다(HF-1b,
+  2026-12-17 — 오래된 세션이 옛 습관대로 `Z`를 붙여 보내는 것까지 막는다. MCP를 부르는 쪽은 Hermes
+  모델뿐이라 호환해야 할 다른 호출자가 없다). 달력에 없는 값(13월·40일 등)도 같은 오류.
 - `ledger_add.occurredAt`은 선택 입력 — 생략하면 지금 시각, `YYYY-MM-DD`(날짜만)이면 그 날짜 + 지금의
   한국 시:분.
 - 응답: 모든 도구 응답의 `...Z` 시각은 MCP가 같은 순간의 `+09:00` 표기로 바꿔서 돌려준다(정보 손실 없음,
