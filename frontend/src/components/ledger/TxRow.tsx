@@ -144,6 +144,10 @@ export function TxRow({
               </Text>
             </View>
           )}
+          {/* [UX-9 W17] 마스킹 행은 이 지점에 오지 않는다(위에서 먼저 분기). */}
+          {(t.commentCount ?? 0) > 0 && (
+            <Text style={[styles.tagPlain, { backgroundColor: theme.grid, color: theme.text }]}>💬 {t.commentCount}</Text>
+          )}
         </View>
       </View>
       <Text style={[styles.amount, { color: amountColor(type, theme), fontVariant: ['tabular-nums'] }]}>

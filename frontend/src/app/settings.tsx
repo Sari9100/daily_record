@@ -199,15 +199,29 @@ function NotificationSection() {
   }, [settingsQ.data]);
 
   const notifyOn = settingsQ.data?.notifySharedSpend ?? true;
+  // [UX-9 W19] 다른 알림 토글을 바꿀 때도 이 값을 항상 같이 보낸다(안 보내면 초기화될 수 있어서).
+  const notifyCommentsOn = settingsQ.data?.notifyComments ?? true;
 
   const toggle = (next: boolean) => {
-    updateMut.mutate({ notifySharedSpend: next, notifyMinAmount: minAmountText === '' ? null : Number(minAmountText) });
+    updateMut.mutate({
+      notifySharedSpend: next,
+      notifyMinAmount: minAmountText === '' ? null : Number(minAmountText),
+      notifyComments: notifyCommentsOn,
+    });
   };
 
   const changeMinAmount = (text: string) => {
     const digits = text.replace(/[^0-9]/g, '');
     setMinAmountText(digits);
-    updateMut.mutate({ notifySharedSpend: notifyOn, notifyMinAmount: digits === '' ? null : Number(digits) });
+    updateMut.mutate({ notifySharedSpend: notifyOn, notifyMinAmount: digits === '' ? null : Number(digits), notifyComments: notifyCommentsOn });
+  };
+
+  const toggleComments = (next: boolean) => {
+    updateMut.mutate({
+      notifySharedSpend: notifyOn,
+      notifyMinAmount: minAmountText === '' ? null : Number(minAmountText),
+      notifyComments: next,
+    });
   };
 
   return (
@@ -224,6 +238,11 @@ function NotificationSection() {
         placeholder="예: 5000"
         editable={notifyOn}
       />
+      <View style={[styles.toggleRow, styles.toggleRowGap]}>
+        <Text style={[styles.label, { color: theme.text }]}>코멘트 알림</Text>
+        <Toggle value={notifyCommentsOn} onValueChange={toggleComments} disabled={settingsQ.isLoading || updateMut.isPending} />
+      </View>
+      <Text style={[styles.help, { color: theme.textSecondary }]}>내 항목에 코멘트가 달리거나 나를 언급하면 알려요</Text>
     </SettingRow>
   );
 }
@@ -336,6 +355,7 @@ const styles = StyleSheet.create({
   label: { fontSize: 15, fontWeight: '700' },
   help: { fontSize: 13, lineHeight: 19 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  toggleRowGap: { marginTop: Spacing.three },
   colorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
   colorChipWrap: { alignItems: 'center', gap: 4, width: 56 },
   colorSwatch: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },

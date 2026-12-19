@@ -11,14 +11,14 @@ import { useTransaction } from '@/api/ledger';
  */
 export default function TransactionDetailScreen() {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
   const numId = Number(id);
   const txQ = useTransaction(numId);
   const title = txQ.data?.editRole != null ? '거래 수정' : '거래';
 
   return (
     <EntryContainer title={title} onClose={() => router.back()}>
-      <TransactionDetailBody id={numId} onClose={() => router.back()} />
+      <TransactionDetailBody id={numId} onClose={() => router.back()} initialTab={tab === 'comments' ? 'comments' : undefined} />
     </EntryContainer>
   );
 }

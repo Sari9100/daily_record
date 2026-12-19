@@ -20,6 +20,8 @@ export type PersonSetting = {
   notifySharedSpend: boolean;
   /** [S5] 위 알림의 금액 하한(원). null = 하한 없음(모두 알림). */
   notifyMinAmount: number | null;
+  /** [S8, UX-9] 내 항목에 코멘트·멘션이 달렸을 때 알림 수신 여부. */
+  notifyComments: boolean;
 };
 
 const DEFAULT_SETTINGS: PersonSetting = {
@@ -32,6 +34,7 @@ const DEFAULT_SETTINGS: PersonSetting = {
   statsDefaultBasis: 'ACCOUNT_OWNER',
   notifySharedSpend: true,
   notifyMinAmount: null,
+  notifyComments: true,
 };
 
 export function useSettings() {
@@ -74,7 +77,7 @@ export function useUpdateSettings() {
 export function useUpdateNotificationSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { notifySharedSpend: boolean; notifyMinAmount: number | null }) => {
+    mutationFn: async (body: { notifySharedSpend: boolean; notifyMinAmount: number | null; notifyComments: boolean }) => {
       const res = await api.put<ApiResponse<PersonSetting>>('/me/settings/notifications', body);
       if (!res.data.data) throw new Error(res.data.error?.message ?? '알림 설정 저장에 실패했습니다.');
       return res.data.data;

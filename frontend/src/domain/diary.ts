@@ -19,6 +19,8 @@ export type Diary = {
   collectionId: number | null;
   tags: string[];
   photos: DiaryPhoto[];
+  /** [S8, UX-9] 단건 조회에만 있다(저장 응답은 null/0 — 쓰지 않는다). */
+  commentCount?: number | null;
 };
 
 /** 일상기록 생성/수정. recordedOn(날짜) 필수. recordedAt(시각) 선택. */

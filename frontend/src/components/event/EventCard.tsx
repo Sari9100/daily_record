@@ -33,6 +33,7 @@ export function EventCard({
     period,
     hideExpense ? null : `지출 ${formatWon(collection.visibleExpense)}원`,
     collection.photoCount > 0 ? `사진 ${collection.photoCount}장` : null,
+    collection.commentCount > 0 ? `💬 ${collection.commentCount}` : null,
   ]
     .filter(Boolean)
     .join(' · ');

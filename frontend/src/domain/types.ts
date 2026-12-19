@@ -91,6 +91,8 @@ export type TimelineItem = {
   photos?: { id: number; url: string; takenAt: string | null }[] | null;
   /** [R-b V9] 작성자 Person.id. 거래·기록 행 옆 아바타에 쓴다. */
   createdBy?: number | null;
+  /** [S8, UX-9] 코멘트 수. PHOTO 항목은 null. */
+  commentCount?: number | null;
 };
 
 export type TimelineDay = {

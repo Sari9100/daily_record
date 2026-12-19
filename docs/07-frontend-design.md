@@ -260,6 +260,12 @@
 - 일정: 제목·설명·장소 부분일치. 기록: 제목·본문·연결된 태그명 부분일치.
 - 결과는 목록(목차) 형태로 노출. 항목 선택 시 폼/상세로 바로 이동하지 않고, **캘린더가 그 날짜로 이동**(월 전환 + 날짜 선택, 캘린더 모드가 아니면 캘린더 모드로 전환) — 이후 사용자가 이어서 상세를 열어보는 흐름.
 
+### 4-9. 코멘트 (2026-12 UX-9 추가, architecture/41)
+- 거래·일정·기록 상세, 이벤트 상세(이벤트 탭 끝에 추가)에 공용 `DetailTabs`(`components/ui/DetailTabs.tsx`, 기존 이벤트 상세 탭 모양을 뽑은 것)로 **[상세] [💬 코멘트 n]** 탭을 둔다. 변경 내역은 UX-7대로 상세 탭 안의 카드로 유지(별도 탭 아님).
+- 코멘트 부품은 `components/comment/*`(`CommentThread`=목록+입력창 조합, `CommentList`, `CommentItem`, `CommentComposer`, `MentionPopover`) + `api/comment.ts` + `domain/comment.ts` + `lib/comment.ts`(멘션 파싱·시각 표기 순수 함수)로, 거래·일정·기록·이벤트 4종 대상이 공유한다.
+- 목록은 오래된 순(`useInfiniteQuery`, limit 50), 멘션은 "볼 수 있는 사람"(mentionable API) 안에서만, 보낼 때는 본문에 `@이름`이 남아 있는 멘션만 포함(`activeMentionIds`). 수정·삭제는 본인 코멘트에서만(`⋯` 메뉴).
+- 타임라인(`EventTimeline`)·가계부 행(`TxRow`)·이벤트 카드(`EventCard`/`EventMiniCard`)에 `💬 n` 배지. 알림에 `COMMENT_ADDED`·`COMMENT_MENTION` 2종, 설정에 "코멘트 알림" 토글 1줄.
+
 ---
 
 ## 5. 오프라인 / 동기화 (MVP 범위 판단)

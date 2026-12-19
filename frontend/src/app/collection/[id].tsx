@@ -15,7 +15,7 @@ import { useTheme } from '@/hooks/use-theme';
 export default function CollectionDetailScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
   const numId = Number(id);
   const bodyRef = useRef<EventDetailBodyHandle>(null);
 
@@ -31,7 +31,7 @@ export default function CollectionDetailScreen() {
           ),
         }}
       />
-      <EventDetailBody ref={bodyRef} id={numId} onClose={() => router.back()} />
+      <EventDetailBody ref={bodyRef} id={numId} onClose={() => router.back()} initialTab={tab === 'comments' ? 'COMMENTS' : undefined} />
     </SafeAreaView>
   );
 }

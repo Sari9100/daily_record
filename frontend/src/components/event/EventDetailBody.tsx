@@ -1,19 +1,23 @@
-import { forwardRef, useImperativeHandle, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AxiosError } from 'axios';
 import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 
-import { BottomSheetModal, Button, EmptyState, ListRow, MemberAvatar } from '@/components/ui';
+import { CommentComposer } from '@/components/comment/CommentComposer';
+import { CommentList } from '@/components/comment/CommentList';
+import { BottomSheetModal, Button, DetailTabs, EmptyState, ListRow, MemberAvatar, type DetailTabOption } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useCommentMentionable } from '@/api/comment';
 import { useCollection, useCollectionSummary, useDeleteCollection, useLinkCollectionItems } from '@/api/collection';
 import { useTimeline } from '@/api/timeline';
 import { useTransactions } from '@/api/ledger';
 import { useQuickAddStore } from '@/store/quickAdd';
 import { useToastStore } from '@/store/toast';
 import { confirmAsync } from '@/lib/confirm';
+import type { Comment } from '@/domain/comment';
 import type { TimelineItem } from '@/domain/types';
 import { CandidateImportCard, type CandidateSelection } from './CandidateImportCard';
 import { EventCover } from './EventCover';
@@ -23,6 +27,9 @@ import { formatEventPeriod, formatWonShort } from './format';
 
 export type EventDetailBodyHandle = { openMenu: () => void };
 
+/** [UX-9 W2·2.4] `EventTimelineFilter` 자체는 바꾸지 않는다 — 탭 상태만 'COMMENTS'를 더해 넓힌다. */
+type DetailTab = EventTimelineFilter | 'COMMENTS';
+
 const TABS: { value: EventTimelineFilter; label: string }[] = [
   { value: 'ALL', label: '타임라인' },
   { value: 'SCHEDULE', label: '일정' },
@@ -30,6 +37,11 @@ const TABS: { value: EventTimelineFilter; label: string }[] = [
   { value: 'PHOTO', label: '사진' },
   { value: 'DIARY', label: '글' },
 ];
+
+/** [UX-9 W16] n이 0/null이면 숫자 없이. */
+function commentTabLabel(commentCount: number | null | undefined): string {
+  return commentCount && commentCount > 0 ? `💬 코멘트 ${commentCount}` : '💬 코멘트';
+}
 
 const EMPTY_SELECTION: CandidateSelection = { transactionIds: [], diaryIds: [], photoIds: [], count: 0 };
 
@@ -47,13 +59,14 @@ function StatCard({ label, value }: { label: string; value: string }) {
  * 이벤트 상세 본문(§2.3). `app/collection/[id].tsx`(모바일 전체 화면)와 이벤트 탭 데스크톱 2단 패널이
  * 같이 쓴다. ⋯ 메뉴의 트리거(버튼)는 호스트의 외부 헤더에 있으므로, `ref.openMenu()`로 열어준다(X21).
  */
-export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; onClose: () => void }>(
-  function EventDetailBody({ id, onClose }, ref) {
+export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; onClose: () => void; initialTab?: 'COMMENTS' }>(
+  function EventDetailBody({ id, onClose, initialTab }, ref) {
     const theme = useTheme();
     const router = useRouter();
     const { height } = useWindowDimensions();
     const openForCollection = useQuickAddStore((s) => s.openForCollection);
     const showToast = useToastStore((s) => s.showToast);
+    const scrollRef = useRef<ScrollView>(null);
 
     const collectionQ = useCollection(id);
     const summaryQ = useCollectionSummary(id);
@@ -62,6 +75,7 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
     const transactionsQ = useTransactions(useMemo(() => ({ collectionId: id, page: 0, size: 200 }), [id]));
     const deleteMut = useDeleteCollection();
     const linkMut = useLinkCollectionItems();
+    const mentionableQ = useCommentMentionable('EVENT', id);
 
     const transactionMeta = useMemo(() => {
       const map = new Map<number, TransactionMeta>();
@@ -72,18 +86,20 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
       return map;
     }, [transactionsQ.data]);
 
-    const [tab, setTab] = useState<EventTimelineFilter>('ALL');
+    const [tab, setTab] = useState<DetailTab>(initialTab ?? 'ALL');
     const [menuOpen, setMenuOpen] = useState(false);
     const [editOpen, setEditOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
     const [importSelection, setImportSelection] = useState<CandidateSelection>(EMPTY_SELECTION);
+    const [editingComment, setEditingComment] = useState<Comment | null>(null);
 
     useImperativeHandle(ref, () => ({ openMenu: () => setMenuOpen(true) }));
 
-    const openItem = (item: TimelineItem) => {
-      if (item.type === 'TRANSACTION') router.push({ pathname: '/transaction/[id]', params: { id: item.id } });
-      else if (item.type === 'SCHEDULE') router.push({ pathname: '/schedule/[id]', params: { id: item.id } });
-      else if (item.type === 'DIARY') router.push({ pathname: '/diary/[id]', params: { id: item.id } });
+    const openItem = (item: TimelineItem, opts?: { tab: 'comments' }) => {
+      const tabParam = opts ? { tab: 'comments' } : {};
+      if (item.type === 'TRANSACTION') router.push({ pathname: '/transaction/[id]', params: { id: item.id, ...tabParam } });
+      else if (item.type === 'SCHEDULE') router.push({ pathname: '/schedule/[id]', params: { id: item.id, ...tabParam } });
+      else if (item.type === 'DIARY') router.push({ pathname: '/diary/[id]', params: { id: item.id, ...tabParam } });
     };
 
     if (collectionQ.isLoading && !collectionQ.data) {
@@ -139,71 +155,96 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
       }
     };
 
+    // [UX-9 W16] 탭 라벨의 "코멘트 n"은 이벤트 자체의 commentCount(목록·단건과 같은 출처).
+    const allTabs: DetailTabOption<DetailTab>[] = [
+      ...TABS,
+      { value: 'COMMENTS', label: commentTabLabel(collection.commentCount) },
+    ];
+
     return (
       <>
-        <ScrollView contentContainerStyle={styles.container}>
-          <EventCover id={collection.id} height={150} radius={Radius.lg} />
-          <Text style={[styles.title, { color: theme.text }]}>{collection.name}</Text>
-          {headLine && <Text style={[styles.sub, { color: theme.textSecondary }]}>{headLine}</Text>}
+        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView ref={scrollRef} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+            <EventCover id={collection.id} height={150} radius={Radius.lg} />
+            <Text style={[styles.title, { color: theme.text }]}>{collection.name}</Text>
+            {headLine && <Text style={[styles.sub, { color: theme.textSecondary }]}>{headLine}</Text>}
 
-          {(collection.memberIds.length > 0 || collection.guestNames.length > 0) && (
-            <View style={styles.avatarRow}>
-              {collection.memberIds.map((pid) => (
-                <MemberAvatar key={pid} personId={pid} size="sm" />
-              ))}
-              {collection.guestNames.map((g) => (
-                <View key={g} style={[styles.guestChip, { backgroundColor: theme.grid }]}>
-                  <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{g}</Text>
-                </View>
-              ))}
+            {(collection.memberIds.length > 0 || collection.guestNames.length > 0) && (
+              <View style={styles.avatarRow}>
+                {collection.memberIds.map((pid) => (
+                  <MemberAvatar key={pid} personId={pid} size="sm" />
+                ))}
+                {collection.guestNames.map((g) => (
+                  <View key={g} style={[styles.guestChip, { backgroundColor: theme.grid }]}>
+                    <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{g}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            <View style={styles.statRow}>
+              <StatCard label="일정" value={summary ? String(summary.scheduleCount) : '-'} />
+              <StatCard label="지출" value={formatWonShort(collection.visibleExpense)} />
+              <StatCard label="사진" value={String(collection.photoCount)} />
+              <StatCard label="글" value={summary ? String(summary.diaryCount) : '-'} />
             </View>
+            <Text style={[styles.noteLine, { color: theme.textSecondary }]}>ⓘ 내가 볼 수 있는 지출만 합산돼요.</Text>
+
+            <DetailTabs tabs={allTabs} value={tab} onChange={setTab} style={styles.tabsMargin} />
+
+            {tab === 'COMMENTS' ? (
+              // [UX-9 §2.4, X3] 커버·통계·탭 줄은 그대로 보인다(탭 전환으로 화면이 튀지 않게).
+              <>
+                <CommentList targetType="EVENT" targetId={collection.id} onEdit={setEditingComment} />
+                <Text style={[styles.noteLine, { color: theme.textSecondary }]}>
+                  거래·일정·글에 남긴 코멘트는 각 항목에서 볼 수 있어요. 타임라인의 💬 배지를 누르세요.
+                </Text>
+              </>
+            ) : (
+              <>
+                {timelineQ.isLoading ? (
+                  <ActivityIndicator style={styles.timelineLoading} />
+                ) : days.length === 0 ? (
+                  <View style={styles.emptyTimeline}>
+                    <Text style={{ color: theme.textSecondary, fontSize: 14, textAlign: 'center' }}>아직 연결된 기록이 없어요.</Text>
+                    {collection.startedAt && (
+                      <Button label="기록 가져오기" variant="outline" size="sm" onPress={() => setImportOpen(true)} style={styles.emptyImportBtn} />
+                    )}
+                  </View>
+                ) : (
+                  <EventTimeline
+                    days={days}
+                    filter={tab}
+                    onOpenItem={openItem}
+                    onOpenComments={(item) => openItem(item, { tab: 'comments' })}
+                    transactionMeta={transactionMeta}
+                  />
+                )}
+
+                {tab === 'PHOTO' && hiddenPhotoCount > 0 && (
+                  <Text style={[styles.noteLine, { color: theme.textSecondary }]}>촬영 시각이 없는 사진 {hiddenPhotoCount}장은 여기에 보이지 않아요.</Text>
+                )}
+
+                {/* [UX-9 W9] 이벤트 코멘트 탭에서는 이 버튼을 숨긴다 — 여기는 그 외 탭이라 그대로 보인다. */}
+                <Button label="＋ 이 이벤트에 추가" onPress={() => openForCollection(collection.id)} style={styles.addButton} />
+              </>
+            )}
+          </ScrollView>
+
+          {tab === 'COMMENTS' && (
+            <CommentComposer
+              targetType="EVENT"
+              targetId={collection.id}
+              mentionable={mentionableQ.data ?? []}
+              editingComment={editingComment}
+              onCancelEdit={() => setEditingComment(null)}
+              onSent={() => {
+                setEditingComment(null);
+                requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+              }}
+            />
           )}
-
-          <View style={styles.statRow}>
-            <StatCard label="일정" value={summary ? String(summary.scheduleCount) : '-'} />
-            <StatCard label="지출" value={formatWonShort(collection.visibleExpense)} />
-            <StatCard label="사진" value={String(collection.photoCount)} />
-            <StatCard label="글" value={summary ? String(summary.diaryCount) : '-'} />
-          </View>
-          <Text style={[styles.noteLine, { color: theme.textSecondary }]}>ⓘ 내가 볼 수 있는 지출만 합산돼요.</Text>
-
-          <View style={[styles.tabs, { borderBottomColor: theme.grid }]}>
-            {TABS.map((t) => {
-              const active = tab === t.value;
-              return (
-                <Pressable key={t.value} onPress={() => setTab(t.value)} style={styles.tabItem}>
-                  <Text
-                    style={[
-                      styles.tabLabel,
-                      { color: active ? theme.text : theme.textSecondary, fontWeight: active ? '700' : '400' },
-                      active && { borderBottomColor: theme.primary, borderBottomWidth: 2 },
-                    ]}>
-                    {t.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {timelineQ.isLoading ? (
-            <ActivityIndicator style={styles.timelineLoading} />
-          ) : days.length === 0 ? (
-            <View style={styles.emptyTimeline}>
-              <Text style={{ color: theme.textSecondary, fontSize: 14, textAlign: 'center' }}>아직 연결된 기록이 없어요.</Text>
-              {collection.startedAt && (
-                <Button label="기록 가져오기" variant="outline" size="sm" onPress={() => setImportOpen(true)} style={styles.emptyImportBtn} />
-              )}
-            </View>
-          ) : (
-            <EventTimeline days={days} filter={tab} onOpenItem={openItem} transactionMeta={transactionMeta} />
-          )}
-
-          {tab === 'PHOTO' && hiddenPhotoCount > 0 && (
-            <Text style={[styles.noteLine, { color: theme.textSecondary }]}>촬영 시각이 없는 사진 {hiddenPhotoCount}장은 여기에 보이지 않아요.</Text>
-          )}
-
-          <Button label="＋ 이 이벤트에 추가" onPress={() => openForCollection(collection.id)} style={styles.addButton} />
-        </ScrollView>
+        </KeyboardAvoidingView>
 
         <BottomSheetModal visible={menuOpen} onClose={() => setMenuOpen(false)} title="이벤트">
           <ListRow
@@ -257,6 +298,7 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
 );
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 60 },
   container: { padding: Spacing.three, gap: Spacing.two },
   title: { fontSize: 24, fontWeight: '700', marginTop: Spacing.two },
@@ -268,9 +310,7 @@ const styles = StyleSheet.create({
   statLabel: { fontSize: 11 },
   statValue: { fontSize: 16, fontWeight: '700' },
   noteLine: { fontSize: 12, marginTop: 6 },
-  tabs: { flexDirection: 'row', gap: 18, marginTop: Spacing.three, borderBottomWidth: 1 },
-  tabItem: { paddingVertical: 8 },
-  tabLabel: { fontSize: 14 },
+  tabsMargin: { marginTop: Spacing.three },
   timelineLoading: { marginTop: Spacing.four },
   emptyTimeline: { alignItems: 'center', paddingVertical: Spacing.four, gap: Spacing.two },
   emptyImportBtn: { marginTop: Spacing.one },

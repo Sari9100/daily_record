@@ -21,3 +21,4 @@ export { Toggle } from './Toggle';
 export { Banner, type BannerVariant } from './Banner';
 export { ErrorState } from './ErrorState';
 export { OfflineBanner } from './OfflineBanner';
+export { DetailTabs, type DetailTabOption } from './DetailTabs';

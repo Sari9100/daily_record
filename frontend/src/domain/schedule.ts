@@ -21,6 +21,8 @@ export type Schedule = {
   participants: number[];
   collectionId: number | null;
   syncStatus: SyncStatus | null;
+  /** [S8, UX-9] 단건 조회에만 있다(저장 응답은 null/0 — 쓰지 않는다). */
+  commentCount?: number | null;
 };
 
 /** 일정 생성/수정 요청. 이원화: allDay=true→startDate(필수)/endDate, false→startedAt(필수)/endedAt. */

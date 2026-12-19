@@ -1985,3 +1985,51 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
 - `npx tsc --noEmit`(mcp): 클린.
 - `npx tsx scripts/time-check.ts`: **33건 전부 통과**(기존 26건 + 신규 7건).
 - 완료 조건(tsc 클린 + 전부 통과) 충족.
+
+## 28. UX-9 완료 (2026-12-20, 코멘트 화면 — 프론트만)
+
+> 근거: `architecture/41_execution_spec_ux9_comments.md`. 기준 HEAD `8e379a9`(origin/main 동일).
+> 백엔드는 S8(`06dc6a8`)에서 끝났다 — 이번은 프론트엔드만. 목업: `개선 검토/mockup/index.html`
+> D6·E2·E4, `desktop.html` G1·G2, `style.css` `.tabs`/`.cm`/`.composer`/`.mention-pop`/`.cmt-badge`.
+
+**무엇을 만들었나:**
+- **공용 부품(W1)**: `api/comment.ts`(`useComments`·`useCommentMentionable`·create/update/delete 뮤테이션,
+  무효화는 W15 대상별 목록 그대로), `domain/comment.ts`, `lib/comment.ts`(`mentionQueryAt`·
+  `applyMention`·`activeMentionIds`·`splitMentions`·`commentTimeLabel` — 5개 모두 순수 함수, 새 패키지
+  없음), `components/comment/{CommentThread,CommentList,CommentItem,CommentComposer,MentionPopover}.tsx`,
+  `components/ui/DetailTabs.tsx`(이벤트 상세의 기존 탭 모양을 그대로 뽑음 — `EventDetailBody`도 이걸
+  쓰도록 바꿔 모양이 하나로 합쳐짐), `components/ledger/TransactionSummaryCard.tsx`(기존 읽기 전용 요약
+  카드를 추출 — 읽기 전용 화면과 코멘트 탭이 같이 씀, 모양 불변).
+- **탭(W2·W5)**: 거래(`TransactionDetailBody`)·일정(`app/schedule/[id].tsx`)·기록(`app/diary/[id].tsx`,
+  보기 모드만)·이벤트(`EventDetailBody`) 상세에 `DetailTabs`. `tab=comments` 라우트 파라미터로 4개
+  라우트 모두 코멘트 탭으로 바로 연다. 상세 탭 내용(특히 거래/일정/기록의 수정 폼)은 탭을 바꿔도
+  마운트를 유지한 채 `display:none`으로 숨긴다 — 입력 중이던 내용이 탭 전환으로 날아가지 않게.
+  마스킹 거래는 그대로 탭 바 없이 안내 문구만(W4).
+- **멘션·입력창(W7~W14)**: `CommentComposer`가 `@` 입력 감지→멘션 팝업→선택 반영→전송 시
+  `activeMentionIds`로 깨진 멘션 제거까지 전담. 웹 Enter=전송/Shift+Enter=줄바꿈(W12), 실패 시 입력
+  복원 + W14 토스트 매핑(422 `COMMENT_RATE_LIMITED`/`MENTION_NOT_ALLOWED`, 404, 기타).
+- **배지·알림·설정(W16~W20)**: `TxRow`·`EventTimeline`·`EventCard`·`EventMiniCard`에 `💬 n`(`EventTimeline`
+  배지만 탭 가능 — `tab=comments`로 직행, 그 외는 그대로 첫 탭). `domain/notification.ts`에
+  `COMMENT_ADDED`·`COMMENT_MENTION`·`targetType`·`targetId` 추가, `NotificationList.go()`에 새 분기를
+  **맨 앞에 추가**(기존 6종 분기는 바이트 단위로 그대로 — diff로 확인). 설정에 "코멘트 알림" 토글 1줄,
+  `useUpdateNotificationSettings` 호출마다 `notifyComments`를 항상 동봉.
+
+**임의로 정한 것(스펙 §7 X1~X5 외, 분석 세션 보고용):**
+- **거래 코멘트 탭 머리글에 "볼 수 있는 사람" 줄을 넣지 않음** — W3 문장이 요약 카드가 담는 정보로
+  "볼 수 있는 사람"을 나열하지만, 그걸 카드 안에 다시 넣으면 "읽기 전용 화면 모양 그대로"(W3 명시)가
+  깨진다. 목업 D6의 코멘트 탭 카드도 이 줄이 없어, 기존 박스를 그대로 뽑는 쪽을 택했다.
+- **멘션 팝업의 "선택 강조 줄"을 누르기/호버 상태로만 구현** — 웹 화살표키 탐색은 스펙상 선택
+  사항(W11)이라 만들지 않았고, 대신 `Pressable`의 `pressed` 상태에 `primarySurface` 배경을 줘 목업의
+  강조 느낌만 재현했다.
+- **알림 링크 문구를 "코멘트 보기 ›"로(화살표 포함)** — 스펙 표의 "코멘트 보기"는 문구 자체이고, 같은
+  목록의 다른 5종 링크가 전부 끝에 " ›"를 붙이는 기존 관례(`linkLabel`)를 따라 맞췄다.
+- **이벤트 코멘트 탭의 "맨 아래로 스크롤"을 바깥 페이지 ScrollView 기준으로** — X3(커버·통계 유지)
+  때문에 코멘트 목록만 따로 스크롤 컨테이너를 두지 않고, 코멘트 탭일 때 페이지 전체를 `CommentThread`
+  대신 `CommentList`+`CommentComposer`로 직접 구성(스펙 §2.4가 허용한 대안)해 그 바깥 ScrollView를
+  그대로 썼다.
+
+**검증:**
+- `cd frontend && npx tsc --noEmit`: 클린(Expo 서버·린트는 돌리지 않음, 스펙 지시대로).
+- §4-2 자가 확인 ①~⑥: 금지 파일 diff 0(상시 제외 3종 외), `commentCount`는 4종 도메인 타입 + 배지·탭
+  라벨에서만(일정·기록은 단건 조회 값만), 기존 알림 6종 `go()` 분기 diff 무변화, `mentionPersonIds`는
+  `activeMentionIds` 경로로만 구성, 마스킹 거래는 탭 바 없음, 설정 PUT은 항상 `notifyComments` 동봉.

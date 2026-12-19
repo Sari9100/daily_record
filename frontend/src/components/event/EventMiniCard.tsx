@@ -31,6 +31,7 @@ export function EventMiniCard({ collection, onPress }: { collection: Collection;
         )}
         <Text style={[styles.line, { color: theme.textSecondary }]} numberOfLines={1}>
           {`₩${formatWon(collection.visibleExpense)} · 사진 ${collection.photoCount}`}
+          {collection.commentCount > 0 ? ` · 💬 ${collection.commentCount}` : ''}
         </Text>
       </View>
     </Pressable>

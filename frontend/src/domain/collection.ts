@@ -18,6 +18,8 @@ export type Collection = {
   visibleExpense: number;
   /** [R-b V5] 단건/목록 집계 사진 수(카드·숫자카드와 같은 출처). */
   photoCount: number;
+  /** [S8, UX-9] 이 이벤트 자체에 달린 코멘트 수. */
+  commentCount: number;
 };
 
 export type CollectionCreate = {

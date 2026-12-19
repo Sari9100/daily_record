@@ -36,6 +36,8 @@ export type Transaction = {
   editRole: 'AUTHOR' | 'OWNER' | null;
   /** [S6] updated_by가 있고 created_by와 다르면 그 값(작성자가 아닌 사람이 마지막으로 고침), 아니면 null. */
   modifiedBy: number | null;
+  /** [S8, UX-9] 코멘트 수. 마스킹 행은 null. */
+  commentCount: number | null;
 };
 
 // ---- [S6, architecture/36] 변경 이력·복원 ----

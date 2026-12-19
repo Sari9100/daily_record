@@ -32,6 +32,9 @@ function linkLabel(type: NotificationType): string {
       return '변경 내역 ›';
     case 'GRANT_CHANGED':
       return '계좌 보기 ›';
+    case 'COMMENT_ADDED':
+    case 'COMMENT_MENTION':
+      return '코멘트 보기 ›';
   }
 }
 
@@ -68,7 +71,17 @@ export function NotificationList({ onNavigated, showLinks }: { onNavigated?: () 
   const items = useMemo(() => q.data?.pages.flat() ?? [], [q.data]);
   const groups = useMemo(() => groupByDay(items), [items]);
 
+  // [UX-9 W18] 코멘트 알림 2종 — targetId가 없으면 이동하지 않고 읽음만(호출부가 이미 markRead 처리).
+  // 기존 6종의 분기(아래)는 그대로 둔다.
   const go = (n: AppNotification) => {
+    if (n.type === 'COMMENT_ADDED' || n.type === 'COMMENT_MENTION') {
+      if (n.targetId == null || n.targetType == null) return;
+      if (n.targetType === 'TRANSACTION') router.push({ pathname: '/transaction/[id]', params: { id: n.targetId, tab: 'comments' } });
+      else if (n.targetType === 'SCHEDULE') router.push({ pathname: '/schedule/[id]', params: { id: n.targetId, tab: 'comments' } });
+      else if (n.targetType === 'DIARY') router.push({ pathname: '/diary/[id]', params: { id: n.targetId, tab: 'comments' } });
+      else router.push({ pathname: '/collection/[id]', params: { id: n.targetId, tab: 'comments' } });
+      return;
+    }
     if (n.type === 'TX_EDITED_BY_OWNER' || n.type === 'TX_DELETED_BY_OWNER') {
       router.push('/ledger-history' as never);
     } else if (n.type === 'LIMIT_NEAR' || n.type === 'LIMIT_EXCEEDED' || n.type === 'GRANT_CHANGED') {

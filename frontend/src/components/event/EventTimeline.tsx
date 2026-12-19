@@ -81,12 +81,24 @@ function amountStyle(meta: TransactionMeta | undefined, theme: ReturnType<typeof
   return { prefix: '', color: theme.textSecondary };
 }
 
-function ItemRow({ item, onPress, transactionMeta }: { item: TimelineItem; onPress: () => void; transactionMeta: Map<number, TransactionMeta> }) {
+function ItemRow({
+  item,
+  onPress,
+  onOpenComments,
+  transactionMeta,
+}: {
+  item: TimelineItem;
+  onPress: () => void;
+  /** [UX-9 W17] PHOTO는 이 행에 오지 않으므로 항상 호출 가능. */
+  onOpenComments?: () => void;
+  transactionMeta: Map<number, TransactionMeta>;
+}) {
   const theme = useTheme();
   const pressable = item.type !== 'PHOTO';
   const diaryPhotoUrls = item.type === 'DIARY' ? (item.photos ?? []).map((p) => p.url) : [];
   const meta = item.type === 'TRANSACTION' ? transactionMeta.get(item.id) : undefined;
   const amount = item.type === 'TRANSACTION' && item.amount != null ? amountStyle(meta, theme) : null;
+  const commentCount = item.commentCount ?? 0;
 
   const title =
     item.type === 'DIARY'
@@ -108,6 +120,12 @@ function ItemRow({ item, onPress, transactionMeta }: { item: TimelineItem; onPre
           </Text>
           {(item.type === 'TRANSACTION' || item.type === 'DIARY') && item.createdBy != null && (
             <MemberAvatar personId={item.createdBy} size="sm" />
+          )}
+          {/* [UX-9 W17] 배지를 누르면 그 항목의 코멘트 탭, 행 나머지는 첫 탭(기존 동작). */}
+          {commentCount > 0 && onOpenComments && (
+            <Pressable onPress={onOpenComments} hitSlop={6}>
+              <Text style={[styles.commentBadge, { color: theme.textSecondary }]}>💬 {commentCount}</Text>
+            </Pressable>
           )}
         </View>
         {diaryPhotoUrls.length > 0 && <PhotoThumbs urls={diaryPhotoUrls} />}
@@ -147,11 +165,14 @@ export function EventTimeline({
   days,
   filter,
   onOpenItem,
+  onOpenComments,
   transactionMeta,
 }: {
   days: TimelineDay[];
   filter: EventTimelineFilter;
   onOpenItem: (item: TimelineItem) => void;
+  /** [UX-9 W17] 💬 n 배지를 눌렀을 때 — PHOTO는 배지가 없어 호출되지 않는다. */
+  onOpenComments?: (item: TimelineItem) => void;
   /** [B1] id → 거래유형·제목 보강(§2.3 EventDetailBody가 `useTransactions`로 만든다). */
   transactionMeta: Map<number, TransactionMeta>;
 }) {
@@ -173,6 +194,7 @@ export function EventTimeline({
                 key={`${row.item.type}-${row.item.id}`}
                 item={row.item}
                 onPress={() => onOpenItem(row.item)}
+                onOpenComments={onOpenComments ? () => onOpenComments(row.item) : undefined}
                 transactionMeta={transactionMeta}
               />
             ),
@@ -191,6 +213,7 @@ const styles = StyleSheet.create({
   grow: { flex: 1, minWidth: 0, gap: 4 },
   titleLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   title: { flex: 1, fontSize: 15 },
+  commentBadge: { fontSize: 12 },
   amount: { fontSize: 14, fontWeight: '700' },
   photoRow: { flexDirection: 'row', gap: 6 },
   photoThumb: { width: 44, height: 44, borderRadius: Radius.sm },
