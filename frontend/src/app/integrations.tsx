@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
@@ -64,6 +64,10 @@ export default function IntegrationsScreen() {
           개인 구글 계정을 연결하면 구글 일정이 앱으로 들어오고(동기화), 앱에서 만든 일정을 구글로 보낼 수
           있습니다(전송). 연결은 한 번만 하면 됩니다.
         </Text>
+        {/* [N-A A5] 연결 후 브라우저에서 앱으로 자동 복귀를 아직 못 만든다(N-5) — 네이티브에서만 안내. */}
+        {Platform.OS !== 'web' && (
+          <Text style={[styles.help, { color: theme.textSecondary }]}>앱에서는 연결 후 직접 돌아와 주세요.</Text>
+        )}
 
         <Button label="구글 캘린더 연결" onPress={connect} disabled={busy} />
         <Button label="지금 동기화 (구글 → 우리)" variant="outline" onPress={sync} disabled={busy} />

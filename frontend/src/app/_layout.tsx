@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Platform, View } from 'react-native';
 import { Stack, useRouter, useSegments, usePathname } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -18,9 +18,12 @@ import { Toast } from '@/components/ui/Toast';
  * /standby 경로 판정은 window.location.pathname 을 직접 읽으므로, 경로가 실제로 target 과
  * 일치할 때까지 짧게 폴링한 뒤 저장한다(최대 20회 × 50ms = 1초, 실제로는 보통 한두 틱
  * 안에 갱신됨).
+ *
+ * [N-A A3, F4] 이 폴링은 웹 전용이다 — 네이티브는 `window`가 있어도(RN 전역) `window.location`이
+ * 없어 `TypeError`로 로그인 직후 멈췄다. `Platform.OS !== 'web'`이면 바로 저장한다.
  */
 function saveRefreshTokenAfterRouteSettles(target: string, refreshToken: string, attemptsLeft = 20): void {
-  if (typeof window === 'undefined') {
+  if (Platform.OS !== 'web' || typeof window === 'undefined' || !window.location) {
     void saveRefreshToken(refreshToken);
     return;
   }

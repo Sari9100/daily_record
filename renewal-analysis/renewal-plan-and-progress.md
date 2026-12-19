@@ -2033,3 +2033,76 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
 - §4-2 자가 확인 ①~⑥: 금지 파일 diff 0(상시 제외 3종 외), `commentCount`는 4종 도메인 타입 + 배지·탭
   라벨에서만(일정·기록은 단건 조회 값만), 기존 알림 6종 `go()` 분기 diff 무변화, `mentionPersonIds`는
   `activeMentionIds` 경로로만 구성, 마스킹 거래는 탭 바 없음, 설정 PUT은 항상 `notifyComments` 동봉.
+
+## 29. N-A 완료 (2026-12-20, Android 내부 APK 첫 빌드 — 프론트만)
+
+> 근거: `architecture/42_execution_spec_n_track_android_first.md` §3~§5. 기준 HEAD `1249c9a`
+> (UX-9까지 배포, origin/main 동일). 백엔드·MCP·compose는 바꾸지 않는다(A9).
+
+**무엇을 만들었나:**
+- **A1** — `frontend/app.json`에 `android.package`·`ios.bundleIdentifier` 모두 `com.saristock.familyos`,
+  `android.versionCode: 1`, `ios.buildNumber: "1"` 추가. `npx expo config --type public`으로 네 값 모두
+  확인(자가 확인 ②).
+- **A2** — `frontend/eas.json` 신규: `cli.appVersionSource: "local"`, `build.preview`
+  (`distribution: internal`, `android.buildType: apk`, `env.EXPO_PUBLIC_API_BASE_URL`=운영 도메인).
+  `build.production`은 만들지 않음(N-B 때). 비밀값 0건(자가 확인 ④).
+- **A3(F4 수정)** — `app/_layout.tsx`의 `saveRefreshTokenAfterRouteSettles` 진입 조건을
+  `Platform.OS !== 'web' || typeof window === 'undefined' || !window.location`으로 바꿔, 네이티브에서
+  로그인 직후 `window.location.pathname` 접근으로 멈추던 것(F4)을 고쳤다. 웹은 기존 폴링 분기 그대로.
+- **A4(§3.4 21개 파일 점검)** — 아래 표. 결론: **A3(F4) 외에는 이미 전부 `Platform.OS`로 막혀 있어
+  네이티브에서 `window`/`document`에 닿는 경로가 0이었다.** 전체 레포 재검색(`grep -rl
+  "window.|document.|navigator.|localStorage."`)으로도 이 6개 파일(`storage.ts`·`confirm.ts`·
+  `use-online.ts`·`prefs.ts`·`pickImage.ts`·`_layout.tsx`) 밖에서는 DOM 전역을 쓰지 않음을 확인 —
+  `createElement('input', ...)` 4개 파일(DatePill·TimeInput·DateInput·EventForm)도 전부
+  `Platform.OS === 'web'` 분기 안.
+
+  | 파일 | 네이티브 경로가 window/document에 닿는가 | 비고 |
+  |---|---|---|
+  | `lib/storage.ts` | 아니오 | `isStandbyRoute()`가 `window`를 읽지만 호출부(`saveRefreshToken` 등)가 이미 `Platform.OS==='web'`으로 감쌈 |
+  | `lib/confirm.ts` | 아니오 | `window.confirm`/`alert`는 web 분기 안에만 |
+  | `hooks/use-online.ts` | 아니오 | `Platform.OS!=='web'`이면 `navigator`/`window` 코드 전에 리턴 |
+  | `lib/prefs.ts` | 아니오 | `localStorage`는 web 분기 안, 네이티브는 메모리 변수 |
+  | `lib/pickImage.ts` | 아니오 | `Platform.OS!=='web'`이면 `document` 코드 전에 `null`/`[]` 리턴 |
+  | `app/_layout.tsx` | **고쳤음(F4)** | A3로 수정 — 이전엔 네이티브에서 `TypeError`로 로그인 직후 멈춤 |
+  | `lib/sse.ts` | 아니오 | window/document 참조 자체가 없음(`fetch`만) |
+  | `hooks/use-breakpoint.ts` | 아니오 | window/document 참조 없음, `Platform.OS!=='web'`이면 'mobile' 즉시 리턴 |
+  | `hooks/use-app-focus-refetch.ts` | 아니오 | window/document 참조 없음(AppState만), web이면 조기 리턴 |
+  | `components/standby/WidgetCarousel.tsx` | 아니오 | window/document 참조 없음(Animated/제스처만) |
+  | `components/ledger/DatePill.tsx` | 아니오 | `createElement('input')`은 `Platform.OS==='web'` 분기 안(WebDateInput) |
+  | `components/form/TimeInput.tsx` | 아니오 | 위와 동일 패턴 |
+  | `components/form/DateInput.tsx` | 아니오 | 위와 동일 패턴 |
+  | `components/event/EventForm.tsx` | 아니오 | `MiniDateField`도 동일 패턴, `pickImage` 호출 없음 |
+  | `components/event/EventCover.tsx` | 아니오 | window/document 참조 없음(`backgroundImage` 스타일 분기뿐) — `pickImage`도 호출하지 않음(스펙 A5 예시 "EventCover 등"과 달리 실제로는 사진 선택 기능이 없는 파일) |
+  | `components/diary/NewDiaryPhotos.tsx` | 아니오 | window/document 참조 없음. `Platform.OS!=='web'`이면 "＋ 사진" 칸 자체를 렌더하지 않음(안내 문장으로 대체) — `pickImagesWeb` 호출(`app/diary/new.tsx`의 `pickMore`)이 네이티브에서 아예 도달 불가 |
+  | `components/comment/CommentComposer.tsx` | 아니오 | window/document 참조 없음. 웹 전용 Enter-전송 분기만 `Platform.OS!=='web'`으로 스킵 |
+  | `components/QuickAddSheet.tsx` | 아니오 | "사진만" 타일(`pickImageWeb` 호출 지점)이 `Platform.OS==='web'`일 때만 타일 목록에 포함 — 네이티브에선 타일 자체가 없음 |
+  | `components/PhotoSection.tsx` | 아니오 | window/document 참조 없음. 네이티브면 추가 버튼 대신 안내 문장(`사진 추가는 앱에서 추후 지원`) |
+  | `app/assistant.tsx` | 아니오 | `Platform.OS!=='web'`이면 채팅 코드 전에 "웹에서만" `EmptyState`로 리턴(F6) |
+  | `api/photo.ts` | 아니오(해당 없음) | `uploadPhoto`가 `Platform.OS!=='web'`이면 즉시 에러 — 어차피 호출부(PhotoSection/QuickAddSheet)가 네이티브에서 호출 자체를 안 함 |
+
+- **A5(미지원 기능 안내)** — 실제 `pickImageWeb`/`pickImagesWeb` 호출부를 `grep`으로 다시 찾아보니
+  스펙이 예로 든 "PhotoSection, NewDiaryPhotos, EventCover 등"과 실제 호출부가 달랐다(§29-2 참고).
+  코드를 다시 보니 **PhotoSection·NewDiaryPhotos·QuickAddSheet 세 곳 모두 이미 네이티브에서 그 버튼
+  자체를 렌더하지 않는다**(눌러도 아무 일 없는 버튼이 아니라, 버튼이 애초에 없다) — A5가 막으려는
+  "조용히 아무 일도 안 하는 버튼"이 이미 존재하지 않아 추가 수정이 필요 없었다. 실제로 손을 댄 곳은
+  `app/integrations.tsx` 하나 — 네이티브에서만 "앱에서는 연결 후 직접 돌아와 주세요." 한 줄을 추가(구글
+  캘린더 연결 버튼 자체의 `Linking.openURL` 동작은 그대로). 비서 채팅(F6)·StandBy(안내 불요, 스펙 명시)는
+  기존 그대로.
+- **A6·A9(불변 확인)** — 모든 분기는 `Platform.OS`. 웹 화면 모양·동작 변경 없음(diff로 확인 — 웹 전용
+  코드 경로는 손대지 않았다). `backend/**`·`mcp/**`·compose·`package.json` diff 0.
+
+**임의로 정한 것(§29-2):**
+- **PhotoSection·NewDiaryPhotos·QuickAddSheet에 A5 토스트를 추가하지 않음** — 스펙 F5/A5는 "버튼을
+  눌러도 아무 일이 없다"는 전제였지만, 지금 코드는 이미 네이티브에서 그 버튼 자체를 렌더하지 않는다
+  (추가 버튼 대신 안내 문장이거나, 타일 목록에서 아예 빠짐). 똑같은 내용의 토스트를 억지로 더하면
+  "버튼 보임 → 누름 → 토스트"라는, 지금보다 더 혼란스러운 흐름이 돼 오히려 퇴보라고 판단했다. 실제
+  "눌러도 아무 일 없는" 경로는 하나도 못 찾았다(A4 표 참고) — 찾았다면 거기엔 토스트를 추가했을 것이다.
+- **`EventCover.tsx`는 그대로 둠** — 스펙이 "pickImage 호출부" 예시로 들었지만 실제로는 사진 선택
+  기능이 전혀 없는 파일(그라데이션 커버만 그림). 코드와 스펙의 사실 관계가 다른 경우로 보고, 코드
+  쪽을 신뢰해 손대지 않았다.
+
+**검증:**
+- `cd frontend && npx tsc --noEmit`: 클린.
+- 자가 확인 ①~④: 금지 파일 diff 0(상시 제외 3종 외), `expo config --type public`에 4개 식별자 필드
+  모두 노출, A4 표에서 네이티브가 window/document에 닿는 곳 0(F4만 고쳐서 0으로 만듦), `eas.json`
+  비밀값 0.

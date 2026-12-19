@@ -8,9 +8,13 @@
     "scheme": "familyos",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.saristock.familyos",
+      "buildNumber": "1"
     },
     "android": {
+      "package": "com.saristock.familyos",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

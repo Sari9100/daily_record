@@ -69,6 +69,26 @@ docker compose up -d family-os-api family-os-web
 4. 사용자 확인(텔레그램 "오늘 지출 알려줘", 다음날 08:00 알림, 앱 채팅 ledger_lookup/ledger_search,
    StandBy 미연결 안내, `docker ps`에 sender 컨테이너 없음 등).
 
+## 앱 빌드 — Android 내부 APK (N-A, architecture/42)
+- 앱 식별자: `android.package`/`ios.bundleIdentifier` 모두 `com.saristock.familyos`(`frontend/app.json`).
+  **첫 설치 뒤에는 바꾸기 어려우므로 임의로 바꾸지 않는다.**
+- 빌드 도구는 EAS 클라우드(로컬에 Android SDK 불필요). 전역 설치·`package.json` 의존성 추가 없이
+  그때그때 `npx eas-cli@latest`로 실행한다.
+- `frontend/eas.json`(`preview` 프로필): `distribution: internal`, `android.buildType: apk`,
+  `env.EXPO_PUBLIC_API_BASE_URL`은 운영 도메인(`https://ledger.saristock.com/api/v1`) — 비밀값은
+  넣지 않는다(API 주소는 공개 값).
+- 순서:
+  1. `expo.dev`에서 무료 계정 생성 → 로컬 터미널에서 `cd frontend && npx eas-cli@latest login`
+  2. `npx eas-cli@latest build -p android --profile preview`
+  3. 처음 실행하면 EAS 프로젝트 연결(`eas init`)을 묻는다 — 수락하면 `app.json`에
+     `extra.eas.projectId`가 추가된다. 이 변경은 별도 커밋(`chore: N-A EAS 프로젝트 연결`)으로 남긴다.
+  4. Android 서명 키는 EAS가 만들어 보관하도록 둔다(직접 관리하지 않는다).
+  5. 빌드가 끝나면 EAS가 주는 설치 링크(또는 QR)로 APK를 내려받는다. 휴대폰에서 "출처를 알 수 없는 앱
+     설치"를 허용해야 한다.
+- 운영 API 도메인이 Cloudflare Access 로그인 뒤에 있으면 앱(네이티브 WebView가 아닌 네이티브 HTTP
+  요청)이 막힐 수 있다 — 실기기 확인 시 함께 점검한다.
+- iOS(TestFlight, N-B)는 Apple Developer 가입 후 같은 `eas.json`을 재사용해 별도로 진행한다.
+
 ## 구성원별 직접 연결(C트랙, docs/10 §11)
 - `family-os-mcp` 포트는 `127.0.0.1:8088:3000`(호스트 전용 — LAN/Tailscale 노출 차단). Hermes는
   같은 호스트라 영향 없다.
