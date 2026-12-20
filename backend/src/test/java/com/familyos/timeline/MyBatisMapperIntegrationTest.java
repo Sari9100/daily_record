@@ -25,6 +25,8 @@ import com.familyos.person.entity.FamilyMembership;
 import com.familyos.person.entity.Person;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.FamilyRepository;
+import com.familyos.photo.entity.Photo;
+import com.familyos.photo.repository.PhotoRepository;
 import com.familyos.support.AbstractIntegrationTest;
 import com.familyos.timeline.dto.TimelineRow;
 import com.familyos.timeline.mapper.TimelineMapper;
@@ -36,6 +38,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 
@@ -74,6 +78,8 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     CollectionSummaryMapper collectionSummaryMapper;
     @Autowired
     com.familyos.ledger.mapper.TransactionQueryMapper queryMapper;
+    @Autowired
+    PhotoRepository photoRepository;
 
     @AfterEach
     void tearDown() {
@@ -226,5 +232,90 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
         assertThat(summary.totalExpense()).isEqualByComparingTo(expenseSumFromList);
         assertThat(summary.transactionCount()).isEqualTo(2); // TRANSFER 제외
         assertThat(timelineTxIds).isEqualTo(Set.copyOf(listIds));
+    }
+
+    // ---- HF-3(architecture/50): 촬영 시각 없는 사진은 올린 시각(created_at) 기준으로 타임라인에 나온다 ----
+
+    @Test
+    void 촬영시각없는_사진은_올린시각_기준으로_타임라인에_나오고_photoTakenAt은_null이다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족HF3a")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람1", null, null)).getId();
+        Long collectionId = collectionRepository.saveAndFlush(
+                new Collection(familyId, "이벤트", null, null, null)).getId();
+
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+        Photo photo = new Photo(familyId, null, "k-hf3-1", "o1.jpg", "h-hf3-1", null, null, null);
+        photo.changeCollection(collectionId);
+        photoRepository.saveAndFlush(photo);
+        Instant createdAt = photo.getCreatedAt().truncatedTo(ChronoUnit.MICROS);
+
+        List<TimelineRow> rows = timelineMapper.timeline(familyId, p, true, List.of(), List.of(), List.of(),
+                null, null, "+09:00", collectionId);
+
+        assertThat(rows).hasSize(1);
+        TimelineRow row = rows.get(0);
+        assertThat(row.type()).isEqualTo("PHOTO");
+        assertThat(row.id()).isEqualTo(photo.getId());
+        assertThat(row.photoTakenAt()).isNull(); // [P2] 촬영 시각을 모르므로 응답 takenAt 은 null 이어야 함
+        assertThat(row.sortInstant()).isEqualTo(createdAt); // [P1] coalesce 결과 = 올린 시각
+        assertThat(row.groupDate()).isEqualTo(createdAt.atZone(ZoneId.of("Asia/Seoul")).toLocalDate());
+    }
+
+    @Test
+    void 촬영시각있는_사진은_기존처럼_촬영시각_위치에_나오고_takenAt은_촬영시각이다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족HF3b")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람2", null, null)).getId();
+        Long collectionId = collectionRepository.saveAndFlush(
+                new Collection(familyId, "이벤트", null, null, null)).getId();
+        Instant takenAt = Instant.parse("2026-03-05T10:15:00Z");
+
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+        Photo photo = new Photo(familyId, null, "k-hf3-2", "o2.jpg", "h-hf3-2", takenAt, null, null);
+        photo.changeCollection(collectionId);
+        photoRepository.saveAndFlush(photo);
+
+        List<TimelineRow> rows = timelineMapper.timeline(familyId, p, true, List.of(), List.of(), List.of(),
+                null, null, "+09:00", collectionId);
+
+        assertThat(rows).hasSize(1);
+        TimelineRow row = rows.get(0);
+        assertThat(row.photoTakenAt()).isEqualTo(takenAt); // 회귀: 촬영 시각이 있으면 그대로 응답
+        assertThat(row.sortInstant()).isEqualTo(takenAt);
+        assertThat(row.groupDate()).isEqualTo(takenAt.atZone(ZoneId.of("Asia/Seoul")).toLocalDate());
+    }
+
+    @Test
+    void 타인의_단독사진은_촬영시각이_없어도_계속_안보인다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족HF3c")).getId();
+        Long me = personRepository.saveAndFlush(new Person("나", null, null)).getId();
+        Long other = personRepository.saveAndFlush(new Person("남", null, null)).getId();
+
+        FamilyContext.set(new AuthUser(other, 1L, familyId, FamilyRole.PARENT));
+        // diary_id null(단독) + taken_at null — P1 전에는 애초에 빠졌지만, 지금은 "권한"으로만 걸러져야 한다.
+        Photo othersPhoto = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-hf3-3", "o3.jpg", "h-hf3-3", null, null, null));
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+
+        FamilyContext.set(new AuthUser(me, 2L, familyId, FamilyRole.PARENT));
+        List<TimelineRow> rows = timelineMapper.timeline(familyId, me, true, List.of(), List.of(), List.of(),
+                today.minusDays(1), today.plusDays(1), "+09:00", null);
+
+        assertThat(rows).noneMatch(r -> "PHOTO".equals(r.type()) && r.id().equals(othersPhoto.getId()));
+    }
+
+    @Test
+    void findCandidates는_촬영시각없고_올린시각이_기간안이면_후보에_포함한다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족HF3d")).getId();
+        Long p = personRepository.saveAndFlush(new Person("나", null, null)).getId();
+
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+        Photo photo = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-hf3-4", "o4.jpg", "h-hf3-4", null, null, null));
+        Instant createdAt = photo.getCreatedAt();
+
+        List<Photo> candidates = photoRepository.findCandidates(
+                familyId, p, createdAt.minusSeconds(60), createdAt.plusSeconds(60));
+
+        assertThat(candidates).extracting(Photo::getId).contains(photo.getId());
     }
 }

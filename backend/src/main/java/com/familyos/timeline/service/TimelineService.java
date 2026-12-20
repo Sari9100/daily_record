@@ -129,7 +129,9 @@ public class TimelineService {
                                 Map<String, Integer> commentCounts) {
         String time = row.sortInstant() == null ? null : row.sortInstant().atZone(zone).format(HHMM);
         String thumbnailUrl = "PHOTO".equals(row.type()) ? signedPhotoUrl(row.id()) : null;
-        Instant takenAt = "PHOTO".equals(row.type()) ? row.sortInstant() : null;
+        // [HF-3 P2] sortInstant 는 표시·정렬용 coalesce(taken_at, created_at) — 응답 takenAt 은
+        // 실제 촬영 시각만 담는다(모르면 null, 올린 시각을 촬영 시각인 척 채우지 않는다).
+        Instant takenAt = "PHOTO".equals(row.type()) ? row.photoTakenAt() : null;
 
         Integer photoCount = null;
         List<PhotoThumb> photos = null;

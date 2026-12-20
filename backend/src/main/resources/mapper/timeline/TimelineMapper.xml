@@ -6,7 +6,10 @@
   통합 타임라인 — transaction/schedule/diary/photo 를 날짜축으로 병합.
   ★ 모든 서브쿼리 WHERE 에 family_id = #{familyId} 와 deleted_at IS NULL 직접 명시 (Hibernate 필터 미적용).
   ★ 도메인별 visibility 권한 조건을 WHERE 에 적용.
-  날짜 그룹 키: 일정=start_date 또는 started_at 로컬날짜 / 기록=recorded_on / 거래=occurred_at 로컬날짜 / 사진=taken_at 로컬날짜.
+  날짜 그룹 키: 일정=start_date 또는 started_at 로컬날짜 / 기록=recorded_on / 거래=occurred_at 로컬날짜 /
+  사진=coalesce(taken_at, created_at) 로컬날짜([HF-3 P1, architecture/50] 촬영 시각이 없으면 올린
+  시각 기준 — 그래서 촬영 시각 없는 사진도 더 이상 빠지지 않는다. 응답 takenAt 은 photo_taken_at 열로
+  따로 보내 실제 촬영 시각만 담는다, P2).
   정렬: 그룹(날짜) 내에서 시각 없는 항목(종일/DATE) 맨 위(type 우선순위 일정→기록→거래→사진), 그 아래 시각순.
   type_priority: SCHEDULE=1, DIARY=2, TRANSACTION=3, PHOTO=4.
 -->
@@ -20,7 +23,8 @@
             tl.sort_instant as sortInstant,
             tl.title       as title,
             tl.amount      as amount,
-            tl.created_by  as createdBy
+            tl.created_by  as createdBy,
+            tl.photo_taken_at as photoTakenAt
         from (
             <!-- ===== 일정 (visibility 4단계, SHARED_PERSONAL=작성자 또는 subject) ===== -->
             select
@@ -32,7 +36,8 @@
                 1 as type_priority,
                 s.title as title,
                 null as amount,
-                s.created_by as created_by
+                s.created_by as created_by,
+                null as photo_taken_at
             from schedule s
             where s.family_id = #{familyId}
               and s.deleted_at is null
@@ -59,7 +64,8 @@
                 2 as type_priority,
                 d.title as title,
                 null as amount,
-                d.created_by as created_by
+                d.created_by as created_by,
+                null as photo_taken_at
             from diary d
             where d.family_id = #{familyId}
               and d.deleted_at is null
@@ -86,7 +92,8 @@
                 3 as type_priority,
                 t.memo as title,
                 t.amount as amount,
-                t.created_by as created_by
+                t.created_by as created_by,
+                null as photo_taken_at
             from `transaction` t
             <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txAccountJoins"/>
             where <include refid="com.familyos.ledger.mapper.LedgerAccessFragments.txVisible"/>
@@ -94,21 +101,23 @@
 
             union all
 
-            <!-- ===== 사진 (권한은 연결 diary 의 visibility, standalone 은 작성자). taken_at 있어야 날짜축 배치 ===== -->
+            <!-- ===== 사진 (권한은 연결 diary 의 visibility, standalone 은 작성자). [HF-3 P1]
+                 촬영 시각이 없으면 올린 시각(created_at)으로 날짜축에 배치한다 — 더 이상 빠지지 않는다.
+                 photo_taken_at 은 실제 촬영 시각만(없으면 null, P2) — group_date/sort_instant 와는 별도 열. ===== -->
             select
                 'PHOTO' as type,
                 p.id as id,
-                date(convert_tz(p.taken_at, '+00:00', #{zoneOffset})) as group_date,
-                p.taken_at as sort_instant,
+                date(convert_tz(coalesce(p.taken_at, p.created_at), '+00:00', #{zoneOffset})) as group_date,
+                coalesce(p.taken_at, p.created_at) as sort_instant,
                 4 as type_priority,
                 null as title,
                 null as amount,
-                p.created_by as created_by
+                p.created_by as created_by,
+                p.taken_at as photo_taken_at
             from photo p
             left join diary d on d.id = p.diary_id and d.deleted_at is null
             where p.family_id = #{familyId}
               and p.deleted_at is null
-              and p.taken_at is not null
               <if test="collectionId != null">
               and (p.collection_id = #{collectionId} or (p.diary_id is not null and d.collection_id = #{collectionId}))
               </if>

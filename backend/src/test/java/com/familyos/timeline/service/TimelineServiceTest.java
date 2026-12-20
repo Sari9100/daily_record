@@ -86,9 +86,11 @@ class TimelineServiceTest {
 
         // 매퍼가 정렬해 반환한다고 가정: 종일 일정(시각없음) → 시각순(거래 11:30, 사진 13:00)
         List<TimelineRow> rows = List.of(
-                new TimelineRow("SCHEDULE", 3L, day, null, "종일행사", null, 1L),
-                new TimelineRow("TRANSACTION", 10L, day, Instant.parse("2026-06-19T02:30:00Z"), "마트", new BigDecimal("35000"), 1L),
-                new TimelineRow("PHOTO", 55L, day, Instant.parse("2026-06-19T04:00:00Z"), null, null, 1L));
+                new TimelineRow("SCHEDULE", 3L, day, null, "종일행사", null, 1L, null),
+                new TimelineRow("TRANSACTION", 10L, day, Instant.parse("2026-06-19T02:30:00Z"), "마트", new BigDecimal("35000"), 1L, null),
+                // [HF-3] photoTakenAt 이 sortInstant 와 같다 — "촬영 시각을 아는" 경우의 회귀 확인.
+                new TimelineRow("PHOTO", 55L, day, Instant.parse("2026-06-19T04:00:00Z"), null, null, 1L,
+                        Instant.parse("2026-06-19T04:00:00Z")));
         when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any())).thenReturn(rows);
 
         TimelineResponse res = service.timeline(day, null, null);
@@ -116,6 +118,27 @@ class TimelineServiceTest {
         assertThat(d.items().get(2).photos()).isNull();
     }
 
+    /** [HF-3 P2] 표시 시각(time)은 coalesce 결과(올린 시각)를 그대로 쓰지만, takenAt 은 photoTakenAt 한 곳만 본다. */
+    @Test
+    void PHOTO의_촬영시각을_모르면_takenAt은_null이고_표시시각은_올린시각이다() {
+        LocalDate day = LocalDate.parse("2026-06-19");
+        when(personRepository.findById(1L)).thenReturn(Optional.of(new Person("나", null, "Asia/Seoul")));
+        lenient().when(urlSigner.expiryEpochSecond()).thenReturn(1_000L);
+        lenient().when(urlSigner.sign(anyLong(), anyLong())).thenReturn("sig");
+
+        // sortInstant(=coalesce(taken_at, created_at), 표시·정렬용)는 있지만 photoTakenAt(실제 촬영 시각)은 모른다.
+        List<TimelineRow> rows = List.of(
+                new TimelineRow("PHOTO", 77L, day, Instant.parse("2026-06-19T06:00:00Z"), null, null, 1L, null));
+        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(rows);
+
+        TimelineResponse res = service.timeline(day, null, null);
+
+        TimelineResponse.TimelineItem item = res.days().getFirst().items().getFirst();
+        assertThat(item.time()).isEqualTo("15:00"); // 06:00Z → KST 15:00(올린 시각)
+        assertThat(item.takenAt()).isNull();          // 촬영 시각을 모르므로 거짓으로 채우지 않는다
+    }
+
     @Test
     void DIARY_행에_붙은_사진을_일괄로딩해_최대4장_정렬해_채운다() {
         LocalDate day = LocalDate.parse("2026-06-19");
@@ -124,8 +147,8 @@ class TimelineServiceTest {
         lenient().when(urlSigner.sign(anyLong(), anyLong())).thenReturn("sig");
 
         List<TimelineRow> rows = List.of(
-                new TimelineRow("DIARY", 100L, day, Instant.parse("2026-06-19T01:00:00Z"), "오늘 기록", null, 1L),
-                new TimelineRow("DIARY", 101L, day, Instant.parse("2026-06-19T05:00:00Z"), "사진 없는 기록", null, 1L));
+                new TimelineRow("DIARY", 100L, day, Instant.parse("2026-06-19T01:00:00Z"), "오늘 기록", null, 1L, null),
+                new TimelineRow("DIARY", 101L, day, Instant.parse("2026-06-19T05:00:00Z"), "사진 없는 기록", null, 1L, null));
 
         // 100번 기록에 사진 6장: takenAt null 2장(id 7, 9) + 서로 다른/같은 takenAt 조합으로 정렬 규칙을 모두 건드린다.
         List<Photo> photos100 = List.of(

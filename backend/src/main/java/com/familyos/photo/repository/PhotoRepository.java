@@ -42,10 +42,13 @@ public interface PhotoRepository extends JpaRepository<Photo, Long> {
     /**
      * [R-b §2.4, V6] 이벤트 가져오기 후보 — 내가 쓴 것만, 기록에 속하지 않고(diary_id is null) 아직
      * 이벤트에 안 연결된 것. {@code @SoftDelete}가 삭제된 행을 자동으로 거른다.
+     * [HF-3 P6, architecture/50] 기간 조건·정렬을 {@code coalesce(takenAt, createdAt)}로 바꿔
+     * 촬영 시각이 없는 사진도 올린 시각 기준으로 후보에 들어오게 한다(타임라인 P1과 같은 원칙).
      */
     @Query("select p from Photo p where p.familyId = :familyId and p.createdBy = :personId "
             + "and p.diaryId is null and p.collectionId is null "
-            + "and p.takenAt >= :from and p.takenAt < :to order by p.takenAt desc")
+            + "and coalesce(p.takenAt, p.createdAt) >= :from and coalesce(p.takenAt, p.createdAt) < :to "
+            + "order by coalesce(p.takenAt, p.createdAt) desc")
     List<Photo> findCandidates(@Param("familyId") Long familyId, @Param("personId") Long personId,
                                @Param("from") Instant from, @Param("to") Instant to);
 }

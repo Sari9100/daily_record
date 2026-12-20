@@ -143,9 +143,15 @@ function ItemRow({
   return <Pressable onPress={onPress}>{content}</Pressable>;
 }
 
+/** [HF-3 P3, architecture/50] 촬영 시각을 몰라 올린 시각 기준으로 놓인 사진. */
+function isUploadTimeFallback(item: TimelineItem): boolean {
+  return item.type === 'PHOTO' && item.takenAt == null;
+}
+
 function PhotoGroupRow({ items }: { items: TimelineItem[] }) {
   const theme = useTheme();
   const urls = items.map((i) => i.thumbnailUrl).filter((u): u is string => !!u);
+  const hasUploadTimeFallback = items.some(isUploadTimeFallback);
   return (
     <View style={styles.row}>
       <Text style={styles.time} />
@@ -155,6 +161,10 @@ function PhotoGroupRow({ items }: { items: TimelineItem[] }) {
       <View style={styles.grow}>
         <Text style={[styles.title, { color: theme.textSecondary }]}>사진 {items.length}장</Text>
         <PhotoThumbs urls={urls} />
+        {/* [P4] 묶음 안에 촬영 시각 없는 사진이 하나라도 있으면 한 줄 안내(기존 캡션 크기). */}
+        {hasUploadTimeFallback && (
+          <Text style={[styles.noteLine, { color: theme.textSecondary }]}>촬영 시각이 없는 사진은 올린 시각으로 놓았어요</Text>
+        )}
       </View>
     </View>
   );
@@ -217,4 +227,6 @@ const styles = StyleSheet.create({
   amount: { fontSize: 14, fontWeight: '700' },
   photoRow: { flexDirection: 'row', gap: 6 },
   photoThumb: { width: 44, height: 44, borderRadius: Radius.sm },
+  // [HF-3 P4] EventDetailBody.tsx의 noteLine과 같은 캡션 크기(12).
+  noteLine: { fontSize: 12 },
 });

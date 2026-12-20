@@ -124,6 +124,8 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
       .join(' · ');
 
     // X18: 사진 탭에서 단건 photoCount(= collection.photoCount) 가 보이는 PHOTO 항목 수보다 크면 안내.
+    // [HF-3 P5, architecture/50] 촬영 시각 없는 사진도 이제 보이므로(올린 시각 기준), 이 차이는
+    // 권한(다른 사람의 단독 사진 등) 때문에 안 보이는 사진만 남는다 — 계산은 그대로, 문구만 바꾼다.
     const visiblePhotoCount = days.reduce((sum, d) => sum + d.items.filter((i) => i.type === 'PHOTO').length, 0);
     const hiddenPhotoCount = Math.max(0, collection.photoCount - visiblePhotoCount);
 
@@ -222,7 +224,7 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
                 )}
 
                 {tab === 'PHOTO' && hiddenPhotoCount > 0 && (
-                  <Text style={[styles.noteLine, { color: theme.textSecondary }]}>촬영 시각이 없는 사진 {hiddenPhotoCount}장은 여기에 보이지 않아요.</Text>
+                  <Text style={[styles.noteLine, { color: theme.textSecondary }]}>여기에 보이지 않는 사진이 {hiddenPhotoCount}장 있어요.</Text>
                 )}
 
                 {/* [UX-9 W9] 이벤트 코멘트 탭에서는 이 버튼을 숨긴다 — 여기는 그 외 탭이라 그대로 보인다. */}
