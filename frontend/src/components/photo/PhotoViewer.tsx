@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { FlatList, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, Image } from 'react-native';
-import type { NativeSyntheticEvent, NativeScrollEvent } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FlatList, Modal, Platform, Pressable, StyleSheet, Text, View, Image } from 'react-native';
+import type { LayoutChangeEvent, NativeSyntheticEvent, NativeScrollEvent } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,9 +27,17 @@ function takenAtLabel(takenAt: string | null | undefined): string {
  */
 export function PhotoViewer() {
   const { visible, photos, index, context, setIndex, close } = usePhotoViewerStore();
-  const { width } = useWindowDimensions();
   const listRef = useRef<FlatList<ViewerPhoto>>(null);
   const router = useRouter();
+  // [F2, problems/47] 가로 FlatList의 교차축(세로) 크기는 react-native-web에서 저절로 정해지지
+  // 않는다 — `height: '100%'`가 0/auto로 계산돼 검은 화면만 보이는 원인. onLayout으로 이 영역의
+  // 실제 width/height를 재서 페이지·이미지에 숫자로 넘긴다. 재기 전에는 목록을 그리지 않는다.
+  const [listSize, setListSize] = useState<{ width: number; height: number } | null>(null);
+
+  const onListLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    setListSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+  }, []);
 
   const goTo = useCallback(
     (next: number) => {
@@ -59,7 +67,8 @@ export function PhotoViewer() {
   const current = photos[index];
 
   const onMomentumScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const newIndex = Math.round(e.nativeEvent.contentOffset.x / width);
+    if (!listSize) return;
+    const newIndex = Math.round(e.nativeEvent.contentOffset.x / listSize.width);
     if (newIndex !== index) setIndex(newIndex);
   };
 
@@ -69,8 +78,9 @@ export function PhotoViewer() {
   };
 
   return (
+    // [F2] 배경을 눌러도 닫히지 않는다 — 닫기는 ×·Esc·onRequestClose(안드로이드 뒤로 가기)로만.
     <Modal visible transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
-      <Pressable style={styles.backdrop} onPress={close}>
+      <View style={styles.backdrop}>
         <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
           <View style={styles.header}>
             <Pressable accessibilityRole="button" accessibilityLabel="닫기" hitSlop={10} onPress={close}>
@@ -82,23 +92,30 @@ export function PhotoViewer() {
             <View style={styles.headerSpacer} />
           </View>
 
-          <FlatList
-            ref={listRef}
-            style={styles.list}
-            data={photos}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            keyExtractor={(p) => String(p.id)}
-            initialScrollIndex={index}
-            getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
-            onMomentumScrollEnd={onMomentumScrollEnd}
-            renderItem={({ item }) => (
-              <View style={[styles.page, { width }]}>
-                <Image source={{ uri: mediaUrl(item.url) }} style={styles.image} resizeMode="contain" />
-              </View>
+          <View style={styles.list} onLayout={onListLayout}>
+            {listSize && (
+              <FlatList
+                ref={listRef}
+                data={photos}
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                keyExtractor={(p) => String(p.id)}
+                initialScrollIndex={index}
+                getItemLayout={(_, i) => ({ length: listSize.width, offset: listSize.width * i, index: i })}
+                onMomentumScrollEnd={onMomentumScrollEnd}
+                renderItem={({ item }) => (
+                  <View style={[styles.page, { width: listSize.width, height: listSize.height }]}>
+                    <Image
+                      source={{ uri: mediaUrl(item.url) }}
+                      style={{ width: listSize.width, height: listSize.height }}
+                      resizeMode="contain"
+                    />
+                  </View>
+                )}
+              />
             )}
-          />
+          </View>
 
           {Platform.OS === 'web' && photos.length > 1 && (
             <>
@@ -133,7 +150,7 @@ export function PhotoViewer() {
             )}
           </View>
         </SafeAreaView>
-      </Pressable>
+      </View>
     </Modal>
   );
 }
@@ -187,8 +204,7 @@ const styles = StyleSheet.create({
   headerSpacer: { width: 28 },
   counter: { color: '#fff', fontSize: 14, fontWeight: '600' },
   list: { flex: 1 },
-  page: { height: '100%', alignItems: 'center', justifyContent: 'center' },
-  image: { width: '100%', height: '100%' },
+  page: { alignItems: 'center', justifyContent: 'center' },
   navBtn: {
     position: 'absolute',
     top: '50%',
