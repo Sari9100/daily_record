@@ -53,6 +53,7 @@ public class MeSettingsController {
     public ApiResponse<PersonSettingResponse> updateNotificationSettings(
             @Valid @RequestBody UpdateNotificationSettingRequest request) {
         return ApiResponse.ok(settingService.updateNotificationSettings(
-                request.notifySharedSpend(), request.notifyMinAmount(), request.notifyComments()));
+                request.notifySharedSpend(), request.notifyMinAmount(), request.notifyComments(),
+                request.notifyDailyBrief()));
     }
 }

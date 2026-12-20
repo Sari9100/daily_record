@@ -17,6 +17,7 @@ public record PersonSettingResponse(
         StatsBasis statsDefaultBasis,
         boolean notifySharedSpend,
         @Nullable Long notifyMinAmount,
-        boolean notifyComments
+        boolean notifyComments,
+        boolean notifyDailyBrief
 ) {
 }

@@ -62,6 +62,10 @@ public class Notification {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    /** [N-4a P2·P6] 발송기가 보낸 시각(최대 1회) — null이면 아직 안 보냄. V15 배포 시 기존 행은 전부 채워진다. */
+    @Column(name = "pushed_at")
+    private @Nullable Instant pushedAt;
+
     @Column(name = "deleted_at")
     private @Nullable Instant deletedAt;
 
@@ -124,6 +128,15 @@ public class Notification {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public @Nullable Instant getPushedAt() {
+        return pushedAt;
+    }
+
+    /** [N-4a P6] 디스패처가 보내기 전에 먼저 호출 — 전송 성패와 무관하게 최대 1회만 전달. */
+    public void markPushed(Instant when) {
+        this.pushedAt = when;
     }
 
     public boolean isRead() {

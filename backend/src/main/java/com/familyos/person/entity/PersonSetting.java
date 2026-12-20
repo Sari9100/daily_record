@@ -8,6 +8,8 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 import org.jspecify.annotations.Nullable;
 
+import java.time.LocalDate;
+
 /**
  * 개인별 표시 설정. family_id 없음.
  * lazy 생성 — 행이 없으면 기본값(FULL/화면별 CALENDAR, shareLedgerWithParents=true, memberColor=null)으로
@@ -61,6 +63,14 @@ public class PersonSetting extends BaseEntity {
     /** [S8, V14] 코멘트 알림(COMMENT_ADDED) 수신 여부. 기본 켜짐(DB 디폴트 1). 멘션(COMMENT_MENTION)은 이 설정과 무관(K9, 끌 수 없음). */
     @Column(name = "notify_comments", nullable = false)
     private boolean notifyComments = true;
+
+    /** [N-4a P3] 아침 8시 오늘 일정 푸시 수신 여부. 기본 켜짐(DB 디폴트 1). */
+    @Column(name = "notify_daily_brief", nullable = false)
+    private boolean notifyDailyBrief = true;
+
+    /** [N-4a P3·P9] 오늘 일정 푸시를 마지막으로 보낸(또는 보낼 일정이 없어 건너뛴) 날짜 — 하루 중복 방지. */
+    @Column(name = "daily_brief_sent_on")
+    private @Nullable LocalDate dailyBriefSentOn;
 
     protected PersonSetting() {
     }
@@ -142,16 +152,33 @@ public class PersonSetting extends BaseEntity {
         return notifyComments;
     }
 
+    public boolean isNotifyDailyBrief() {
+        return notifyDailyBrief;
+    }
+
+    public @Nullable LocalDate getDailyBriefSentOn() {
+        return dailyBriefSentOn;
+    }
+
+    /** [N-4a P9] 08:00 작업이 그 날짜를 처리한 뒤(보낼 일정이 없어도) 호출 — 같은 날 중복 방지. */
+    public void markDailyBriefSent(LocalDate date) {
+        this.dailyBriefSentOn = date;
+    }
+
     /**
-     * [S5 N13 + S8 K15] PUT /me/settings/notifications — notifySharedSpend·notifyMinAmount 는 전체
-     * 교체(기존과 동일). notifyComments 는 nullable — null 이면 기존 값을 유지한다(옛 프론트 호환, K-F6).
+     * [S5 N13 + S8 K15 + N-4a P17] PUT /me/settings/notifications — notifySharedSpend·notifyMinAmount 는
+     * 전체 교체(기존과 동일). notifyComments·notifyDailyBrief 는 nullable — null 이면 기존 값을 유지한다
+     * (옛 프론트 호환, K-F6와 같은 방식).
      */
     public void changeNotificationSettings(boolean notifySharedSpend, @Nullable Long notifyMinAmount,
-                                           @Nullable Boolean notifyComments) {
+                                           @Nullable Boolean notifyComments, @Nullable Boolean notifyDailyBrief) {
         this.notifySharedSpend = notifySharedSpend;
         this.notifyMinAmount = notifyMinAmount;
         if (notifyComments != null) {
             this.notifyComments = notifyComments;
+        }
+        if (notifyDailyBrief != null) {
+            this.notifyDailyBrief = notifyDailyBrief;
         }
     }
 }

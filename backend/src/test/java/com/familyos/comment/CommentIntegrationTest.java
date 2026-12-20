@@ -437,7 +437,7 @@ class CommentIntegrationTest extends AbstractIntegrationTest {
     void notify_comments가_꺼져도_멘션_알림은_받는다() {
         PersonSetting setting = settingRepository.findByPersonId(p2)
                 .orElseGet(() -> new PersonSetting(p2, DetailLevel.FULL));
-        setting.changeNotificationSettings(true, null, false); // notifyComments 끔
+        setting.changeNotificationSettings(true, null, false, null); // notifyComments 끔
         settingRepository.saveAndFlush(setting);
 
         Long ev = event(p1, FamilyRole.PARENT);
@@ -520,11 +520,11 @@ class CommentIntegrationTest extends AbstractIntegrationTest {
     void notifyComments_없이_보내면_기존_값이_유지된다() {
         PersonSetting setting = settingRepository.findByPersonId(p1)
                 .orElseGet(() -> new PersonSetting(p1, DetailLevel.FULL));
-        setting.changeNotificationSettings(true, null, false); // 끔
+        setting.changeNotificationSettings(true, null, false, null); // 끔
         settingRepository.saveAndFlush(setting);
 
         actAs(p1, FamilyRole.PARENT);
-        var response = personSettingService.updateNotificationSettings(true, 5_000L, null); // notifyComments 생략(null)
+        var response = personSettingService.updateNotificationSettings(true, 5_000L, null, null); // notifyComments 생략(null)
         assertThat(response.notifyComments()).isFalse(); // 유지됨
     }
 }

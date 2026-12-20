@@ -1,6 +1,11 @@
 spring:
   application:
     name: family-os
+  # [N-4a P11] 푸시 발송기·08:00 작업이 구글 동기화 폴링(1스레드 기본값)에 밀리지 않도록.
+  task:
+    scheduling:
+      pool:
+        size: 3
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:family_os}?serverTimezone=UTC&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
     username: ${DB_USER:family_os}
@@ -84,3 +89,10 @@ familyos:
   # 각 agent: PERSON_ID/BASE_URL/API_KEY/MCP_TOKEN (.env FAMILYOS_ASSISTANT_AGENTS_{N}_*)
   assistant:
     agents: []
+  # 웹 푸시 VAPID 키(N-4a, architecture/45 P4). 셋 중 하나라도 비어 있으면 푸시 전체가 꺼진다(기동 WARN 1회,
+  # 그 밖의 기능은 정상). 키를 바꾸면 기존 구독이 모두 무효가 되므로 한 번 만들면 바꾸지 않는다.
+  push:
+    vapid:
+      public-key: ${PUSH_VAPID_PUBLIC_KEY:}
+      private-key: ${PUSH_VAPID_PRIVATE_KEY:}
+      subject: ${PUSH_VAPID_SUBJECT:}

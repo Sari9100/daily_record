@@ -50,4 +50,12 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 
     /** 테스트 전용 — visible_after 와 무관하게(아직 안 보이는 것 포함) 그 사람의 alive 알림 전체. */
     List<Notification> findByFamilyIdAndRecipientPersonId(Long familyId, Long recipientPersonId);
+
+    /** [N-4a P6] 디스패처 대상 — 아직 안 보낸 것 중 이미 보이는 것만, 오래된 순으로 최대 batch 건. */
+    @Query("""
+            select n from Notification n
+            where n.pushedAt is null and n.visibleAfter <= :now
+            order by n.visibleAfter asc, n.id asc
+            """)
+    List<Notification> findDueForPush(@Param("now") Instant now, Pageable pageable);
 }

@@ -613,6 +613,54 @@ id는 **404**(존재 자체를 숨김). 알림 설정(`notifySharedSpend`/`notif
 
 ---
 
+## 6-3. 웹 푸시 (N-4a, architecture/45 추가)
+
+서버 푸시 기반(`push_subscription`) + RFC 8291/8292(웹 푸시 암호화·VAPID, JDK만) + 15초 주기 발송기
++ 08:00 오늘 일정. Android 앱 푸시(`kind=EXPO`)는 N-4b.
+
+#### GET /api/v1/push/config
+- 로그인 필요. 응답: `{ enabled, vapidPublicKey }`. VAPID 키가 서버에 설정돼 있지 않으면
+  `enabled=false`이고 `vapidPublicKey=null`(그 밖의 기능은 정상 — 푸시만 꺼진다).
+
+#### POST /api/v1/me/push-subscriptions
+```json
+{ "kind": "WEB", "endpoint": "https://...", "keys": { "p256dh": "...", "auth": "..." }, "userAgent": "..." }
+```
+- upsert — 같은 `endpoint`(SHA-256 해시로 식별)가 다시 등록되면 소유자(family/person)를 덮어쓴다
+  (같은 기기에서 다른 사람이 로그인한 경우 포함).
+- `kind="EXPO"`는 아직 400 `VALIDATION_ERROR`("아직 지원하지 않아요") — N-4b 전까지.
+
+#### DELETE /api/v1/me/push-subscriptions
+```json
+{ "endpoint": "https://..." }
+```
+- 본인 것이면 삭제. 없거나 본인 것이 아니어도 **200**(멱등 — 정보 노출 없음).
+
+#### POST /api/v1/me/push-subscriptions/test
+- 본문 없음. 본인 구독 전부에 `{ title:"Family OS", body:"테스트 알림이에요 🔔", url:"/settings" }`를
+  **바로** 보낸다(15초 발송기를 거치지 않는다). 응답: `{ sent, failed }`.
+
+#### 발송기(백그라운드, API 아님)
+- 15초마다 `pushed_at IS NULL AND visible_after <= now`인 알림을 오래된 순 최대 100건 가져와, **먼저
+  `pushed_at`을 채운 뒤**(최대 1회 전달 보장) 받는 사람의 구독 전부로 보낸다. 10초 안에 지워진 공유계좌
+  알림(§6-1)은 `visible_after`가 아직 안 지나 애초에 대상이 아니다.
+- 실패 처리: 404/410 → 그 구독 삭제. 그 밖 실패 → `failure_count+1`(20회 넘으면 삭제). 성공 →
+  `failure_count=0`, `last_success_at` 갱신. 로그에는 endpoint의 호스트만 남긴다(본문·키 금지).
+- 푸시 내용의 `url`은 앱 알림 목록(`NotificationList.go()`)과 같은 규칙으로 서버가 계산해서 넣는다.
+
+#### 08:00 오늘 일정(백그라운드, API 아님)
+- 08:00~09:59(KST) 1분마다 — 구독이 있고 `notify_daily_brief=1`이며 오늘 아직 처리 안 한 사람마다, 그
+  사람 권한으로 오늘 타임라인을 조회해 `SCHEDULE` 항목만 모은다. 1건 이상이면 푸시
+  (`📅 오늘 일정 {n}건`, 최대 4줄+"외 {n-4}건"), 0건이면 보내지 않고 처리한 날짜만 기록한다(하루 중복
+  방지). **알림 행(벨)은 만들지 않는다** — 푸시만 간다.
+
+#### 설정
+- `GET /me/settings` 응답에 `notifyDailyBrief` 추가(기본 `true`).
+- `PUT /me/settings/notifications`에 `notifyDailyBrief`를 nullable로 추가 — null이면 기존 값 유지
+  (`notifyComments`와 같은 방식, §6-1).
+
+---
+
 ## 7. 통합 타임라인 (핵심)
 
 #### GET /api/v1/timeline?date=2026-06-19  (단일 날짜)

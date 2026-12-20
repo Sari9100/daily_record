@@ -435,6 +435,8 @@
 | notify_shared_spend | TINYINT(1) NOT NULL DEFAULT 1 | (S5, V12) 공유 계좌 사용 알림(SHARED_ACCOUNT_SPEND) 수신 여부 |
 | notify_min_amount | BIGINT NULL | (S5, V12) 위 알림의 금액 하한(원). NULL = 하한 없음(모두 알림). LIMIT_* 경고는 이 설정과 무관(항상 옴) |
 | notify_comments | TINYINT(1) NOT NULL DEFAULT 1 | (S8, V14) 코멘트 알림(COMMENT_ADDED) 수신 여부. 멘션(COMMENT_MENTION)은 이 설정과 무관(항상 옴) |
+| notify_daily_brief | TINYINT(1) NOT NULL DEFAULT 1 | (N-4a, V15) 아침 8시 오늘 일정 푸시 수신 여부 |
+| daily_brief_sent_on | DATE NULL | (N-4a, V15) 그 사람에게 08:00 작업을 마지막으로 처리한(또는 보낼 일정이 없어 건너뛴) 날짜 — 하루 중복 방지 |
 | (+ BaseEntity) | | |
 
 > **단순화 근거**: 부부 2명 규모에선 "배우자 일정 상세/요약" 전역 설정 하나로 충분.
@@ -463,6 +465,7 @@
 | visible_after | DATETIME(6) UTC | 이 시각 이후에만 목록·개수에 보인다(`SHARED_ACCOUNT_SPEND`·`LIMIT_*`는 +10초, `GRANT_CHANGED`는 즉시) |
 | read_at | DATETIME(6) NULL | |
 | created_at | DATETIME(6) | 엔티티가 직접 채움(디폴트 없음) |
+| pushed_at | DATETIME(6) NULL | (N-4a, V15) 발송기가 이 알림을 푸시로 보낸 시각 — NULL이면 아직 안 보냄. 최대 1회만 채운다(실패해도 다시 안 보냄). V15 배포 시 기존 행은 전부 `NOW(6)`으로 채워 배포 직후 한꺼번에 푸시되지 않게 한다 |
 | deleted_at | DATETIME(6) NULL | |
 
 > **유니크**: `(recipient_person_id, dedupe_key)` — MySQL은 NULL을 모두 다른 값으로 취급하므로
@@ -516,6 +519,35 @@
 
 > **유니크**: `(comment_id, person_id, alive_uk)` — alive_uk 생성컬럼 방식(프로젝트 규칙 1-3)으로 "같은
 > 코멘트에 같은 사람을 중복 멘션(동시에 2번 살아있음) 금지"를 보장하면서, soft-delete 후 재멘션은 허용한다.
+
+---
+
+### 3-10. 푸시 구독
+
+#### PushSubscription (N-4a, V15, architecture/45 추가 — BaseEntity 미상속 예외)
+> **기술 테이블이라 soft-delete를 쓰지 않는다** — `refresh_token`과 같은 축이지만, 이 프로젝트의
+> "BaseEntity 미상속 예외는 soft-delete 관례를 각자 다르게 따른다" 목록(루트 CLAUDE.md 1-1)에도 없는
+> **세 번째 패턴**(물리 삭제 전용)으로 의도적으로 다르게 기록한다. 만료(404/410)되거나 구독을 해제하면
+> 행을 그냥 지운다 — 구독 자체는 다시 등록하면 그만인 기기 상태값이라 이력 보존의 의미가 없다.
+
+| 컬럼 | 타입 | 설명 |
+|------|------|------|
+| id | BIGINT PK | |
+| family_id | BIGINT FK→Family | |
+| person_id | BIGINT FK→Person | 받는 사람 |
+| kind | VARCHAR(10) | `WEB`(브라우저/홈 화면 PWA) / `EXPO`(N-4b, Android APK) |
+| endpoint | VARCHAR(1024) | WEB=푸시 서비스 URL, EXPO=Expo 푸시 토큰 |
+| endpoint_hash | CHAR(64) UNIQUE | SHA-256 hex(endpoint) — 평문 대신 유니크 판정용. 같은 값이 다시 등록되면(같은 기기, 다른 로그인) family_id/person_id를 덮어쓴다(upsert) |
+| p256dh | VARCHAR(255) NULL | WEB 구독 공개키(base64url) — 로그에 남기지 않는다 |
+| auth | VARCHAR(255) NULL | WEB 구독 인증 시크릿(base64url) — 로그에 남기지 않는다 |
+| user_agent | VARCHAR(255) NULL | 참고용(어느 브라우저/기기인지) |
+| created_at / updated_at | DATETIME(6) | 엔티티가 직접 채움(디폴트 없음) |
+| last_success_at | DATETIME(6) NULL | 마지막 전송 성공 시각 |
+| failure_count | INT NOT NULL DEFAULT 0 | 연속 실패 횟수. 20회 넘으면 그 구독을 지운다. 성공하면 0으로 리셋 |
+
+> **인덱스**: `(family_id, person_id)` — 알림 1건을 받는 사람의 구독 전부를 찾는 주 경로.
+> **발송 실패 처리**: 404/410(엔드포인트가 더는 유효하지 않음) → 즉시 삭제. 그 밖의 실패 → `failure_count`
+> 만 증가(20회 넘으면 삭제). 다른 가족의 구독으로는 애초에 조회되지 않는다(family_id로 조회).
 
 ---
 

@@ -2186,3 +2186,78 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   `+html.tsx` 신규뿐), `storage.ts` 로직상 브라우저 탭 경로는 기존과 동일하게 메모리만 사용, `+html.tsx`
   기본 템플릿 요소 유지(실제 export로 확인), 아이콘 3개 크기(`sips -g pixelWidth -g pixelHeight`)
   180/192/512 전부 확인.
+
+## 32. N-4a 완료 (2026-12-20, 서버 푸시 기반 · 웹 푸시 · 08:00 오늘 일정 · 설정 — V15)
+
+> 근거: `architecture/45_execution_spec_n4a_web_push.md`. 기준 HEAD `4c2b188`(N-W까지 배포,
+> origin/main 동일). 사용자 결정: Android는 APK 앱 푸시(N-4b, 이번 범위 아님), 08:00 알림은 사람마다
+> 켜고 끔(기본 켜짐), 텔레그램 봇은 푸시 확인 후 은퇴(N-4c, 이번 범위 아님 — 지금은 계속 둘 다 온다).
+
+**무엇을 만들었나:**
+- **V15**(`db/migration/V15__push.sql`): `push_subscription`(P1, 기술 테이블 — soft-delete 안 씀,
+  `endpoint_hash` UNIQUE로 upsert), `notification.pushed_at`(P2, 기존 행은 전부 `NOW(6)`으로 채워
+  배포 직후 몰아서 안 나가게), `person_setting.notify_daily_brief`+`daily_brief_sent_on`(P3).
+- **암호화(P5, JDK만)**: `push/crypto/{EcKeys,Hkdf,Ecdsa,WebPushEncryptor,VapidJwt}` — RFC 8291
+  (ECDH P-256→HKDF-SHA256 2단계→AES-128-GCM)·RFC 8292(VAPID ES256 JWT, DER↔raw r‖s 직접 변환).
+  **RFC 8291 Appendix A의 실제 예시값**(ua/as 키쌍·auth_secret·salt·평문·최종 암호문 바이트까지)을
+  그대로 가져와 `WebPushEncryptionTest`에서 바이트 단위로 대조 — 첫 실행에 그대로 통과했다.
+- **발송기**: `PushDispatcher`(15초, P6) — `NotificationPushMarker`를 별도 빈으로 분리해 "먼저
+  `pushed_at` 커밋 → 그다음 전송 시도"를 자가 호출(self-invocation) 트랜잭션 함정 없이 보장(최대 1회
+  전달). `PushSendService`가 구독 전부로 보내고 실패 규칙(P8: 404/410 삭제, 그 외 `failure_count+1`,
+  20회 넘으면 삭제)을 디스패처·08:00 작업·`/test`가 공유한다. `WebPushSender`는
+  `java.net.http.HttpClient`만 쓴다(연결 5초·요청 10초).
+- **`DailyBriefJob`**(P9·P10): 대상 선정을 `person_setting`이 아니라 **`push_subscription`에서
+  시작**한다(아래 §32-2 참고 — lazy 생성 관례상 설정을 한 번도 안 건드린 사람은 `person_setting` 행
+  자체가 없어서다). `AgentApiService.actingAs`와 같은 패턴으로 그 사람 권한으로
+  `TimelineService.timeline`을 호출해 `SCHEDULE`만 추린다.
+- **API**(P13~P16): `GET /push/config`, `POST`/`DELETE /me/push-subscriptions`, `POST
+  .../test`(디스패처를 거치지 않는 즉시 전송).
+- **설정**(P17): `PersonSetting`·`PersonSettingResponse`·`UpdateNotificationSettingRequest`·
+  `PersonSettingService`에 `notifyDailyBrief`(nullable PUT, null=유지) 추가.
+- **프론트**: `public/sw.js`(P18, fetch 핸들러 없음), `lib/push.ts`(P20, `pushSupport`·
+  `getPushState`·`enablePush`·`disablePush`·`syncPushSubscription` — iOS 판정은 UA, standalone
+  판정은 `lib/storage.ts`의 `isStandaloneWebApp`을 export해 재사용), `api/push.ts`,
+  `app/settings.tsx`(P21 세 줄: 이 기기에서 푸시 받기·테스트 알림 보내기·아침 8시 오늘 일정, 네이티브는
+  "앱 푸시는 다음 업데이트에서 지원해요" 한 줄로 대체), `api/session.ts`(P22 로그아웃 시
+  `disablePush()` 선시도, P20 로그인·부트스트랩 뒤 `syncPushSubscription()`), `nginx.conf`(P19:
+  `/sw.js` no-cache, 없는 정적 파일 404 — SPA HTML 폴백 금지). 리뷰어가 실제 `npx expo export -p web`
+  산출물을 떠서 교차검증한 결과 벡터 아이콘 폰트(`.ttf`)가 404 규칙의 확장자 목록에 빠져 있던 걸
+  찾아줬다 — 지금은 해시 경로 파일이 항상 존재해 무해하지만, 빠지면 이 기능이 막으려는 바로 그 버그
+  (problems/40 O1)가 폰트 경로에서 재발할 수 있어 `ttf|woff|woff2|svg`를 추가해 고쳤다(재검증 export로
+  확장자 목록 재확인 완료).
+
+**임의로 정한 것(§32-2):**
+- **`person/controller/MeSettingsController.java` 수정** — §3 허용 목록에 명시돼 있지 않지만,
+  `PersonSettingService.updateNotificationSettings`에 `notifyDailyBrief` 인자를 추가(P17이 명시적으로
+  요구)하면서 그 유일한 호출부인 이 컨트롤러도 기계적으로 한 줄 고쳐야만 기능이 실제로 동작한다 —
+  DTO·서비스 변경의 불가피한 부수효과로 보고 함께 고쳤다.
+- **기존 테스트 3개 파일 수정**(`NotificationIntegrationTest`·`CommentIntegrationTest` — `테스트`는
+  §3에 명시적으로 허용됨) — `changeNotificationSettings`/`updateNotificationSettings`가 인자 1개
+  늘어나며 깨진 기존 호출부에 `null`(값 유지)을 추가했을 뿐, 그 테스트들의 검증 의도는 바꾸지 않았다.
+- **`DailyBriefJob`의 대상 선정을 스펙 문구와 다르게 함** — P9는 "notify_daily_brief=1이고
+  ...구독이 1개 이상 있는 사람"이라고 적어 `person_setting` 테이블에서 시작하는 것처럼 읽히지만,
+  `PersonSettingService` 자체 문서화된 lazy 생성 관례(설정 화면을 전혀 안 건드리면 행 자체가 없음,
+  기본값으로 "응답"만 함)상 그렇게 하면 "기본값이 이미 켜짐이라 설정 화면을 아예 안 열어본 사람"이
+  영원히 대상에서 빠진다. 그래서 거꾸로 `push_subscription`(구독이 있다는 사실 자체가 유일한 필수
+  조건)에서 대상 personId 목록을 뽑고, 그 사람마다 설정을 조회(없으면 기본값 true)하는 순서로 짰다 —
+  최종 동작은 스펙의 의도("기본 켜짐, 구독 있는 사람")와 같다.
+- **`PushLinks`의 마지막 폴백을 스펙 표가 아니라 실제 프론트 코드와 맞춤** — P7 표는 "그 밖엔
+  transactionId 있으면 거래 상세, 없으면 `/notifications`"라고 적었지만, UX-9에서 확인한 실제
+  `NotificationList.go()`의 마지막 else는 `/notifications`가 아니라 `/ledger?seg=accounts`다. P7
+  자체가 "프론트와 같은 규칙"이라고 명시했으므로 원 의도를 따라 실제 코드를 그대로 옮겼다(현재 8종
+  알림 중 이 폴백 자체를 타는 경우는 없어 실질적 영향은 없다 — `PushLinksTest`에 두 경우 모두 기록).
+- **`/test` 알림의 `tag`를 `"test"` 고정값으로** — P16이 tag를 명시하지 않아 임의로 정했다(브라우저가
+  중복 테스트 알림을 쌓지 않고 하나로 덮어쓰게 하려는 것, 기능에 영향 없음).
+- **설정 화면에 "지금은 푸시를 쓸 수 없어요"(서버 `GET /push/config`의 `enabled=false`) 상태 한 줄
+  추가** — P21은 기기별 상태(미지원/iOS/권한거부) 3가지만 나열했지만, 서버에 VAPID 키가 없는 경우
+  (P4)도 토글을 켤 수 없는 또 하나의 이유라 같은 자리에 안내를 보탰다.
+
+**검증:**
+- `./gradlew test`: 0 실패(기존 전부 + 신규 단위 3클래스).
+- `./gradlew integrationTest`(Docker, Testcontainers MySQL): 0 실패(기존 전부 + 신규 3클래스
+  16테스트 — 디스패처 6·08:00 작업 6·구독 API 4).
+- `cd frontend && npx tsc --noEmit`: 클린.
+- 자가 확인 ①~⑤: 금지 영역(`mcp/**`·compose·`deploy/**`·V1~V14·`package.json`) diff 0,
+  `NotificationService` diff 0, 로그·응답에 개인키·`auth`/`p256dh`·알림 본문 없음(grep로 확인 —
+  `WebPushSender` 로그는 endpointHost·status·예외 클래스명뿐), `.env` git status 미노출,
+  `sw.js`에 `fetch` 리스너 없음.
