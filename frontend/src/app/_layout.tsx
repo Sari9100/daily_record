@@ -11,6 +11,7 @@ import { useAuthStore } from '@/store/auth';
 import { bootstrapSession } from '@/api/session';
 import { saveRefreshToken } from '@/lib/storage';
 import { Toast } from '@/components/ui/Toast';
+import { PhotoViewer } from '@/components/photo/PhotoViewer';
 import { useDisplayScale } from '@/hooks/use-display-scale';
 
 /**
@@ -131,6 +132,10 @@ export default function RootLayout() {
           <StatusBar style="auto" />
           <AuthGate />
           <Toast />
+          {/* [UX-D F1] AppTabBar는 (tabs) 묶음이 마운트됐을 때만 존재한다 — 이벤트·기록 상세를
+              주소 직접 접근·새로고침·푸시 알림으로 바로 열면 탭 묶음이 없어 거기 있던 뷰어도
+              없었다(problems/47 F1). Toast와 같은 이유로 루트에 둔다. */}
+          <PhotoViewer />
         </SafeAreaProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>
