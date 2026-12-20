@@ -1,5 +1,6 @@
 package com.familyos.collection.mapper;
 
+import com.familyos.collection.dto.CollectionCoverRow;
 import com.familyos.collection.dto.CollectionExpenseRow;
 import com.familyos.collection.dto.CollectionPhotoCountRow;
 import com.familyos.collection.dto.CollectionSummaryResponse;
@@ -43,4 +44,14 @@ public interface CollectionSummaryMapper {
                                                                @Param("personId") Long personId,
                                                                @Param("isParent") boolean isParent,
                                                                @Param("collectionIds") Collection<Long> collectionIds);
+
+    /**
+     * [UX-D C4, architecture/51] 이벤트별 커버 후보 사진 1건(ROW_NUMBER, N+1 금지). 지정된 대표 사진을
+     * 이 사람이 볼 수 있으면 그것, 아니면 볼 수 있는 가장 이른 사진. 사진이 하나도 없으면 그 이벤트
+     * id는 결과에 아예 나오지 않는다(호출부가 coverUrl=null로 처리).
+     */
+    List<CollectionCoverRow> selectCoverPhotoByCollection(@Param("familyId") Long familyId,
+                                                          @Param("personId") Long personId,
+                                                          @Param("isParent") boolean isParent,
+                                                          @Param("collectionIds") Collection<Long> collectionIds);
 }

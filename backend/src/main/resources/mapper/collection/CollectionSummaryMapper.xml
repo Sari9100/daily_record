@@ -133,4 +133,43 @@
               )
         group by coalesce(p.collection_id, d.collection_id)
     </select>
+
+    <!--
+      [UX-D C4, architecture/51] 이벤트별 커버 후보 사진 1건 — selectPhotoCountByCollection 과 같은
+      권한 조건(diaryVisibleD, standalone=작성자 본인)에 ROW_NUMBER 를 씌워 쿼리 1회로 고른다.
+      우선순위: ① 지정된 대표 사진(p.id = c.cover_photo_id, 이 사람이 못 보면 후보 집합에 없어 자동으로
+      밀림) ② coalesce(taken_at, created_at) 오름차순(HF-3과 같은 원칙) ③ id 오름차순.
+      flushCache="true": 대표 지정(setCover)이 collection.cover_photo_id를 JPA로 바꾼 직후 같은
+      요청 안에서 이 쿼리를 다시 부를 수 있다(목록 재조회 등) — MyBatis 로컬 캐시가 그 변경 전 결과를
+      그대로 돌려주지 않도록 매번 새로 읽는다.
+    -->
+    <select id="selectCoverPhotoByCollection" resultType="com.familyos.collection.dto.CollectionCoverRow" flushCache="true">
+        select collectionId, photoId
+        from (
+            select
+                coalesce(p.collection_id, d.collection_id) as collectionId,
+                p.id as photoId,
+                row_number() over (
+                    partition by coalesce(p.collection_id, d.collection_id)
+                    order by (p.id = c.cover_photo_id) desc,
+                             coalesce(p.taken_at, p.created_at) asc,
+                             p.id asc
+                ) as rn
+            from photo p
+            left join diary d on d.id = p.diary_id and d.family_id = #{familyId} and d.deleted_at is null
+            join `collection` c on c.id = coalesce(p.collection_id, d.collection_id)
+                and c.family_id = #{familyId} and c.deleted_at is null
+            where p.family_id = #{familyId} and p.deleted_at is null
+              and (
+                    (p.diary_id is null and p.created_by = #{personId}
+                     and p.collection_id in
+                         <foreach collection="collectionIds" item="cid1" open="(" separator="," close=")">#{cid1}</foreach>)
+                    or (p.diary_id is not null
+                        and d.collection_id in
+                            <foreach collection="collectionIds" item="cid2" open="(" separator="," close=")">#{cid2}</foreach>
+                        and <include refid="diaryVisibleD"/>)
+                  )
+        ) ranked
+        where rn = 1
+    </select>
 </mapper>

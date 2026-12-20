@@ -12,6 +12,7 @@ import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.domain.Visibility;
+import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
 import com.familyos.diary.entity.Diary;
@@ -91,6 +92,7 @@ class CollectionEventsIntegrationTest extends AbstractIntegrationTest {
     @Autowired TransactionStatisticsService statisticsService;
     @Autowired ScheduleService scheduleService;
     @Autowired DiaryService diaryService;
+    @Autowired SoftDeleteSupport softDeleteSupport;
 
     private Long familyId;
     private Long a; // 부모A
@@ -425,5 +427,154 @@ class CollectionEventsIntegrationTest extends AbstractIntegrationTest {
 
         assertThat(memberRepository.findByCollectionIdAndFamilyId(id, familyId)).isEmpty();
         assertThat(guestRepository.findByCollectionIdAndFamilyId(id, familyId)).isEmpty();
+    }
+
+    // ---- UX-D(architecture/51) C1~C5: 이벤트 대표 사진(coverUrl) ----
+
+    @Test
+    void 지정한_대표사진이_보이면_coverUrl은_그_사진이다_목록과_단건_모두() {
+        actAs(a, FamilyRole.PARENT);
+        Long collectionId = create("여행", null, null);
+        Photo earlier = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-ux-d-1", "o1.jpg", "h-ux-d-1", Instant.parse("2026-01-01T00:00:00Z"), null, null));
+        earlier.changeCollection(collectionId);
+        photoRepository.saveAndFlush(earlier);
+        Photo later = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-ux-d-2", "o2.jpg", "h-ux-d-2", Instant.parse("2026-02-01T00:00:00Z"), null, null));
+        later.changeCollection(collectionId);
+        photoRepository.saveAndFlush(later);
+
+        // earlier가 기본 후보지만, later를 명시 지정하면 지정값이 우선해야 한다.
+        CollectionResponse afterSet = collectionService.setCover(collectionId, later.getId());
+        assertThat(afterSet.coverPhotoId()).isEqualTo(later.getId());
+        assertThat(afterSet.coverUrl()).contains("/photos/" + later.getId() + "/raw");
+
+        CollectionResponse single = collectionService.get(collectionId);
+        assertThat(single.coverUrl()).contains("/photos/" + later.getId() + "/raw");
+
+        CollectionResponse listed = collectionService.list(null, null, null, null).stream()
+                .filter(c -> c.id().equals(collectionId)).findFirst().orElseThrow();
+        assertThat(listed.coverUrl()).contains("/photos/" + later.getId() + "/raw");
+    }
+
+    @Test
+    void 대표사진이_배우자의_비공개_기록사진이면_나는_내가_볼수있는_가장_이른_사진이다() {
+        actAs(a, FamilyRole.PARENT);
+        Long collectionId = create("여행", null, null);
+        Photo myPhoto = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-ux-d-3", "o3.jpg", "h-ux-d-3", Instant.parse("2026-03-01T00:00:00Z"), null, null));
+        myPhoto.changeCollection(collectionId);
+        photoRepository.saveAndFlush(myPhoto);
+
+        actAs(b, FamilyRole.PARENT);
+        Diary privateDiary = diaryRepository.saveAndFlush(new Diary(familyId, "비공개 일기", "내용", Visibility.PRIVATE,
+                Instant.parse("2026-01-01T00:00:00Z"), LocalDate.parse("2026-01-01"), collectionId));
+        Photo spousePhoto = photoRepository.saveAndFlush(
+                new Photo(familyId, privateDiary.getId(), "k-ux-d-4", "o4.jpg", "h-ux-d-4", Instant.parse("2026-01-01T00:00:00Z"), null, null));
+        // 본인(b)은 자기 PRIVATE 기록 사진을 볼 수 있으므로 지정이 성공해야 한다.
+        CollectionResponse bView = collectionService.setCover(collectionId, spousePhoto.getId());
+        assertThat(bView.coverUrl()).contains("/photos/" + spousePhoto.getId() + "/raw");
+
+        actAs(a, FamilyRole.PARENT);
+        CollectionResponse aView = collectionService.get(collectionId);
+        // 지정값(coverPhotoId) 자체는 그대로 보이지만(C5), a는 그 사진을 볼 수 없어 내 사진으로 대체된다.
+        assertThat(aView.coverPhotoId()).isEqualTo(spousePhoto.getId());
+        assertThat(aView.coverUrl()).contains("/photos/" + myPhoto.getId() + "/raw");
+    }
+
+    @Test
+    void 대표없으면_가장_이른_사진이_coverUrl이다_촬영시각없는사진은_올린시각으로_비교() {
+        actAs(a, FamilyRole.PARENT);
+        Long collectionId = create("여행", null, null);
+        // 촬영 시각이 미래로 찍힌 사진 — 올린 시각(now)이 분명히 더 이른 noTakenAt에 져야 한다.
+        Photo takenInFuture = photoRepository.saveAndFlush(new Photo(familyId, null, "k-ux-d-5", "o5.jpg", "h-ux-d-5",
+                Instant.now().plus(10, ChronoUnit.DAYS), null, null));
+        takenInFuture.changeCollection(collectionId);
+        photoRepository.saveAndFlush(takenInFuture);
+        Photo noTakenAt = photoRepository.saveAndFlush(new Photo(familyId, null, "k-ux-d-6", "o6.jpg", "h-ux-d-6", null, null, null));
+        noTakenAt.changeCollection(collectionId);
+        photoRepository.saveAndFlush(noTakenAt);
+
+        CollectionResponse res = collectionService.get(collectionId);
+        assertThat(res.coverPhotoId()).isNull();
+        assertThat(res.coverUrl()).contains("/photos/" + noTakenAt.getId() + "/raw");
+    }
+
+    @Test
+    void 사진없는_이벤트는_coverUrl이_null이다() {
+        actAs(a, FamilyRole.PARENT);
+        Long collectionId = create("빈 이벤트", null, null);
+
+        assertThat(collectionService.get(collectionId).coverUrl()).isNull();
+    }
+
+    @Test
+    void 대표사진이_소프트삭제되면_다음_후보로_넘어간다() {
+        actAs(a, FamilyRole.PARENT);
+        Long collectionId = create("여행", null, null);
+        Photo cover = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-ux-d-7", "o7.jpg", "h-ux-d-7", Instant.parse("2026-01-01T00:00:00Z"), null, null));
+        cover.changeCollection(collectionId);
+        photoRepository.saveAndFlush(cover);
+        Photo next = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-ux-d-8", "o8.jpg", "h-ux-d-8", Instant.parse("2026-02-01T00:00:00Z"), null, null));
+        next.changeCollection(collectionId);
+        photoRepository.saveAndFlush(next);
+        collectionService.setCover(collectionId, cover.getId());
+        assertThat(collectionService.get(collectionId).coverUrl()).contains("/photos/" + cover.getId() + "/raw");
+
+        softDeleteSupport.softDelete(cover, photoRepository);
+        // 실제 요청이라면 트랜잭션 커밋 시점에 flush되지만, 이 테스트는 한 트랜잭션 안에서 바로 다음
+        // 조회(MyBatis, Hibernate 자동 flush 감지 밖)까지 이어지므로 명시적으로 flush한다.
+        photoRepository.flush();
+
+        CollectionResponse res = collectionService.get(collectionId);
+        assertThat(res.coverPhotoId()).isEqualTo(cover.getId()); // 지정값 자체는 지우지 않는다(C5)
+        assertThat(res.coverUrl()).contains("/photos/" + next.getId() + "/raw"); // 다음 후보로
+    }
+
+    @Test
+    void PUT_cover는_다른이벤트_볼수없음_타가족_사진을_거부하고_null이면_해제한다() {
+        actAs(a, FamilyRole.PARENT);
+        Long collectionId = create("여행", null, null);
+        Long otherCollectionId = create("다른 여행", null, null);
+
+        // ① 다른 이벤트의 사진
+        Photo otherCollectionPhoto = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-ux-d-9", "o9.jpg", "h-ux-d-9", Instant.now(), null, null));
+        otherCollectionPhoto.changeCollection(otherCollectionId);
+        photoRepository.saveAndFlush(otherCollectionPhoto);
+        assertThatThrownBy(() -> collectionService.setCover(collectionId, otherCollectionPhoto.getId()))
+                .isInstanceOf(BusinessException.class);
+
+        // ② 볼 수 없는 사진(타인의 PRIVATE 기록 사진) — b가 쓴 비공개 일기의 사진을 a가 지정 시도.
+        actAs(b, FamilyRole.PARENT);
+        Diary othersPrivateDiary = diaryRepository.saveAndFlush(new Diary(familyId, "비공개", "내용", Visibility.PRIVATE,
+                Instant.now(), LocalDate.now(), collectionId));
+        Photo unviewablePhoto = photoRepository.saveAndFlush(
+                new Photo(familyId, othersPrivateDiary.getId(), "k-ux-d-10", "o10.jpg", "h-ux-d-10", Instant.now(), null, null));
+        actAs(a, FamilyRole.PARENT);
+        assertThatThrownBy(() -> collectionService.setCover(collectionId, unviewablePhoto.getId()))
+                .isInstanceOf(BusinessException.class);
+
+        // ③ 다른 가족의 사진(같은 family_id 조건에 안 걸림)
+        Long otherFamilyId = familyRepository.saveAndFlush(new Family("다른 가족")).getId();
+        Photo otherFamilyPhoto = photoRepository.saveAndFlush(
+                new Photo(otherFamilyId, null, "k-ux-d-11", "o11.jpg", "h-ux-d-11", Instant.now(), null, null));
+        assertThatThrownBy(() -> collectionService.setCover(collectionId, otherFamilyPhoto.getId()))
+                .isInstanceOf(BusinessException.class);
+
+        // ④ 이벤트 자체가 없거나 다른 가족이면 지금 이벤트 API와 같은 404.
+        assertThatThrownBy(() -> collectionService.setCover(999_999L, null))
+                .isInstanceOf(NotFoundException.class);
+
+        // ⑤ photoId:null → 해제.
+        Photo validPhoto = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-ux-d-12", "o12.jpg", "h-ux-d-12", Instant.now(), null, null));
+        validPhoto.changeCollection(collectionId);
+        photoRepository.saveAndFlush(validPhoto);
+        collectionService.setCover(collectionId, validPhoto.getId());
+        CollectionResponse unset = collectionService.setCover(collectionId, null);
+        assertThat(unset.coverPhotoId()).isNull();
     }
 }

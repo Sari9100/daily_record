@@ -1,5 +1,6 @@
 package com.familyos.collection.service;
 
+import com.familyos.collection.dto.CollectionCoverRow;
 import com.familyos.collection.dto.CollectionExpenseRow;
 import com.familyos.collection.dto.CollectionPhotoCountRow;
 import com.familyos.collection.dto.CollectionRequest;
@@ -18,13 +19,23 @@ import com.familyos.comment.entity.CommentTargetType;
 import com.familyos.comment.repository.CommentRepository;
 import com.familyos.common.audit.SoftDeleteSupport;
 import com.familyos.common.context.FamilyContext;
+import com.familyos.common.entity.VisibleResource;
 import com.familyos.common.error.BusinessException;
+import com.familyos.common.error.ErrorCode;
 import com.familyos.common.error.NotFoundException;
+import com.familyos.common.security.VisibilityGuard;
+import com.familyos.diary.entity.Diary;
+import com.familyos.diary.entity.DiarySubject;
+import com.familyos.diary.repository.DiaryRepository;
+import com.familyos.diary.repository.DiarySubjectRepository;
 import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
 import com.familyos.person.entity.Person;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.PersonRepository;
+import com.familyos.photo.entity.Photo;
+import com.familyos.photo.repository.PhotoRepository;
+import com.familyos.storage.UrlSigner;
 import com.familyos.tag.entity.CollectionTag;
 import com.familyos.tag.entity.Tag;
 import com.familyos.tag.repository.CollectionTagRepository;
@@ -68,6 +79,11 @@ public class CollectionService {
     private final SoftDeleteSupport softDeleteSupport;
     private final LedgerAccessPolicy policy;
     private final CommentRepository commentRepository;
+    private final PhotoRepository photoRepository;
+    private final DiaryRepository diaryRepository;
+    private final DiarySubjectRepository diarySubjectRepository;
+    private final VisibilityGuard visibilityGuard;
+    private final UrlSigner urlSigner;
 
     public CollectionService(CollectionRepository collectionRepository,
                              CollectionSummaryMapper summaryMapper,
@@ -79,7 +95,12 @@ public class CollectionService {
                              PersonRepository personRepository,
                              SoftDeleteSupport softDeleteSupport,
                              LedgerAccessPolicy policy,
-                             CommentRepository commentRepository) {
+                             CommentRepository commentRepository,
+                             PhotoRepository photoRepository,
+                             DiaryRepository diaryRepository,
+                             DiarySubjectRepository diarySubjectRepository,
+                             VisibilityGuard visibilityGuard,
+                             UrlSigner urlSigner) {
         this.collectionRepository = collectionRepository;
         this.summaryMapper = summaryMapper;
         this.collectionTagRepository = collectionTagRepository;
@@ -91,6 +112,11 @@ public class CollectionService {
         this.softDeleteSupport = softDeleteSupport;
         this.policy = policy;
         this.commentRepository = commentRepository;
+        this.photoRepository = photoRepository;
+        this.diaryRepository = diaryRepository;
+        this.diarySubjectRepository = diarySubjectRepository;
+        this.visibilityGuard = visibilityGuard;
+        this.urlSigner = urlSigner;
     }
 
     /**
@@ -131,6 +157,7 @@ public class CollectionService {
         Map<Long, BigDecimal> expenseByCollection = loadExpenseByCollection(v, finalIds);
         Map<Long, Integer> photoCountByCollection = loadPhotoCountByCollection(v, finalIds);
         Map<Long, Integer> commentCountByCollection = loadCommentCounts(v.familyId(), finalIds);
+        Map<Long, String> coverUrlByCollection = loadCoverUrlByCollection(v, finalIds);
 
         return scored.stream()
                 .map(s -> CollectionResponse.from(s.collection(),
@@ -140,7 +167,8 @@ public class CollectionService {
                         guestsByCollection.getOrDefault(s.collection().getId(), List.of()),
                         expenseByCollection.getOrDefault(s.collection().getId(), BigDecimal.ZERO),
                         photoCountByCollection.getOrDefault(s.collection().getId(), 0),
-                        commentCountByCollection.getOrDefault(s.collection().getId(), 0)))
+                        commentCountByCollection.getOrDefault(s.collection().getId(), 0),
+                        coverUrlByCollection.get(s.collection().getId())))
                 .toList();
     }
 
@@ -154,11 +182,86 @@ public class CollectionService {
         BigDecimal expense = loadExpenseByCollection(v, ids).getOrDefault(id, BigDecimal.ZERO);
         int photoCount = loadPhotoCountByCollection(v, ids).getOrDefault(id, 0);
         int commentCount = loadCommentCounts(v.familyId(), ids).getOrDefault(id, 0);
+        String coverUrl = loadCoverUrlByCollection(v, ids).get(id);
 
         return CollectionResponse.from(c, resolveTagNames(v.familyId(), loadTagIdSet(v.familyId(), id)),
                 computeStatus(c, zone, Instant.now()),
                 List.copyOf(memberIdSet(v.familyId(), id)), guestNameList(v.familyId(), id),
-                expense, photoCount, commentCount);
+                expense, photoCount, commentCount, coverUrl);
+    }
+
+    /**
+     * [UX-D C1·C2] 대표 사진 지정/해제. {@code photoId=null}이면 해제. 지정 시 4조건(같은 가족·삭제
+     * 안 됨·이 이벤트 소속·요청자가 볼 수 있음) 검증 — 위반 시 400 {@code INVALID_COVER_PHOTO}.
+     */
+    @Transactional
+    public CollectionResponse setCover(Long id, @Nullable Long photoId) {
+        ViewerContext v = policy.viewer();
+        Collection collection = load(id, v.familyId());
+        if (photoId != null) {
+            validateCoverPhoto(v, collection, photoId);
+        }
+        collection.changeCoverPhoto(photoId);
+        // [UX-D] cover_photo_id UPDATE를 먼저 flush해야 바로 아래 selectCoverPhotoByCollection(MyBatis,
+        // 별도 SQL)이 방금 바뀐 값을 본다 — JPA dirty-check는 raw SQL 실행 전에 자동 flush하지 않는다.
+        collectionRepository.saveAndFlush(collection);
+
+        ZoneId zone = resolveZone(v.personId());
+        List<Long> ids = List.of(id);
+        BigDecimal expense = loadExpenseByCollection(v, ids).getOrDefault(id, BigDecimal.ZERO);
+        int photoCount = loadPhotoCountByCollection(v, ids).getOrDefault(id, 0);
+        int commentCount = loadCommentCounts(v.familyId(), ids).getOrDefault(id, 0);
+        String coverUrl = loadCoverUrlByCollection(v, ids).get(id);
+
+        return CollectionResponse.from(collection, resolveTagNames(v.familyId(), loadTagIdSet(v.familyId(), id)),
+                computeStatus(collection, zone, Instant.now()),
+                List.copyOf(memberIdSet(v.familyId(), id)), guestNameList(v.familyId(), id),
+                expense, photoCount, commentCount, coverUrl);
+    }
+
+    /** C2 네 조건: ①같은 가족 ②삭제 안 됨(①②는 findByIdAndFamilyId가 보장) ③이 이벤트 소속 ④볼 수 있음. */
+    private void validateCoverPhoto(ViewerContext v, Collection collection, Long photoId) {
+        Photo photo = photoRepository.findByIdAndFamilyId(photoId, v.familyId())
+                .orElseThrow(() -> invalidCoverPhoto());
+        if (!belongsToCollection(v.familyId(), collection.getId(), photo)) {
+            throw invalidCoverPhoto();
+        }
+        if (!canViewPhoto(v, photo)) {
+            throw invalidCoverPhoto();
+        }
+    }
+
+    private boolean belongsToCollection(Long familyId, Long collectionId, Photo photo) {
+        if (collectionId.equals(photo.getCollectionId())) {
+            return true;
+        }
+        if (photo.getDiaryId() == null) {
+            return false;
+        }
+        return diaryRepository.findByIdAndFamilyId(photo.getDiaryId(), familyId)
+                .map(Diary::getCollectionId)
+                .map(collectionId::equals)
+                .orElse(false);
+    }
+
+    /** standalone(diary_id null)은 작성자 본인만, 기록에 붙었으면 그 기록의 visibility(VisibilityGuard, TimelineMapper와 같은 규칙). */
+    private boolean canViewPhoto(ViewerContext v, Photo photo) {
+        if (photo.getDiaryId() == null) {
+            return photo.getCreatedBy() != null && photo.getCreatedBy().equals(v.personId());
+        }
+        return diaryRepository.findByIdAndFamilyId(photo.getDiaryId(), v.familyId())
+                .map(diary -> {
+                    Set<Long> subjects = diarySubjectRepository.findByDiaryIdAndFamilyId(diary.getId(), v.familyId())
+                            .stream().map(DiarySubject::getPersonId).collect(Collectors.toSet());
+                    return visibilityGuard.canView(
+                            new VisibleResource(diary.getVisibility(), diary.getCreatedBy(), subjects),
+                            v.personId(), v.isParent());
+                })
+                .orElse(false);
+    }
+
+    private BusinessException invalidCoverPhoto() {
+        return new BusinessException(ErrorCode.VALIDATION_ERROR, "대표로 지정할 수 없는 사진이에요.", "INVALID_COVER_PHOTO");
     }
 
     /** 묶음 요약 — 연결된 거래·일정·기록·사진 집계(MyBatis). 존재/가족 검증 후 조회. */
@@ -319,6 +422,20 @@ public class CollectionService {
         }
         return summaryMapper.selectPhotoCountByCollection(v.familyId(), v.personId(), v.isParent(), ids).stream()
                 .collect(Collectors.toMap(CollectionPhotoCountRow::collectionId, CollectionPhotoCountRow::photoCount));
+    }
+
+    /** [UX-D C3·C4] 이벤트별 커버 사진 1장 → 서명 URL. 쿼리 한 번, N+1 없음. */
+    private Map<Long, String> loadCoverUrlByCollection(ViewerContext v, List<Long> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return summaryMapper.selectCoverPhotoByCollection(v.familyId(), v.personId(), v.isParent(), ids).stream()
+                .collect(Collectors.toMap(CollectionCoverRow::collectionId, row -> signedPhotoUrl(row.photoId())));
+    }
+
+    private String signedPhotoUrl(Long photoId) {
+        long exp = urlSigner.expiryEpochSecond();
+        return "/api/v1/photos/" + photoId + "/raw?exp=" + exp + "&sig=" + urlSigner.sign(photoId, exp);
     }
 
     /** [S8, architecture/39 K13] EVENT 자체의 코멘트 수 — 단일 GROUP BY(목록은 1번, N+1 금지). */

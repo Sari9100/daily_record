@@ -11,7 +11,9 @@ import java.time.Instant;
 /**
  * 이벤트 묶음(앨범/여행 등). 가족 전체 공유(visibility 없음).
  *
- * <p>cover_photo_id 는 photo 도메인 구현 시 설정(현재 보류 — 검증 불가한 참조 미수용).
+ * <p>[UX-D C1, architecture/51] cover_photo_id 는 {@code PUT /collections/{id}/cover}로 지정/해제한다
+ * (검증은 {@code CollectionService}). 저장된 지정값일 뿐 — 실제 노출 여부는 보는 사람 기준으로 서비스가
+ * 매번 다시 계산한다(C3, 응답의 {@code coverUrl}).
  */
 @Entity
 @Table(name = "collection")
@@ -70,5 +72,10 @@ public class Collection extends FamilyScopedEntity {
         this.description = description;
         this.startedAt = startedAt;
         this.endedAt = endedAt;
+    }
+
+    /** [UX-D C1] 전체 수정 PUT과 별개 — 이 메서드로만 바뀐다(실수로 지워지지 않게). */
+    public void changeCoverPhoto(@Nullable Long photoId) {
+        this.coverPhotoId = photoId;
     }
 }

@@ -1,6 +1,7 @@
 package com.familyos.collection.controller;
 
 import com.familyos.collection.dto.CollectionCandidatesResponse;
+import com.familyos.collection.dto.CollectionCoverRequest;
 import com.familyos.collection.dto.CollectionItemsRequest;
 import com.familyos.collection.dto.CollectionItemsResponse;
 import com.familyos.collection.dto.CollectionRequest;
@@ -86,6 +87,13 @@ public class CollectionController {
     public ApiResponse<CollectionResponse> update(@PathVariable Long id,
                                                   @Valid @RequestBody CollectionRequest request) {
         return ApiResponse.ok(collectionService.update(id, request));
+    }
+
+    /** [UX-D C1] 대표 사진 지정/해제 — 전체 수정 PUT과 별도 엔드포인트(실수로 지워지지 않게). */
+    @PutMapping("/{id}/cover")
+    public ApiResponse<CollectionResponse> setCover(@PathVariable Long id,
+                                                     @Valid @RequestBody CollectionCoverRequest request) {
+        return ApiResponse.ok(collectionService.setCover(id, request.photoId()));
     }
 
     @DeleteMapping("/{id}")

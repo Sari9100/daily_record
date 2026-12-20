@@ -13,10 +13,15 @@ import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.error.BusinessException;
+import com.familyos.common.security.VisibilityGuard;
+import com.familyos.diary.repository.DiaryRepository;
+import com.familyos.diary.repository.DiarySubjectRepository;
 import com.familyos.ledger.access.LedgerAccessPolicy;
 import com.familyos.ledger.access.ViewerContext;
 import com.familyos.person.repository.FamilyMembershipRepository;
 import com.familyos.person.repository.PersonRepository;
+import com.familyos.photo.repository.PhotoRepository;
+import com.familyos.storage.UrlSigner;
 import com.familyos.tag.entity.Tag;
 import com.familyos.tag.repository.CollectionTagRepository;
 import com.familyos.tag.repository.TagRepository;
@@ -58,6 +63,11 @@ class CollectionServiceTest {
     @Mock SoftDeleteSupport softDeleteSupport;
     @Mock LedgerAccessPolicy policy;
     @Mock CommentRepository commentRepository;
+    @Mock PhotoRepository photoRepository;
+    @Mock DiaryRepository diaryRepository;
+    @Mock DiarySubjectRepository diarySubjectRepository;
+    @Mock VisibilityGuard visibilityGuard;
+    @Mock UrlSigner urlSigner;
 
     CollectionService service;
 
@@ -65,7 +75,7 @@ class CollectionServiceTest {
     void setUp() {
         service = new CollectionService(collectionRepository, summaryMapper, collectionTagRepository, tagRepository,
                 memberRepository, guestRepository, membershipRepository, personRepository, softDeleteSupport, policy,
-                commentRepository);
+                commentRepository, photoRepository, diaryRepository, diarySubjectRepository, visibilityGuard, urlSigner);
         FamilyContext.set(new AuthUser(10L, 1L, FAMILY_ID, FamilyRole.PARENT));
         lenient().when(policy.viewer()).thenReturn(
                 new ViewerContext(10L, FAMILY_ID, true, Set.of(10L), Set.of(), Set.of(), java.util.Map.of()));
