@@ -22,6 +22,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -42,6 +44,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class AssistantService {
 
     private static final Logger log = LoggerFactory.getLogger(AssistantService.class);
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final AssistantConversationRepository conversationRepository;
     private final AssistantMessageRepository messageRepository;
@@ -162,9 +165,12 @@ public class AssistantService {
 
         StringBuilder full = new StringBuilder();
         try {
+            // [HF-2 D2] Hermes로 보내는 텍스트에만 현재 시각을 붙인다 — DB 저장(chat()에서 이미 완료)과
+            // 화면 표시는 원문 `text` 그대로다.
+            String textForHermes = AssistantTimeContext.prefix(ZonedDateTime.now(KST)) + text;
             HermesChatClient.Result result = hermesChatClient.stream(
                     agent.baseUrl(), agent.apiKey(), personId, conversation.getHermesSessionId(),
-                    text, properties.hermesTimeout(),
+                    textForHermes, properties.hermesTimeout(),
                     delta -> {
                         full.append(delta);
                         if (clientGone.get()) {

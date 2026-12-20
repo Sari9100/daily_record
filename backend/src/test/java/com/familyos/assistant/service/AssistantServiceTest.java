@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -129,7 +130,7 @@ class AssistantServiceTest {
     void chat은_USER_메시지를_먼저_저장한다() throws Exception {
         when(conversationRepository.findFirstByFamilyIdAndPersonIdAndClosedAtIsNullOrderByIdDesc(FAMILY_ID, PERSON_ID))
                 .thenReturn(Optional.of(newConversationEntity(null)));
-        when(hermesChatClient.stream(eq(AGENT.baseUrl()), eq(AGENT.apiKey()), eq(PERSON_ID), any(), eq("안녕"),
+        when(hermesChatClient.stream(eq(AGENT.baseUrl()), eq(AGENT.apiKey()), eq(PERSON_ID), any(), withTimePrefix("안녕"),
                 any(Duration.class), any(), any()))
                 .thenReturn(new HermesChatClient.Result("응답", "sess-1", false));
         CountDownLatch latch = latchOnAssistantSave();
@@ -282,10 +283,37 @@ class AssistantServiceTest {
         assertThat(latch.await(2, TimeUnit.SECONDS)).isTrue();
 
         verify(hermesChatClient).stream(eq(AGENT.baseUrl()), eq(AGENT.apiKey()), eq(PERSON_ID),
-                eq(null), eq("다음 질문"), any(Duration.class), any(), any());
+                eq(null), withTimePrefix("다음 질문"), any(Duration.class), any(), any());
     }
 
     private AssistantConversation argThatClosed() {
         return org.mockito.ArgumentMatchers.argThat(c -> c.getClosedAt() != null);
+    }
+
+    // ---- HF-2 D2: Hermes 로 보내는 텍스트에만 "[지금: …]" 접두사가 붙는다 ----
+
+    /** Hermes 로 보낸 텍스트가 "[지금: …] 한국 시간]\n" + 원문으로 끝나는지 느슨하게 확인(시각은 테스트 시점마다 다름). */
+    private static String withTimePrefix(String originalText) {
+        return argThat(s -> s != null && s.startsWith("[지금: ") && s.endsWith(" 한국 시간]\n" + originalText));
+    }
+
+    @Test
+    void Hermes로_보내는_텍스트에만_지금_접두사가_붙고_저장_메시지는_원문이다() throws Exception {
+        when(conversationRepository.findFirstByFamilyIdAndPersonIdAndClosedAtIsNullOrderByIdDesc(FAMILY_ID, PERSON_ID))
+                .thenReturn(Optional.of(newConversationEntity(null)));
+        when(hermesChatClient.stream(any(), any(), any(), any(), withTimePrefix("점심 12000원"), any(Duration.class), any(), any()))
+                .thenReturn(new HermesChatClient.Result("응답", null, false));
+        CountDownLatch latch = latchOnAssistantSave();
+
+        service.chat("점심 12000원");
+        assertThat(latch.await(2, TimeUnit.SECONDS)).isTrue();
+
+        // USER 저장 메시지는 원문 그대로(접두사 없음) — chat()에서 Hermes 호출보다 먼저 저장된다.
+        ArgumentCaptor<AssistantMessage> captor = ArgumentCaptor.forClass(AssistantMessage.class);
+        verify(messageRepository, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
+        AssistantMessage userMsg = captor.getAllValues().stream()
+                .filter(m -> m.getRole() == MessageRole.USER).findFirst().orElseThrow();
+        assertThat(userMsg.getContent()).isEqualTo("점심 12000원");
+        verify(hermesChatClient).stream(any(), any(), any(), any(), withTimePrefix("점심 12000원"), any(Duration.class), any(), any());
     }
 }
