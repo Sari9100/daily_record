@@ -67,6 +67,10 @@
 | 가계부 | `(tabs)/ledger` | 거래 목록·통계, 계좌, 카테고리 |
 | 이벤트 | `(tabs)/events` | 이벤트(Collection) 목록, 헤더의 "이벤트 만들기"로 신규 생성(`EventCreateSheet`) |
 
+(UX-A, `architecture/46`) 웹에서는 이 뒤에 **비서**(`chatbubbles-outline`, `router.push('/assistant')`)가
+맨 끝에 하나 더 붙는다 — `(tabs)` 라우트가 아니라 `AppTabBar`가 ＋처럼 직접 그리는 항목이라 `NAV_TABS`에는
+없다. 네이티브에는 아직 안 보인다(N-7에서 연다).
+
 일정·기록 화면 컴포넌트는 각각 `screens/ScheduleScreen.tsx`/`DiaryScreen.tsx`로, 이벤트 목록은
 `screens/EventsScreen.tsx`로 옮겨졌고 `calendar.tsx`/`events.tsx`는 이를 렌더하는 얇은 라우트 래퍼다.
 북마크·StandBy 링크를 지키기 위해 옛 라우트 `/schedule`·`/diary`·`/more`·`/collections`는 탭바에서는

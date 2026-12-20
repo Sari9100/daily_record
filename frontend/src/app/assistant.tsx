@@ -16,6 +16,7 @@ import {
   useNewConversation,
   sendAssistantMessage,
 } from '@/api/assistant';
+import { useAssistantManifest } from '@/hooks/use-assistant-manifest';
 
 const MAX_LENGTH = 4000;
 const WIDE_MAX_WIDTH = 720;
@@ -47,6 +48,9 @@ export default function AssistantScreen() {
   const [error, setError] = useState<string | null>(null);
   const [lastFailedText, setLastFailedText] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
+
+  // U3: 비서 화면이 떠 있는 동안만 매니페스트·홈 화면 제목을 비서 전용으로 바꾼다(웹 전용, 훅 내부 가드).
+  useAssistantManifest();
 
   useEffect(() => {
     if (history && !seeded) {

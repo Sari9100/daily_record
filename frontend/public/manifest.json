@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "Family OS",
   "short_name": "Family OS",
   "start_url": "/",
@@ -18,6 +19,19 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "비서",
+      "short_name": "비서",
+      "url": "/assistant",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ]
 }

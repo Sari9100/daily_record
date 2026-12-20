@@ -2261,3 +2261,48 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   `NotificationService` diff 0, 로그·응답에 개인키·`auth`/`p256dh`·알림 본문 없음(grep로 확인 —
   `WebPushSender` 로그는 endpointHost·status·예외 클래스명뿐), `.env` git status 미노출,
   `sw.js`에 `fetch` 리스너 없음.
+
+## 33. UX-A 완료 (2026-12-20, 비서 바로 가기 — 하단 탭 + 비서 전용 홈 화면 앱)
+
+> 근거: `architecture/46_execution_spec_ux_a_assistant_shortcut.md`. 기준 HEAD `3cd20e4`(N-4a까지
+> 배포 확인 — 웹 컨테이너 레이블과 커밋 일치, origin/main 동일). 사용자 결정: 하단 탭과 비서 전용 홈
+> 화면 아이콘 둘 다(U1~U6).
+
+**무엇을 만들었나:**
+- **U1**: `AppTabBar.tsx`에 "비서"(`chatbubbles-outline`, `router.push('/assistant')`)를 ＋처럼 컴포넌트가
+  직접 그리는 특수 항목으로 추가. `NAV_TABS`/`(tabs)` 라우트는 건드리지 않음. 모바일은 `홈·캘린더·＋·
+  가계부·이벤트·비서` 순(맨 끝), 레일·사이드바는 이벤트 다음. `Platform.OS === 'web'` 가드로 웹에서만
+  보이고, 라우트가 아니라서 활성 표시는 없다. `assistantStatus`와 무관하게 항상 보인다(탭이 생겼다
+  사라지는 걸 피하려는 의도 — 연결 안 됐으면 비서 화면 자체가 안내를 보임).
+- **U2**: `public/manifest-assistant.json`(신규) — `id "/assistant"`, `start_url "/assistant"`,
+  이름 "Family OS 비서". 기존 `manifest.json`에 `"id": "/"` 추가(두 앱 구분, 아이콘은 X1대로 동일).
+- **U3**: `hooks/use-assistant-manifest.ts`(신규) — `app/assistant.tsx` 마운트 중 `link[rel=manifest]`
+  href와 `meta[name=apple-mobile-web-app-title]` content를 비서 값으로 바꾸고, 언마운트 시 마운트 직전
+  값으로 되돌린다. 웹 전용(훅 내부에서 `Platform.OS`·`document` 가드).
+- **U5**: `manifest.json`에 `shortcuts`(Android Chrome 길게 누르기 바로 가기 "비서" → `/assistant`)
+  추가.
+- **U4·U6**: 코드 변경 없음(아래 "임의로 정한 것" 참고) / 목업과의 의도적 차이로 기록.
+
+**임의로 정한 것(§33-2):**
+- **U4 첫 번째 규칙("뒤로 갈 곳이 없으면 뒤로 버튼 숨김")에 코드를 추가하지 않음** — `/assistant`는
+  루트 `Stack`(`headerShown:false`)의 한 화면이고, 비서 전용 앱(`start_url "/assistant"`)으로 처음
+  열리면 그 화면이 스택의 첫(유일한) 항목이라 `router.canGoBack()`이 이미 false이며, expo-router/
+  react-navigation은 그 경우 기본적으로 뒤로 버튼을 그리지 않는다(이전 화면이 없으므로). 스펙이 "expo-
+  router 기본 동작을 확인하고, 필요할 때만 `headerLeft`를 조정한다"고 적어, 기본 동작이 이미 요구사항과
+  같다고 판단해 `headerOptions`를 그대로 뒀다 — 실행 환경에서 PWA를 직접 설치해 확인하는 건 §3 사용자
+  확인 절차(아래)로 넘긴다.
+- **U6(목업에 없는 탭)는 문서만 갱신** — `docs/19` §5(목업과의 의도적 차이 목록)에 직접 접근하지 못해
+  (§2 수정 허용 목록에 없음) 대신 이 진행 기록(§33)과 `docs/07-frontend-design.md`의 내비게이션 한 줄에
+  남긴다.
+
+**검증:**
+- `cd frontend && npx tsc --noEmit`: 클린.
+- 자가 확인 ①~④: 금지 파일 diff 0(§2 허용 파일만 변경 확인), 네이티브 분기(`breakpoint==='mobile'`)는
+  `Platform.OS==='web'` 가드로 비서 탭 미렌더, `useAssistantManifest` cleanup이 마운트 직전 값으로
+  복원(코드 검토로 확인 — `prevHref`/`prevTitle`을 클로저에 캡처), 두 매니페스트 JSON `python3 -m
+  json.tool`로 유효성 확인.
+- 리뷰어(폭 360·390 라벨): `mobileItem`은 `flex:1`·가운데 ＋ 는 고정 50px, 좌우 패딩 6px씩이라 360px
+  기준 탭 5개(비서 포함, ＋ 제외) 몫은 `(360-12-50)/5 ≈ 59.6px`, 390px 기준 `≈65.6px` — 가장 긴 라벨
+  (캘린더/가계부/이벤트, 3자) fontSize 11 기준 실측 없이 추정 폭 ~35~40px로 여유가 있어 줄바꿈·말줄임
+  위험 없음(`numberOfLines={1}`은 그대로 안전망).
+- web 배포: GIT_COMMIT 빌드 → up → 레이블 확인 → `curl /manifest-assistant.json` 200/JSON 확인 → push.

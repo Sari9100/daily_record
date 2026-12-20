@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 
 import { NAV_TABS, PLUS_TAB, type NavTab } from '@/constants/nav';
 import { Radius, Spacing } from '@/constants/theme';
@@ -33,12 +34,19 @@ export type AppTabBarProps = { state: TabState; navigation: TabNavigation };
  * wide=214px 라벨 사이드바. ＋ 와 아바타(메뉴)는 라우트가 아니라 이 컴포넌트가 직접 그린다.
  * ＋ 시트·이벤트 만들기 시트·아바타 메뉴를 여기 한 번만 마운트한다(셸 전체에 하나).
  */
+// UX-A U1: 비서는 (tabs) 라우트가 아니라 Stack 화면(`app/assistant.tsx`)이라 `state.routes`에
+// 없다. NAV_TABS는 바꾸지 않고(§2 금지), ＋처럼 이 컴포넌트가 직접 그리는 특수 항목으로 둔다.
+// 웹에서만 보인다 — 네이티브는 아직 비서를 쓸 수 없다(N-7에서 연다).
+const ASSISTANT_TAB = { label: '비서', icon: 'chatbubbles-outline' as keyof typeof Ionicons.glyphMap };
+
 export function AppTabBar({ state, navigation }: AppTabBarProps) {
   const theme = useTheme();
   const breakpoint = useBreakpoint();
+  const router = useRouter();
   const me = useAuthStore((s) => s.me);
   const openQuickAdd = useQuickAddStore((s) => s.open);
   const openProfileMenu = useProfileMenuStore((s) => s.open);
+  const isWeb = Platform.OS === 'web';
 
   const findIndex = (tab: NavTab) => state.routes.findIndex((r) => r.name === tab.screenName);
 
@@ -105,6 +113,27 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
     );
   };
 
+  // 라우트가 아니라 `router.push`로 이동하므로 `state.index` 기준 활성 표시가 없다(U1).
+  const assistantItem = (variant: 'mobile' | 'rail' | 'sidebar') => {
+    const base = variant === 'mobile' ? styles.mobileItem : variant === 'rail' ? styles.railItem : styles.sidebarItem;
+    return (
+      <Pressable
+        key="assistant"
+        accessibilityRole="tab"
+        accessibilityLabel={ASSISTANT_TAB.label}
+        hitSlop={8}
+        onPress={() => router.push('/assistant')}
+        style={base}>
+        <Ionicons name={ASSISTANT_TAB.icon} size={20} color={theme.textSecondary} />
+        {variant !== 'rail' && (
+          <Text style={[styles.itemLabel, { color: theme.textSecondary }]} numberOfLines={1}>
+            {ASSISTANT_TAB.label}
+          </Text>
+        )}
+      </Pressable>
+    );
+  };
+
   const overlays = (
     <>
       <QuickAddSheet />
@@ -122,6 +151,7 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
           {left.map((tab) => tabItem(tab, 'mobile'))}
           {plusButton(50, true)}
           {right.map((tab) => tabItem(tab, 'mobile'))}
+          {isWeb && assistantItem('mobile')}
         </SafeAreaView>
         {overlays}
       </>
@@ -152,7 +182,10 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
           plusButton(48)
         )}
 
-        <View style={styles.railItems}>{NAV_TABS.map((tab) => tabItem(tab, isWide ? 'sidebar' : 'rail'))}</View>
+        <View style={styles.railItems}>
+          {NAV_TABS.map((tab) => tabItem(tab, isWide ? 'sidebar' : 'rail'))}
+          {isWeb && assistantItem(isWide ? 'sidebar' : 'rail')}
+        </View>
 
         <View style={styles.railFooter}>{avatarButton}</View>
       </SafeAreaView>
