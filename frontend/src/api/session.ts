@@ -1,8 +1,10 @@
 import axios from 'axios';
+import { Platform } from 'react-native';
 import { API_BASE_URL } from '@/domain/config';
 import { fetchMe, loginRequest, logoutRequest } from './auth';
 import { useAuthStore } from '@/store/auth';
 import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from '@/lib/storage';
+import { disablePush, syncPushSubscription } from '@/lib/push';
 import type { ApiResponse, Me, TokenResponse } from '@/domain/types';
 
 /** 로그인 → 토큰 저장 + 세션 확정. */
@@ -20,10 +22,21 @@ export async function signIn(loginId: string, password: string): Promise<void> {
     me,
   });
   await saveRefreshToken(res.refreshToken);
+  // [N-4a P20] 이 기기에 이미 권한 허용 + 구독이 남아 있으면(예: 로그아웃 없이 다른 사람으로 재로그인)
+  // 서버에 다시 등록해 소유자를 맞춘다. 실패해도 로그인 자체는 막지 않는다.
+  if (Platform.OS === 'web') void syncPushSubscription();
 }
 
 /** 로그아웃 — 서버 refresh 폐기 시도 후 클라/저장소 초기화. */
 export async function signOut(): Promise<void> {
+  // [N-4a P22] 토큰을 지우기 전에 먼저 — 실패해도 로그아웃은 계속한다.
+  if (Platform.OS === 'web') {
+    try {
+      await disablePush();
+    } catch {
+      // 구독 해제 실패해도 로그아웃은 계속한다.
+    }
+  }
   const refreshToken = useAuthStore.getState().refreshToken;
   if (refreshToken) {
     try {
@@ -75,6 +88,8 @@ export async function bootstrapSession(): Promise<void> {
       refreshToken: tokens.refreshToken,
       me,
     });
+    // [N-4a P20] 앱 시작 뒤 1회 — 권한 허용 + 구독이 남아 있으면 서버에 다시 등록(복구).
+    if (Platform.OS === 'web') void syncPushSubscription();
   } catch {
     await clearRefreshToken();
     useAuthStore.getState().clear();

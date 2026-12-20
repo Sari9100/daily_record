@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -16,11 +16,14 @@ import {
   type DetailLevel,
   type ViewMode,
 } from '@/api/settings';
+import { usePushConfig, useTestPush } from '@/api/push';
 import { useAccounts, useTransactions } from '@/api/ledger';
 import { useFamilyMembers } from '@/api/schedule';
 import { useAuthStore } from '@/store/auth';
+import { useToastStore } from '@/store/toast';
 import { confirmAsync } from '@/lib/confirm';
 import { visibleTo } from '@/lib/visibleTo';
+import { disablePush, enablePush, getPushState, pushSupport, type PushState } from '@/lib/push';
 import type { MemberColor } from '@/domain/types';
 import type { StatsBasis } from '@/domain/ledger';
 
@@ -199,21 +202,28 @@ function NotificationSection() {
   }, [settingsQ.data]);
 
   const notifyOn = settingsQ.data?.notifySharedSpend ?? true;
-  // [UX-9 W19] 다른 알림 토글을 바꿀 때도 이 값을 항상 같이 보낸다(안 보내면 초기화될 수 있어서).
+  // [UX-9 W19, N-4a] 다른 알림 토글을 바꿀 때도 이 값들을 항상 같이 보낸다(안 보내면 초기화될 수 있어서).
   const notifyCommentsOn = settingsQ.data?.notifyComments ?? true;
+  const notifyDailyBriefOn = settingsQ.data?.notifyDailyBrief ?? true;
 
   const toggle = (next: boolean) => {
     updateMut.mutate({
       notifySharedSpend: next,
       notifyMinAmount: minAmountText === '' ? null : Number(minAmountText),
       notifyComments: notifyCommentsOn,
+      notifyDailyBrief: notifyDailyBriefOn,
     });
   };
 
   const changeMinAmount = (text: string) => {
     const digits = text.replace(/[^0-9]/g, '');
     setMinAmountText(digits);
-    updateMut.mutate({ notifySharedSpend: notifyOn, notifyMinAmount: digits === '' ? null : Number(digits), notifyComments: notifyCommentsOn });
+    updateMut.mutate({
+      notifySharedSpend: notifyOn,
+      notifyMinAmount: digits === '' ? null : Number(digits),
+      notifyComments: notifyCommentsOn,
+      notifyDailyBrief: notifyDailyBriefOn,
+    });
   };
 
   const toggleComments = (next: boolean) => {
@@ -221,6 +231,16 @@ function NotificationSection() {
       notifySharedSpend: notifyOn,
       notifyMinAmount: minAmountText === '' ? null : Number(minAmountText),
       notifyComments: next,
+      notifyDailyBrief: notifyDailyBriefOn,
+    });
+  };
+
+  const toggleDailyBrief = (next: boolean) => {
+    updateMut.mutate({
+      notifySharedSpend: notifyOn,
+      notifyMinAmount: minAmountText === '' ? null : Number(minAmountText),
+      notifyComments: notifyCommentsOn,
+      notifyDailyBrief: next,
     });
   };
 
@@ -243,7 +263,107 @@ function NotificationSection() {
         <Toggle value={notifyCommentsOn} onValueChange={toggleComments} disabled={settingsQ.isLoading || updateMut.isPending} />
       </View>
       <Text style={[styles.help, { color: theme.textSecondary }]}>내 항목에 코멘트가 달리거나 나를 언급하면 알려요</Text>
+
+      <View style={styles.sectionGap}>
+        <PushSection />
+      </View>
+
+      <View style={[styles.toggleRow, styles.toggleRowGap]}>
+        <Text style={[styles.label, { color: theme.text }]}>아침 8시 오늘 일정</Text>
+        <Toggle value={notifyDailyBriefOn} onValueChange={toggleDailyBrief} disabled={settingsQ.isLoading || updateMut.isPending} />
+      </View>
+      <Text style={[styles.help, { color: theme.textSecondary }]}>
+        오늘 일정이 있으면 아침 8시에 알려요. 이 기기에서 푸시 받기가 켜져 있어야 해요
+      </Text>
     </SettingRow>
+  );
+}
+
+/**
+ * [N-4a P20·P21] "이 기기에서 푸시 받기" + 테스트 알림. 네이티브(APK)는 아직 지원하지 않는다(N-4b) —
+ * 안내 한 줄만 보인다. 기기 상태(지원 여부·권한·구독 여부)는 전부 브라우저에서 직접 읽는다.
+ */
+function PushSection() {
+  const theme = useTheme();
+  const showToast = useToastStore((s) => s.showToast);
+  const configQ = usePushConfig();
+  const testMut = useTestPush();
+  const [state, setState] = useState<PushState>({ permission: 'unsupported', subscribed: false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refreshState = async () => {
+    setState(await getPushState());
+  };
+
+  useEffect(() => {
+    if (Platform.OS === 'web') void refreshState();
+  }, []);
+
+  if (Platform.OS !== 'web') {
+    return <Text style={[styles.help, { color: theme.textSecondary }]}>앱 푸시는 다음 업데이트에서 지원해요</Text>;
+  }
+
+  const support = pushSupport();
+  const canEnable = support === 'supported' && state.permission !== 'denied' && (configQ.data?.enabled ?? false);
+  const disabledReason = !state.subscribed && !canEnable
+    ? support === 'unsupported'
+      ? '이 브라우저는 푸시를 지원하지 않아요'
+      : support === 'ios-needs-home-screen'
+        ? 'iPhone은 홈 화면에 추가한 앱에서 켤 수 있어요'
+        : state.permission === 'denied'
+          ? '알림이 차단돼 있어요. 기기 설정에서 허용해 주세요'
+          : '지금은 푸시를 쓸 수 없어요'
+    : null;
+
+  // [탭 핸들러 안에서만 Notification.requestPermission 호출 — lib/push.ts enablePush 주석 참고]
+  const handleToggle = async (next: boolean) => {
+    setError(null);
+    setBusy(true);
+    try {
+      if (next) {
+        if (!configQ.data?.vapidPublicKey) throw new Error('지금은 푸시를 쓸 수 없어요.');
+        await enablePush(configQ.data.vapidPublicKey);
+      } else {
+        await disablePush();
+      }
+      await refreshState();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '설정을 바꾸지 못했어요.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTest = async () => {
+    try {
+      await testMut.mutateAsync();
+      showToast({ message: '보냈어요' });
+    } catch (e) {
+      showToast({ message: e instanceof Error ? e.message : '테스트 알림을 보내지 못했어요.' });
+    }
+  };
+
+  return (
+    <View>
+      <View style={styles.toggleRow}>
+        <Text style={[styles.label, { color: theme.text }]}>이 기기에서 푸시 받기</Text>
+        <Toggle value={state.subscribed} onValueChange={handleToggle} disabled={busy || (!state.subscribed && !canEnable)} />
+      </View>
+      {disabledReason && <Text style={[styles.help, { color: theme.textSecondary }]}>{disabledReason}</Text>}
+      {error && <Text style={{ color: theme.danger, fontSize: 13 }}>{error}</Text>}
+      {state.subscribed && (
+        <Button
+          label="테스트 알림 보내기"
+          variant="outline"
+          size="sm"
+          onPress={handleTest}
+          loading={testMut.isPending}
+          disabled={testMut.isPending}
+          style={styles.testBtn}
+        />
+      )}
+    </View>
   );
 }
 
@@ -356,6 +476,8 @@ const styles = StyleSheet.create({
   help: { fontSize: 13, lineHeight: 19 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   toggleRowGap: { marginTop: Spacing.three },
+  sectionGap: { marginTop: Spacing.three, gap: Spacing.two },
+  testBtn: { marginTop: Spacing.two, alignSelf: 'flex-start' },
   colorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
   colorChipWrap: { alignItems: 'center', gap: 4, width: 56 },
   colorSwatch: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },

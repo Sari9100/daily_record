@@ -22,6 +22,8 @@ export type PersonSetting = {
   notifyMinAmount: number | null;
   /** [S8, UX-9] 내 항목에 코멘트·멘션이 달렸을 때 알림 수신 여부. */
   notifyComments: boolean;
+  /** [N-4a] 아침 8시 오늘 일정 푸시 수신 여부(계정 단위). */
+  notifyDailyBrief: boolean;
 };
 
 const DEFAULT_SETTINGS: PersonSetting = {
@@ -35,6 +37,7 @@ const DEFAULT_SETTINGS: PersonSetting = {
   notifySharedSpend: true,
   notifyMinAmount: null,
   notifyComments: true,
+  notifyDailyBrief: true,
 };
 
 export function useSettings() {
@@ -73,11 +76,20 @@ export function useUpdateSettings() {
  * null=기본값(자동 배정)으로 초기화. 다른 구성원이 쓰는 색을 고르면 422 `MEMBER_COLOR_TAKEN`
  * (axios 인터셉터가 `error.message`를 서버 한국어 메시지로 바꿔준다).
  */
-/** [S5 N13] 알림 수신 설정, `PUT /me/settings/notifications`. 전체 교체 — notifyMinAmount=null 은 하한 없음. */
+/**
+ * [S5 N13, N-4a] 알림 수신 설정, `PUT /me/settings/notifications`. 전체 교체 — notifyMinAmount=null
+ * 은 하한 없음. `notifyDailyBrief`는 늘 같이 보낸다(안 보내면 서버가 null로 받아 "유지"하지만, 이
+ * 엔드포인트를 부르는 모든 화면 코드가 항상 현재 값을 동봉하는 쪽으로 통일한다, UX-9 W19와 같은 방식).
+ */
 export function useUpdateNotificationSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { notifySharedSpend: boolean; notifyMinAmount: number | null; notifyComments: boolean }) => {
+    mutationFn: async (body: {
+      notifySharedSpend: boolean;
+      notifyMinAmount: number | null;
+      notifyComments: boolean;
+      notifyDailyBrief: boolean;
+    }) => {
       const res = await api.put<ApiResponse<PersonSetting>>('/me/settings/notifications', body);
       if (!res.data.data) throw new Error(res.data.error?.message ?? '알림 설정 저장에 실패했습니다.');
       return res.data.data;

@@ -19,11 +19,12 @@ function isStandbyRoute(): boolean {
 }
 
 /**
- * [N-W P4] 홈 화면에 추가해 실행 중인지 — iOS Safari는 `navigator.standalone`, 그 외(Android
- * Chrome 등)는 `display-mode: standalone` 미디어쿼리로 판정한다. 경로와 무관하므로
- * `_layout.tsx`의 `/standby` 폴링(경로 기준)은 바꾸지 않는다.
+ * [N-W P4, N-4a P20] 홈 화면에 추가해 실행 중인지 — iOS Safari는 `navigator.standalone`, 그 외
+ * (Android Chrome 등)는 `display-mode: standalone` 미디어쿼리로 판정한다. 경로와 무관하므로
+ * `_layout.tsx`의 `/standby` 폴링(경로 기준)은 바꾸지 않는다. `lib/push.ts`가 iOS 홈 화면 앱 판정에
+ * 재사용하므로 export한다.
  */
-function isStandaloneWebApp(): boolean {
+export function isStandaloneWebApp(): boolean {
   if (typeof window === 'undefined') return false;
   const standaloneMedia = window.matchMedia?.('(display-mode: standalone)').matches === true;
   const iosStandalone = (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
