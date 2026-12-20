@@ -87,7 +87,33 @@ docker compose up -d family-os-api family-os-web
      설치"를 허용해야 한다.
 - 운영 API 도메인이 Cloudflare Access 로그인 뒤에 있으면 앱(네이티브 WebView가 아닌 네이티브 HTTP
   요청)이 막힐 수 있다 — 실기기 확인 시 함께 점검한다.
-- iOS(TestFlight, N-B)는 Apple Developer 가입 후 같은 `eas.json`을 재사용해 별도로 진행한다.
+- iOS(TestFlight, N-B)는 Apple Developer 가입 후 같은 `eas.json`을 재사용해 별도로 진행한다. 아래 절 참고.
+
+## 앱 빌드 — iOS TestFlight (N-B, architecture/43)
+> **보류(2026-12-20) — iPhone은 홈 화면 웹 앱(스펙 44, N-W)으로 간다.** 유료 Apple Developer
+> 멤버십 없이 가는 쪽으로 계획이 바뀌어, 아래 빌드·submit 단계는 실행하지 않는다. 설정(`app.json`·
+> `eas.json`)만 남겨 둔다 — 나중에 재개할 수도 있다.
+- 전제: Apple Developer Program 가입·승인 완료(최대 48시간 소요 — 승인 전에는 서명이 실패한다, B6).
+- `frontend/app.json`의 `ios.config.usesNonExemptEncryption: false`(I1) — 앱이 HTTPS만 쓰고 자체
+  암호화가 없어 수출 규정 면제 대상이라, 업로드마다 뜨는 질문을 없앤다. (`npx expo config --type
+  public`은 이 필드를 보여주지 않는다 — 네이티브 빌드 전용이라 공개 매니페스트에서 빠진다. 확인하려면
+  `npx expo config --type prebuild`를 쓴다.)
+- `frontend/eas.json`에 `build.production`(`ios`만, `distribution`은 기본값 `store`) 추가 — Android의
+  `preview`(internal/APK)와 달리 TestFlight는 App Store 배포용 빌드가 필요하다(ad hoc은 기기 UDID를
+  하나씩 등록해야 해서 맞지 않음, B3). `submit.production.ios`는 처음엔 비워 두고, 첫 `eas submit`이
+  App Store Connect 앱을 묻거나 만들게 한다 — 그때 생기는 `ascAppId`를 채우고 별도 커밋으로 남긴다.
+- 인증서·프로비저닝은 EAS가 만들어 보관한다. Apple ID 로그인·2단계 인증은 **사용자가 직접** 터미널에서
+  한다 — 비밀번호·인증 코드·앱 전용 암호는 세션이 출력하거나 저장하지 않는다(I5).
+- 순서:
+  1. `cd frontend && npx eas-cli@latest build -p ios --profile production`(Apple ID 로그인 프롬프트에
+     사용자가 직접 응답)
+  2. `npx eas-cli@latest submit -p ios --latest` — App Store Connect 앱이 없으면 새로 만든다.
+  3. 테스터는 **내부 테스트 그룹**(Apple 베타 심사 불필요, 최대 100명, B4) — App Store Connect "사용자
+     및 액세스"에서 Apple ID를 초대하고(사용자가 웹에서 직접) TestFlight 내부 그룹에 추가한다.
+  4. 업로드 처리(Apple 쪽 10~30분)가 끝나면 iPhone에 TestFlight 앱을 설치하고 초대를 수락한다.
+- 다음 업로드부터는 `ios.buildNumber`를 직접 올려 커밋한다(`appVersionSource: "local"` 유지).
+- 정식 심사 제출·스토어 설명·스크린샷·개인정보 처리방침 URL은 이번 범위가 아니다 — TestFlight 내부
+  테스트에는 필요 없다(I7).
 
 ## 구성원별 직접 연결(C트랙, docs/10 §11)
 - `family-os-mcp` 포트는 `127.0.0.1:8088:3000`(호스트 전용 — LAN/Tailscale 노출 차단). Hermes는

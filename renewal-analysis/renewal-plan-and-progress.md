@@ -2106,3 +2106,41 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
 - 자가 확인 ①~④: 금지 파일 diff 0(상시 제외 3종 외), `expo config --type public`에 4개 식별자 필드
   모두 노출, A4 표에서 네이티브가 window/document에 닿는 곳 0(F4만 고쳐서 0으로 만듦), `eas.json`
   비밀값 0.
+
+## 30. N-B 진행 (2026-12-20, iPhone TestFlight 첫 배포 — 설정만, 앱 코드 무수정)
+
+> **보류(2026-12-20) — iPhone은 홈 화면 웹 앱(스펙 44, N-W)으로 간다.** 유료 Apple Developer
+> 멤버십 없이 가는 쪽으로 계획이 바뀌어, 빌드·submit은 실행하지 않았다. 아래는 설정 변경만의 기록.
+
+> 근거: `architecture/43_execution_spec_nb_ios_testflight.md`. 기준 HEAD `0f3134f`(N-A + EAS 프로젝트
+> 연결, origin/main 동일). 계기: 사용자가 Apple Developer Program에 가입(2026-12-20). 이번엔
+> `app.json`/`eas.json`/문서만 바뀐다 — `frontend/src`는 diff 0(I8, N-A에서 네이티브 공통 경로를 이미
+> 점검했으므로 iOS 전용 코드 수정은 없음).
+
+**무엇을 만들었나:**
+- **I1** — `frontend/app.json`의 `ios.config.usesNonExemptEncryption: false` 추가(B5 — HTTPS만 쓰고
+  자체 암호화가 없어 수출 규정 면제, 업로드마다 뜨는 질문을 없앤다).
+- **I2** — `frontend/eas.json`에 `build.production` 추가: `ios`만(`android` 키 없음 — Android 정식
+  배포(AAB)는 지금 만들지 않는다, APK로 충분), `distribution`은 키를 아예 안 둬서 기본값 `store`,
+  `env.EXPO_PUBLIC_API_BASE_URL`은 `preview`와 같은 운영 주소.
+- **I3** — `submit.production.ios`를 빈 객체로만 둠 — 첫 `eas submit`이 App Store Connect 앱을
+  만들거나 고르도록 묻는다. 그때 나오는 `ascAppId`는 두 번째 커밋으로 남긴다(아직 실행 전이면 이
+  문서를 갱신).
+- **확인** — `npx expo config --type public`은 `ios.config` 블록 자체를 보여주지 않는다(네이티브
+  빌드 전용 필드라 공개 매니페스트에서 빠짐 — 스펙 §3-1의 가정과 다름, §30-2 참고). 대신 `npx expo
+  config --type prebuild`로 `ios.config.usesNonExemptEncryption: false`가 실제로 반영됨을 확인했다.
+  `bundleIdentifier`·`buildNumber`는 두 명령 모두에서 보인다.
+
+**임의로 정한 것(§30-2):**
+- **자가 확인 수단을 `--type public`에서 `--type prebuild`로 바꿈** — 스펙 §3-1은 "`npx expo config
+  --type public`으로 `ios.config.usesNonExemptEncryption`과 bundleIdentifier를 확인한다"고 했지만,
+  실행해 보니 `--type public`은 `ios.config` 블록을 아예 내려주지 않는다(설계상 네이티브 빌드 전용
+  필드는 공개 매니페스트에 포함하지 않는 것으로 보임). 같은 목적(값이 실제로 반영됐는지 읽기 전용
+  확인)을 달성할 수 있는 `--type prebuild`로 바꿔 확인했다 — 둘 다 조회만 하는 명령이라 위험은 없다.
+
+**검증:**
+- `git diff`가 `frontend/app.json`·`frontend/eas.json`·문서(`deploy/README.md`,
+  이 파일)뿐이다. `frontend/src` diff 0.
+- `eas.json`에 비밀값 0(ascAppId·appleTeamId는 비밀값 아님 — 아직 없음. 앱 전용 암호·API 키 파일
+  경로 없음).
+- `usesNonExemptEncryption: false`·`buildNumber`는 `--type prebuild`로 확인.
