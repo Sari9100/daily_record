@@ -75,7 +75,11 @@ export function EventCard({
         horizontal && styles.cardHorizontal,
         selected && { borderColor: theme.primary, borderWidth: 2 },
       ]}>
-      <EventCover id={collection.id} height={horizontal ? undefined : 130} style={horizontal ? styles.coverHorizontal : undefined}>
+      <EventCover
+        id={collection.id}
+        imageUrl={collection.coverUrl}
+        height={horizontal ? undefined : 130}
+        style={horizontal ? styles.coverHorizontal : undefined}>
         {dday && (
           <View style={[styles.ddayTag, { backgroundColor: 'rgba(0,0,0,0.55)' }]}>
             <Text style={styles.ddayText}>{dday}</Text>

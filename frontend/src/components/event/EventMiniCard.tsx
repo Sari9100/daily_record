@@ -19,7 +19,7 @@ export function EventMiniCard({ collection, onPress }: { collection: Collection;
     <Pressable
       onPress={onPress}
       style={[styles.card, { width: widthPct, backgroundColor: theme.surface, borderColor: theme.ring }]}>
-      <EventCover id={collection.id} height={84} />
+      <EventCover id={collection.id} imageUrl={collection.coverUrl} height={84} />
       <View style={styles.body}>
         <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
           {collection.name}

@@ -20,6 +20,11 @@ export type Collection = {
   photoCount: number;
   /** [S8, UX-9] 이 이벤트 자체에 달린 코멘트 수. */
   commentCount: number;
+  /**
+   * [UX-D C3] 보는 사람 기준 커버 서명 URL. 지정 사진(coverPhotoId)을 이 사람이 볼 수 있으면 그것,
+   * 아니면 볼 수 있는 가장 이른 사진, 없으면 null(그라데이션으로 표시).
+   */
+  coverUrl: string | null;
 };
 
 export type CollectionCreate = {

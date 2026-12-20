@@ -11,6 +11,7 @@ import { mediaUrl } from '@/domain/config';
 import type { TransactionType } from '@/domain/ledger';
 import type { TimelineDay, TimelineItem, TimelineItemType } from '@/domain/types';
 import { formatWon } from '@/lib/amount';
+import { usePhotoViewerStore, type ViewerPhoto } from '@/store/photoViewer';
 
 export type EventTimelineFilter = 'ALL' | TimelineItemType;
 
@@ -63,13 +64,21 @@ function buildRows(items: TimelineItem[], filter: EventTimelineFilter): Row[] {
   return rows;
 }
 
-function PhotoThumbs({ urls }: { urls: string[] }) {
+/** [UX-D V4 ①] photos에 id가 있으면 각 썸네일을 누를 때 그 id로 뷰어를 연다. */
+function PhotoThumbs({ photos, onPressPhoto }: { photos: { id: number; url: string }[]; onPressPhoto?: (photoId: number) => void }) {
   const theme = useTheme();
   return (
     <View style={styles.photoRow}>
-      {urls.slice(0, 4).map((url, i) => (
-        <Image key={i} source={{ uri: mediaUrl(url) }} style={[styles.photoThumb, { backgroundColor: theme.grid }]} resizeMode="cover" />
-      ))}
+      {photos.slice(0, 4).map((p) => {
+        const img = <Image source={{ uri: mediaUrl(p.url) }} style={[styles.photoThumb, { backgroundColor: theme.grid }]} resizeMode="cover" />;
+        return onPressPhoto ? (
+          <Pressable key={p.id} onPress={() => onPressPhoto(p.id)}>
+            {img}
+          </Pressable>
+        ) : (
+          <View key={p.id}>{img}</View>
+        );
+      })}
     </View>
   );
 }
@@ -85,17 +94,20 @@ function ItemRow({
   item,
   onPress,
   onOpenComments,
+  onOpenPhoto,
   transactionMeta,
 }: {
   item: TimelineItem;
   onPress: () => void;
   /** [UX-9 W17] PHOTO는 이 행에 오지 않으므로 항상 호출 가능. */
   onOpenComments?: () => void;
+  /** [UX-D V4 ①] 기록 행 안의 사진 썸네일을 누르면(행 나머지는 지금처럼 기록으로 이동). */
+  onOpenPhoto?: (photoId: number) => void;
   transactionMeta: Map<number, TransactionMeta>;
 }) {
   const theme = useTheme();
   const pressable = item.type !== 'PHOTO';
-  const diaryPhotoUrls = item.type === 'DIARY' ? (item.photos ?? []).map((p) => p.url) : [];
+  const diaryPhotos = item.type === 'DIARY' ? (item.photos ?? []) : [];
   const meta = item.type === 'TRANSACTION' ? transactionMeta.get(item.id) : undefined;
   const amount = item.type === 'TRANSACTION' && item.amount != null ? amountStyle(meta, theme) : null;
   const commentCount = item.commentCount ?? 0;
@@ -128,7 +140,7 @@ function ItemRow({
             </Pressable>
           )}
         </View>
-        {diaryPhotoUrls.length > 0 && <PhotoThumbs urls={diaryPhotoUrls} />}
+        {diaryPhotos.length > 0 && <PhotoThumbs photos={diaryPhotos} onPressPhoto={onOpenPhoto} />}
       </View>
       {amount && (
         <Text style={[styles.amount, { color: amount.color }]}>
@@ -148,9 +160,11 @@ function isUploadTimeFallback(item: TimelineItem): boolean {
   return item.type === 'PHOTO' && item.takenAt == null;
 }
 
-function PhotoGroupRow({ items }: { items: TimelineItem[] }) {
+function PhotoGroupRow({ items, onOpenPhoto }: { items: TimelineItem[]; onOpenPhoto?: (photoId: number) => void }) {
   const theme = useTheme();
-  const urls = items.map((i) => i.thumbnailUrl).filter((u): u is string => !!u);
+  const photos = items
+    .filter((i): i is TimelineItem & { thumbnailUrl: string } => !!i.thumbnailUrl)
+    .map((i) => ({ id: i.id, url: i.thumbnailUrl }));
   const hasUploadTimeFallback = items.some(isUploadTimeFallback);
   return (
     <View style={styles.row}>
@@ -160,7 +174,7 @@ function PhotoGroupRow({ items }: { items: TimelineItem[] }) {
       </View>
       <View style={styles.grow}>
         <Text style={[styles.title, { color: theme.textSecondary }]}>사진 {items.length}장</Text>
-        <PhotoThumbs urls={urls} />
+        <PhotoThumbs photos={photos} onPressPhoto={onOpenPhoto} />
         {/* [P4] 묶음 안에 촬영 시각 없는 사진이 하나라도 있으면 한 줄 안내(기존 캡션 크기). */}
         {hasUploadTimeFallback && (
           <Text style={[styles.noteLine, { color: theme.textSecondary }]}>촬영 시각이 없는 사진은 올린 시각으로 놓았어요</Text>
@@ -170,16 +184,38 @@ function PhotoGroupRow({ items }: { items: TimelineItem[] }) {
   );
 }
 
+/** [UX-D V4 ①] 현재 화면에 보이는(필터 적용 후) 순서 그대로 사진을 평탄화 — 뷰어가 넘겨 볼 전체 범위. */
+function collectVisiblePhotos(visibleDays: { date: string; rows: Row[] }[]): ViewerPhoto[] {
+  const photos: ViewerPhoto[] = [];
+  for (const d of visibleDays) {
+    for (const row of d.rows) {
+      if (row.kind === 'PHOTO_GROUP') {
+        for (const item of row.items) {
+          if (item.thumbnailUrl) photos.push({ id: item.id, url: item.thumbnailUrl, takenAt: item.takenAt ?? null });
+        }
+      } else if (row.item.type === 'DIARY') {
+        for (const p of row.item.photos ?? []) {
+          photos.push({ id: p.id, url: p.url, takenAt: p.takenAt });
+        }
+      }
+    }
+  }
+  return photos;
+}
+
 /** X7·X8 — 날짜별 통합 타임라인(오래된 순, 서버 응답 순서 그대로). */
 export function EventTimeline({
   days,
   filter,
+  collectionId,
   onOpenItem,
   onOpenComments,
   transactionMeta,
 }: {
   days: TimelineDay[];
   filter: EventTimelineFilter;
+  /** [UX-D V4 ①·V7] 사진 뷰어의 이벤트 문맥 — 대표 사진 지정 버튼이 이 id로 PUT한다. */
+  collectionId: number;
   onOpenItem: (item: TimelineItem) => void;
   /** [UX-9 W17] 💬 n 배지를 눌렀을 때 — PHOTO는 배지가 없어 호출되지 않는다. */
   onOpenComments?: (item: TimelineItem) => void;
@@ -187,9 +223,17 @@ export function EventTimeline({
   transactionMeta: Map<number, TransactionMeta>;
 }) {
   const theme = useTheme();
+  const openViewer = usePhotoViewerStore((s) => s.open);
   const visibleDays = days
     .map((d) => ({ date: d.date, rows: buildRows(d.items, filter) }))
     .filter((d) => d.rows.length > 0);
+  const allPhotos = collectVisiblePhotos(visibleDays);
+
+  const onOpenPhoto = (photoId: number) => {
+    const index = allPhotos.findIndex((p) => p.id === photoId);
+    if (index === -1) return;
+    openViewer(allPhotos, index, { type: 'event', collectionId });
+  };
 
   return (
     <View>
@@ -198,13 +242,14 @@ export function EventTimeline({
           <Text style={[styles.dayHeader, { color: theme.text }]}>{dayLabel(d.date)}</Text>
           {d.rows.map((row, i) =>
             row.kind === 'PHOTO_GROUP' ? (
-              <PhotoGroupRow key={`photo-${i}`} items={row.items} />
+              <PhotoGroupRow key={`photo-${i}`} items={row.items} onOpenPhoto={onOpenPhoto} />
             ) : (
               <ItemRow
                 key={`${row.item.type}-${row.item.id}`}
                 item={row.item}
                 onPress={() => onOpenItem(row.item)}
                 onOpenComments={onOpenComments ? () => onOpenComments(row.item) : undefined}
+                onOpenPhoto={onOpenPhoto}
                 transactionMeta={transactionMeta}
               />
             ),

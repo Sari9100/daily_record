@@ -1,5 +1,7 @@
-import { type ReactNode } from 'react';
-import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Image, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+
+import { mediaUrl } from '@/domain/config';
 
 /**
  * 커버(X1) — 커버 사진이 없어서(서명 URL 미제공) id % 6 로 고르는 6색 그라데이션.
@@ -16,18 +18,23 @@ const GRADIENTS: readonly [string, string, string][] = [
 
 export function EventCover({
   id,
+  imageUrl,
   height,
   radius = 0,
   children,
   style,
 }: {
   id: number;
+  /** [UX-D C7] 있으면 그라데이션 대신 사진을 꽉 채워(`cover`) 그린다. 불러오지 못하면 그라데이션으로 되돌린다. */
+  imageUrl?: string | null;
   /** 지정하지 않으면 높이를 정하지 않는다(부모의 stretch로 채우는 가로 배치용, G2). */
   height?: number;
   radius?: number;
   children?: ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const showImage = !!imageUrl && !imageFailed;
   const colors = GRADIENTS[((id % GRADIENTS.length) + GRADIENTS.length) % GRADIENTS.length];
 
   const webStyle =
@@ -36,7 +43,22 @@ export function EventCover({
       : { backgroundColor: colors[0] };
 
   return (
-    <View style={[styles.base, height != null ? { height } : styles.fill, { borderRadius: radius }, webStyle, style]}>
+    <View
+      style={[
+        styles.base,
+        height != null ? { height } : styles.fill,
+        { borderRadius: radius },
+        showImage ? null : webStyle,
+        style,
+      ]}>
+      {showImage && (
+        <Image
+          source={{ uri: mediaUrl(imageUrl as string) }}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+          onError={() => setImageFailed(true)}
+        />
+      )}
       {children}
     </View>
   );

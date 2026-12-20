@@ -116,6 +116,19 @@ export function useDeleteCollection() {
   });
 }
 
+/** [UX-D V7] 대표 사진 지정/해제 — `photoId=null`이면 해제. 성공 시 목록·상세·캘린더 쿼리 무효화. */
+export function useSetCover() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, photoId }: { id: number; photoId: number | null }) => {
+      const res = await api.put<ApiResponse<Collection>>(`/collections/${id}/cover`, { photoId });
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '대표 사진 지정에 실패했습니다.');
+      return res.data.data;
+    },
+    onSuccess: () => invalidateCollections(qc),
+  });
+}
+
 /** [R-b §2.5] 가져오기 후보 일괄 연결. */
 export function useLinkCollectionItems() {
   const qc = useQueryClient();

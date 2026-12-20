@@ -167,7 +167,7 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
       <>
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView ref={scrollRef} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-            <EventCover id={collection.id} height={150} radius={Radius.lg} />
+            <EventCover id={collection.id} imageUrl={collection.coverUrl} height={150} radius={Radius.lg} />
             <Text style={[styles.title, { color: theme.text }]}>{collection.name}</Text>
             {headLine && <Text style={[styles.sub, { color: theme.textSecondary }]}>{headLine}</Text>}
 
@@ -217,6 +217,7 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
                   <EventTimeline
                     days={days}
                     filter={tab}
+                    collectionId={collection.id}
                     onOpenItem={openItem}
                     onOpenComments={(item) => openItem(item, { tab: 'comments' })}
                     transactionMeta={transactionMeta}

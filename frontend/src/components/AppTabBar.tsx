@@ -15,6 +15,7 @@ import { OfflineBanner } from '@/components/ui/OfflineBanner';
 import { QuickAddSheet } from '@/components/QuickAddSheet';
 import { EventCreateSheet } from '@/components/EventCreateSheet';
 import { ProfileMenu } from '@/components/ProfileMenu';
+import { PhotoViewer } from '@/components/photo/PhotoViewer';
 
 /**
  * `Tabs`의 `tabBar` 렌더 프롭(18번 §2.2). react-navigation의 `BottomTabBarProps`를
@@ -145,6 +146,8 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
       <EventCreateSheet />
       <ProfileMenu />
       <OfflineBanner />
+      {/* UX-D V3: 공용 사진 뷰어 — 셸에 한 번만 마운트. */}
+      <PhotoViewer />
     </>
   );
 
