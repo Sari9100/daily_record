@@ -15,8 +15,9 @@ import { type PropsWithChildren } from 'react';
 
 /**
  * [UX-B B5 ①, architecture/48] 번들이 실행되기 전에 viewport 메타를 고쳐 첫 렌더부터 올바른 폭이
- * 되게 한다. `lib/displayScale.ts`의 `computeViewport`/상수(B4)를 문자열로 옮긴 사본이다 — 로직을
- * 바꿀 때는 그 파일도 반드시 같이 고친다(그 파일이 단일 진실 원천).
+ * 되게 한다. [HF-2 Z1·Z2, architecture/49] 휴대폰 웹이면 배율과 상관없이 `maximum-scale`을 붙여
+ * iOS의 입력칸 자동 확대를 막는다. `lib/displayScale.ts`의 `computeViewport`(B4·Z1)를 문자열로
+ * 옮긴 사본이다 — 로직을 바꿀 때는 그 파일도 반드시 같이 고친다(그 파일이 단일 진실 원천).
  */
 const INLINE_DISPLAY_SCALE_SCRIPT = `(function () {
   try {
@@ -37,11 +38,15 @@ const INLINE_DISPLAY_SCALE_SCRIPT = `(function () {
       var w = window.screen.width;
       var h = window.screen.height;
       var shortSide = Math.min(w, h);
-      if (shortSide < MOBILE_SHORT_SIDE_MAX && scale !== 1) {
-        var longSide = Math.max(w, h);
-        var landscape = !!(window.matchMedia && window.matchMedia('(orientation: landscape)').matches);
-        var deviceWidth = landscape ? longSide : shortSide;
-        content = 'width=' + Math.round(deviceWidth / scale) + ', initial-scale=' + scale + ', shrink-to-fit=no';
+      if (shortSide < MOBILE_SHORT_SIDE_MAX) {
+        if (scale === 1) {
+          content = 'width=device-width, initial-scale=1, maximum-scale=1, shrink-to-fit=no';
+        } else {
+          var longSide = Math.max(w, h);
+          var landscape = !!(window.matchMedia && window.matchMedia('(orientation: landscape)').matches);
+          var deviceWidth = landscape ? longSide : shortSide;
+          content = 'width=' + Math.round(deviceWidth / scale) + ', initial-scale=' + scale + ', maximum-scale=' + scale + ', shrink-to-fit=no';
+        }
       }
     }
     var meta = document.querySelector('meta[name="viewport"]');

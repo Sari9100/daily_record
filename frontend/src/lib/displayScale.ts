@@ -2,8 +2,10 @@ import { Platform } from 'react-native';
 
 /**
  * UX-B(architecture/48) — 휴대폰 웹에서만 viewport 메타의 폭을 "기기폭 ÷ 배율"로 바꿔 화면 전체를
- * 같은 비율로 키운다(B1~B6). 이 파일이 B4의 단일 진실 원천이다 — `app/+html.tsx`의 인라인 스크립트는
- * `computeViewport`/상수 로직을 문자열로 옮긴 사본이니, 여기를 고치면 그쪽도 같이 고친다.
+ * 같은 비율로 키운다(B1~B6). HF-2(architecture/49) Z1·Z2 — 휴대폰 웹이면 배율과 상관없이 항상
+ * `maximum-scale`을 붙여 iOS의 입력칸 자동 확대를 막는다. 이 파일이 computeViewport 로직의 단일
+ * 진실 원천이다 — `app/+html.tsx`의 인라인 스크립트는 이 로직을 문자열로 옮긴 사본이니, 여기를
+ * 고치면 그쪽도 같이 고친다.
  */
 
 export type DisplayScaleKey = 'normal' | 'large' | 'xlarge';
@@ -62,9 +64,12 @@ export function isMobileWeb(): boolean {
 }
 
 /**
- * B4 — 순수 함수. screenW/screenH는 방향에 무관한 기기의 두 변(어느 쪽이 가로/세로인지는 `landscape`로
- * 판단). `/standby`는 항상 기본값(B3), 짧은 변이 640 이상이면 태블릿·데스크톱으로 보고 기본값,
- * scale이 1(보통)이어도 기본값 — 그 외에는 `width=${기기폭/scale 반올림}, initial-scale=${scale}`.
+ * B4·HF-2 Z1 — 순수 함수. screenW/screenH는 방향에 무관한 기기의 두 변(어느 쪽이 가로/세로인지는
+ * `landscape`로 판단). `/standby`는 항상 기본값(B3), 짧은 변이 640 이상이면 태블릿·데스크톱으로 보고
+ * 기본값(둘 다 `maximum-scale` 없음) — 그 둘을 뺀 휴대폰 웹에서는 배율(scale)과 상관없이 항상
+ * `maximum-scale`을 붙인다(Z1 — iOS가 이 값을 보면 입력칸 자동 확대를 하지 않는다): scale이
+ * 1(보통)이면 `width=device-width, initial-scale=1, maximum-scale=1`, 아니면
+ * `width=${기기폭/scale 반올림}, initial-scale=${scale}, maximum-scale=${scale}`.
  */
 export function computeViewport(
   screenW: number,
@@ -77,11 +82,11 @@ export function computeViewport(
 
   const shortSide = Math.min(screenW, screenH);
   if (shortSide >= MOBILE_SHORT_SIDE_MAX) return DEFAULT_VIEWPORT;
-  if (scale === 1) return DEFAULT_VIEWPORT;
+  if (scale === 1) return 'width=device-width, initial-scale=1, maximum-scale=1, shrink-to-fit=no';
 
   const longSide = Math.max(screenW, screenH);
   const deviceWidth = landscape ? longSide : shortSide;
-  return `width=${Math.round(deviceWidth / scale)}, initial-scale=${scale}, shrink-to-fit=no`;
+  return `width=${Math.round(deviceWidth / scale)}, initial-scale=${scale}, maximum-scale=${scale}, shrink-to-fit=no`;
 }
 
 /** 현재 화면(screen 크기·방향·경로)과 설정값으로 viewport 메타를 다시 계산해 적용한다(B5 ②). */
