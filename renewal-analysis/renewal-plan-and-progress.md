@@ -2144,3 +2144,45 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
 - `eas.json`에 비밀값 0(ascAppId·appleTeamId는 비밀값 아님 — 아직 없음. 앱 전용 암호·API 키 파일
   경로 없음).
 - `usesNonExemptEncryption: false`·`buildNumber`는 `--type prebuild`로 확인.
+
+## 31. N-W 완료 (2026-12-20, iPhone 홈 화면 웹 앱 — PWA)
+
+> 근거: `architecture/44_execution_spec_nw_iphone_web_app.md`. 기준 HEAD `0f3134f`. §3-0(N-B 정리)은
+> 이 라운드 시작 전에 끝남 — 커밋 `f8229c6`("chore: N-B iOS 빌드 설정(보류 — iPhone은 웹 앱으로)"),
+> §30 머리에도 "보류" 한 줄 추가. 사용자 결정: iPhone은 유료 Apple 멤버십 없이 웹 앱으로 →
+> N-B(스펙 43)는 보류, iOS 빌드·submit 없음.
+
+**무엇을 만들었나:**
+- **P1** — `frontend/src/app/+html.tsx` 신규. 지금까지 이 파일이 없어 Expo 기본 템플릿(`lang="en"`,
+  `charSet`·`viewport`(`shrink-to-fit=no`, **`viewport-fit=cover`는 넣지 않음**)·`X-UA-Compatible`·
+  `ScrollViewStyleReset`)을 그대로 썼다 — `npx expo export -p web`으로 바뀌기 전 산출물을 직접 확인해
+  그 내용 그대로 옮겨 적었다(추측하지 않음). 거기에 iOS 홈 화면 앱 메타(`apple-mobile-web-app-capable`·
+  `mobile-web-app-capable`·`apple-mobile-web-app-title="Family OS"`·
+  `apple-mobile-web-app-status-bar-style="default"`(`black-translucent` 아님))·라이트/다크
+  `theme-color`(각각 `#f9f9f9`/`#0b0b0b`, `Colors.light/dark.background`와 동일)·`manifest.json`·
+  `apple-touch-icon.png` 링크를 추가만 했다.
+- **P2·P3** — `frontend/public/manifest.json`(이름 "Family OS", `start_url`/`scope`="/",
+  `display`="standalone", 아이콘 192·512 `purpose: any`) + 아이콘 3개
+  (`apple-touch-icon.png` 180², `icon-192.png`, `icon-512.png`) — 전부 `sips -z`로 기존
+  `assets/images/icon.png`(1024²)를 축소해 만들었다(새 패키지·새 디자인 없음, X1). `npx expo export
+  -p web`을 직접 돌려 `public/`의 네 파일이 산출물 루트에 그대로 복사됨(W1·P2의 "추정"을 실측으로
+  확인)과, 생성된 `index.html`의 `<head>`에 메타 태그·링크가 정확히 들어감을 확인했다.
+- **P4** — `lib/storage.ts`에 `isStandaloneWebApp()` 추가(스펙 정의 그대로: `display-mode: standalone`
+  미디어쿼리 또는 `navigator.standalone`). `saveRefreshToken`/`loadRefreshToken`/`clearRefreshToken`
+  세 함수 모두 영속 조건을 `isStandbyRoute() || isStandaloneWebApp()`로 넓혔다 — 홈 화면 앱(standalone)
+  이면 refresh 토큰이 `localStorage`에 저장돼 앱을 완전히 종료했다 다시 열어도 로그인이 유지된다.
+  브라우저 탭(standalone 아님, `/standby` 아님)은 그대로 메모리만 쓴다 — 로직상 조건이 모두 `false`면
+  기존 `memory[...]` 분기로 그대로 떨어진다(새 분기를 끼워 넣지 않고 기존 OR 조건에 한 항만 추가).
+  `_layout.tsx`의 `/standby` 경로 폴링은 경로 판정이라 손대지 않았다(P4 지시대로).
+
+**임의로 정한 것(§31-2):**
+- 없음 — 스펙 P1~P4를 문구 그대로 구현했고, 추정("추정"이라고 적힌 부분들: `public/` 복사 동작,
+  export 전 기본 템플릿 내용)은 전부 `npx expo export -p web`을 실제로 돌려 확인했다(읽기 전용 빌드,
+  Expo 개발 서버 아님).
+
+**검증:**
+- `cd frontend && npx tsc --noEmit`: 클린.
+- 자가 확인 ①~④: 금지 파일 diff 0(상시 제외 3종 외, `frontend/src` diff는 `storage.ts` 수정 +
+  `+html.tsx` 신규뿐), `storage.ts` 로직상 브라우저 탭 경로는 기존과 동일하게 메모리만 사용, `+html.tsx`
+  기본 템플릿 요소 유지(실제 export로 확인), 아이콘 3개 크기(`sips -g pixelWidth -g pixelHeight`)
+  180/192/512 전부 확인.

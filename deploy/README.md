@@ -87,7 +87,30 @@ docker compose up -d family-os-api family-os-web
      설치"를 허용해야 한다.
 - 운영 API 도메인이 Cloudflare Access 로그인 뒤에 있으면 앱(네이티브 WebView가 아닌 네이티브 HTTP
   요청)이 막힐 수 있다 — 실기기 확인 시 함께 점검한다.
-- iOS(TestFlight, N-B)는 Apple Developer 가입 후 같은 `eas.json`을 재사용해 별도로 진행한다. 아래 절 참고.
+- iOS는 유료 Apple Developer 멤버십 없이 **홈 화면 웹 앱(PWA, N-W)** 으로 간다 — 아래 절 참고.
+
+## iPhone 홈 화면 웹 앱 — PWA (N-W, architecture/44)
+- 유료 Apple Developer 멤버십 없이 iPhone에서 쓰는 방법. Safari "홈 화면에 추가"로 설치하는 주소창
+  없는 전체 화면 앱 — App Store/TestFlight를 거치지 않는다. Android는 그대로 APK(N-A)를 쓴다.
+- 바뀐 파일: `frontend/src/app/+html.tsx`(신규, Expo Router 루트 HTML에 PWA 메타 태그·매니페스트·
+  아이콘 링크 추가 — 기존 Expo 기본 템플릿 요소는 그대로 둠), `frontend/public/manifest.json`(신규),
+  `frontend/public/{apple-touch-icon,icon-192,icon-512}.png`(신규 — 기존 `assets/images/icon.png`를
+  macOS `sips`로 축소. **새 아이콘 디자인은 아니다**, 지금은 Expo 기본 아이콘), `frontend/src/lib/
+  storage.ts`(P4).
+- **홈 화면 앱 로그인 유지**: `lib/storage.ts`의 refresh 토큰 영속 조건을 `isStandbyRoute() ||
+  isStandaloneWebApp()`로 넓혔다. `isStandaloneWebApp()`은 `display-mode: standalone` 미디어쿼리
+  (Android Chrome 등) 또는 `navigator.standalone`(iOS Safari)으로 판정 — 경로와 무관하다. 홈 화면
+  앱으로 열면 refresh 토큰이 `localStorage`에 저장돼, 앱을 완전히 종료했다 다시 열어도 로그인이
+  유지된다(14일, W4). **브라우저 탭에서 쓸 때는 그대로 메모리에만 둔다**(XSS 대비 — 이 확장은 StandBy
+  때 이미 받아들인 트레이드오프의 범위를 standalone으로만 넓힌 것).
+- 서비스 워커·오프라인 캐시·웹 푸시는 이번에 넣지 않는다(낡은 캐시로 배포가 안 먹히는 위험을 피하려는
+  것 — 푸시는 N-4 때 같이 본다).
+- iOS 홈 화면 앱은 Safari와 저장소가 분리돼 있어 **처음 한 번은 홈 화면 앱에서 다시 로그인**해야 한다.
+- 사용 방법: Safari에서 운영 주소를 열고 공유 버튼 → "홈 화면에 추가"("Family OS"로 표시) → 홈 화면
+  아이콘으로 실행.
+- 배포 확인(읽기 전용): `curl -sI https://ledger.saristock.com/manifest.json`이 200/`application/json`
+  계열, `/apple-touch-icon.png`가 200, `curl -s https://ledger.saristock.com/ | grep -c
+  apple-mobile-web-app`가 1 이상.
 
 ## 앱 빌드 — iOS TestFlight (N-B, architecture/43)
 > **보류(2026-12-20) — iPhone은 홈 화면 웹 앱(스펙 44, N-W)으로 간다.** 유료 Apple Developer
