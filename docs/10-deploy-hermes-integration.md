@@ -316,3 +316,21 @@ N-7). StandBy `HermesChatWidget`은 `available`이면 앱 채팅 경로(폴링 �
   자체는 보존).
 - 배포 순서는 `README.md`(deploy/) 참고 — 호스트(C-4.0) → 컨테이너 3개 재빌드 → `--remove-orphans` →
   게이트웨이 3개 재기동 → 각 9 tools 로그 확인.
+
+## 12. N-4c 텔레그램 은퇴 메모 (2026-12-20, architecture/47)
+
+C-4가 봇 토큰·`telegram_person_map`·연결 화면 등 "텔레그램 전용 입력 경로"를 걷어낸 뒤에도, `ledger`
+Hermes 프로필과 그 게이트웨이(텔레그램 발신·cron 알림)는 N-4a 웹 푸시가 같은 내용(08:00 오늘 일정)을
+대신할 때까지 남아 있었다. N-4a 확인 후 이 단계에서 정리:
+
+- 호스트: `ledger` 게이트웨이(launchd `ai.hermes.gateway-ledger`) 중지·plist
+  `.disabled-20261220`, cron job `2a880d5c60b8` pause, 워치독(`check_gateway.sh`) 대상에서 ledger
+  제거(`default`만), `~/start_hermes.sh`의 ledger tmux 블록 삭제, 프로필/래퍼는 삭제가 아니라
+  `*.retired-20261220`으로 보관(§1.1의 `schedule` 은퇴 선례와 같은 방식).
+- 리포: `telegram-sender/` 디렉터리 전체 삭제(C-4에서 compose 구성에서는 이미 빠져 있었음),
+  `telegram_person_map` 테이블 `DROP`(V16). `fos-p1`/`fos-p2` 두 게이트웨이와 프론트 비서 탭/대화
+  경로는 영향 없음.
+- 레거시 오버로드 3개(`TransactionRequest` 13-arg, `TimelineService.timeline` 3-arg,
+  `TransactionStatisticsService.statistics` 3-arg)는 **코드는 그대로 유지** — 실제 호출자가
+  `TelegramService`가 아니라 에이전트 경로(`AgentApiService`)·`DailyBriefJob`·레거시 테스트임을
+  설명하도록 주석만 고쳤다.

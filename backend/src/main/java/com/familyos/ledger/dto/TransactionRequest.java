@@ -37,9 +37,9 @@ public record TransactionRequest(
 ) {
 
     /**
-     * 13-arg 호환 생성자 — {@code integration/telegram/**}(이번 스펙 수정 금지, C-4와 충돌 방지)의
-     * {@code TelegramService.withTelegramSource} 가 여전히 이 arity 로 호출한다. visibleToGrantees 는
-     * false(기본값)로 둔다.
+     * 13-arg 호환 생성자 — N-4c(architecture/47)로 텔레그램은 은퇴했지만, 에이전트 경로
+     * {@code integration/agent/service/AgentApiService.withTelegramSource}(source=TELEGRAM 고정)가
+     * 여전히 이 arity 로 호출한다. visibleToGrantees 는 false(기본값)로 둔다.
      */
     public TransactionRequest(TransactionType transactionType, BigDecimal amount, @Nullable String currency,
                               @Nullable Long sourceAccountId, @Nullable Long targetAccountId,

@@ -8,9 +8,10 @@
 - 신규 컨테이너 3개: `family-os-api`(Spring Boot), `family-os-web`(Expo web static), `family-os-mcp`(MCP, Streamable HTTP)
 - 재사용: `mysql-server-v2`(family_os 스키마), `stock-nginx-v2`(가계부 도메인 라우팅 교체), Cloudflare(무변경)
 - 네트워크: 기존 `stock-network-v2`(external) 공유
-- MCP 토폴로지: 전용 `family-os-mcp` 분리. Hermes 는 사람마다 프로필(`fos-p{personId}`, ledger 포함)을
+- MCP 토폴로지: 전용 `family-os-mcp` 분리. Hermes 는 사람마다 프로필(`fos-p{personId}`)을
   두고 고정 헤더 `X-Agent-Token` 로 귀속한다(C-4, 2026-12-15 — 옛 `X-Telegram-User-Id` 정적 헤더 방식은
-  제거됨, `telegram-sender` 컨테이너도 내림).
+  제거됨, `telegram-sender` 컨테이너도 내림). 텔레그램 전용 `ledger` 프로필·게이트웨이는 N-4c
+  (2026-12-20, architecture/47)에서 은퇴했다 — 두 게이트웨이 `fos-p1`/`fos-p2`만 남는다.
 
 ## 배포 순서 (요약 — implementation-order.md 의 10 Phase)
 1. family_os DB/계정 생성 (mysql-server-v2) — 비번은 .env 에서 주입:
@@ -54,12 +55,16 @@ docker compose up -d family-os-api family-os-web
 - `.env` 는 커밋 금지(.gitignore 처리). 시크릿은 `openssl rand -hex 32`.
 - `HERMES_SERVICE_TOKEN` == `FAMILYOS_SERVICE_TOKEN` (api ↔ mcp 동일값).
 - 일정 쓰기(schedule_create/update/delete)는 백엔드 Phase 3 엔드포인트 추가 후 동작.
-- (C-4) `family-os-telegram-sender` 컨테이너는 제거됐다(`telegram-sender/` 소스 디렉터리는 보존 —
-  삭제는 별도 단계에서). 루트 `.env`의 sender 전용 키(`TELEGRAM_API_ID`/`TELEGRAM_API_HASH`/
-  `TELEGRAM_SESSION_STRING`/`TELEGRAM_SENDER_SERVICE_TOKEN`)와 MTProto 세션 파일은 더 이상 쓰이지
-  않는다 — 지우는 건 값을 다루는 사람이 직접(이 문서·커밋 어디에도 값은 남기지 않는다).
+- (C-4 → N-4c에서 삭제) `family-os-telegram-sender` 컨테이너는 C-4에서 compose 구성에서 빠졌고,
+  `telegram-sender/` 소스 디렉터리 자체는 N-4c(2026-12-20, architecture/47)에서 삭제됐다. 루트
+  `.env`의 sender 전용 키(`TELEGRAM_API_ID`/`TELEGRAM_API_HASH`/`TELEGRAM_SESSION_STRING`/
+  `TELEGRAM_SENDER_SERVICE_TOKEN`/`TELEGRAM_SENDER_OWNER_PERSON_ID`/`HERMES_BOT_USERNAME`)와 MTProto
+  세션 파일은 더 이상 쓰이지 않는다 — 지우는 건 값을 다루는 사람이 직접(이 문서·커밋 어디에도 값은
+  남기지 않는다).
 
 ## 재배포 순서 (C-4 이후 — B1 재발 방지, architecture/24 §8)
+> N-4c(2026-12-20)에서 `ledger` 게이트웨이가 은퇴해, 아래 "세 게이트웨이"는 현재
+> 두 게이트웨이 `fos-p1`/`fos-p2`로 줄었다(이 절은 C-4 당시 기록이라 그대로 둔다).
 1. C-4.0(호스트, `~/.hermes` 프로필 설정) 완료 → `agent.log`에서 세 게이트웨이(`ledger`/`fos-p1`/
    `fos-p2`) 모두 "9 tools" 등록 확인.
 2. (사용자 승인 후) `GIT_COMMIT=$(git rev-parse HEAD) docker compose build family-os-api family-os-mcp family-os-web`

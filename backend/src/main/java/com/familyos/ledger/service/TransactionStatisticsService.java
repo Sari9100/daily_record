@@ -32,9 +32,10 @@ import java.util.List;
  * 가계부 통계(MyBatis). TRANSFER 제외, 거래 열람 조건은 {@code LedgerAccessFragments.txVisible}
  * 한 곳(S2, architecture/17)을 따른다. 월 그룹은 뷰어 timezone 의 로컬 월 기준(UTC→offset 변환).
  *
- * <p>[S4, architecture/27] {@code statistics(from,to,scope)} 3인자 메서드는 {@code TelegramService}가
- * 쓰는 레거시 경로다 — 시그니처를 유지하고 내부에서 {@code basis=null, memberId=null}로 5인자 메서드에
- * 위임한다(Y1). 앱은 항상 5인자 오버로드로 basis 를 보낸다.
+ * <p>[S4, architecture/27] {@code statistics(from,to,scope)} 3인자 메서드는 앱·에이전트 어디서도
+ * 쓰지 않는 레거시 경로다(N-4c, architecture/47 — 테스트 {@code StatisticsBasisIntegrationTest}만
+ * 사용) — 시그니처를 유지하고 내부에서 {@code basis=null, memberId=null}로 5인자 메서드에 위임한다
+ * (Y1). 앱은 항상 5인자 오버로드로 basis 를 보낸다.
  */
 @Service
 @Transactional(readOnly = true)
@@ -52,7 +53,7 @@ public class TransactionStatisticsService {
         this.policy = policy;
     }
 
-    /** 레거시 경로(Y1) — {@code TelegramService}가 쓴다. 건드리지 않는다. */
+    /** 레거시 경로(Y1) — 앱·에이전트 미사용, 테스트({@code StatisticsBasisIntegrationTest})만 쓴다. 건드리지 않는다. */
     public StatisticsResponse statistics(@Nullable Instant from, @Nullable Instant to, @Nullable String scope) {
         return statistics(from, to, scope, null, null);
     }

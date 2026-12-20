@@ -38,7 +38,7 @@ export function WidgetCarousel({
   height,
   renderWidget,
 }: {
-  /** 이 패널이 순환할 위젯 kind 목록(예: ['clock','calendar','schedule','todo','telegram']). */
+  /** 이 패널이 순환할 위젯 kind 목록(예: ['clock','calendar','schedule','todo']). */
   order: string[];
   /** 현재 보여주는 kind의 order 내 인덱스(부모가 소유). */
   index: number;

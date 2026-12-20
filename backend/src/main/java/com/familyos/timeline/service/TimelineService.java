@@ -65,7 +65,8 @@ public class TimelineService {
     }
 
     /**
-     * date(단일) 또는 from~to(기간). date 가 있으면 우선. [C-4 경계] {@code TelegramService}가 쓰는
+     * date(단일) 또는 from~to(기간). date 가 있으면 우선. N-4c(architecture/47)로 텔레그램은
+     * 은퇴했지만, {@code AgentApiService.timeline}(에이전트 경로)·{@code DailyBriefJob}이 쓰는
      * 3인자 경로 — 시그니처를 유지하고 collectionId=null 로 4인자 메서드에 위임한다(§3.3).
      */
     public TimelineResponse timeline(@Nullable LocalDate date, @Nullable LocalDate from, @Nullable LocalDate to) {

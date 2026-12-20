@@ -187,7 +187,8 @@ Phase 3: 양방향 + 충돌 처리 + 푸시 알림
 
 ## 4. 신규 테이블 요약 (DB 추가분)
 - `google_sync_state` (1-2)
-- `telegram_person_map` (텔레그램 user_id ↔ person_id, family_id)
+- `telegram_person_map` (텔레그램 user_id ↔ person_id, family_id) — **제거됨**(N-4c, V16,
+  architecture/47 — 텔레그램 은퇴로 참조 코드가 사라져 DROP)
 - (Schedule의 google_event_id/sync_status/last_synced_at는 기존)
 
 ---

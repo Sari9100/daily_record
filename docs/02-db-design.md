@@ -549,6 +549,11 @@
 > **발송 실패 처리**: 404/410(엔드포인트가 더는 유효하지 않음) → 즉시 삭제. 그 밖의 실패 → `failure_count`
 > 만 증가(20회 넘으면 삭제). 다른 가족의 구독으로는 애초에 조회되지 않는다(family_id로 조회).
 
+#### telegram_person_map 제거 (N-4c, V16, architecture/47)
+> V1에서 만든 `telegram_person_map`(텔레그램 user id ↔ person 매핑)은 텔레그램 은퇴로 참조 코드가
+> 전부 사라져(C-4) `V16__drop_telegram_person_map.sql`에서 `DROP TABLE`했다. 다른 테이블이 FK로
+> 참조하지 않아 데이터 정합성 영향 없음. `docs/04-V1__init.sql`의 원본 정의는 이력 사본이라 그대로 둔다.
+
 ---
 
 ## 4. 주요 인덱스 (초안)
