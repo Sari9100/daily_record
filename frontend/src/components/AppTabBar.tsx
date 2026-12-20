@@ -37,6 +37,9 @@ export type AppTabBarProps = { state: TabState; navigation: TabNavigation };
 // UX-A U1: 비서는 (tabs) 라우트가 아니라 Stack 화면(`app/assistant.tsx`)이라 `state.routes`에
 // 없다. NAV_TABS는 바꾸지 않고(§2 금지), ＋처럼 이 컴포넌트가 직접 그리는 특수 항목으로 둔다.
 // 웹에서만 보인다 — 네이티브는 아직 비서를 쓸 수 없다(N-7에서 연다).
+// UX-B B8: 모바일 하단 탭 바에서는 뺐다(칸이 좁아 아이콘·간격을 키우기 어려워서, architecture/48) —
+// 레일·사이드바(태블릿·데스크톱)에는 그대로 둔다. 모바일에서는 비서 전용 홈 화면 아이콘(UX-A2)과
+// 프로필 메뉴의 "Hermes 비서"로 연다.
 const ASSISTANT_TAB = { label: '비서', icon: 'chatbubbles-outline' as keyof typeof Ionicons.glyphMap };
 
 export function AppTabBar({ state, navigation }: AppTabBarProps) {
@@ -103,7 +106,8 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
         hitSlop={8}
         onPress={() => goTo(routeIndex)}
         style={[base, activeBg]}>
-        <Ionicons name={tab.icon} size={20} color={color} />
+        {/* UX-B B9: 모바일 하단 탭만 20→22(architecture/48) — 비서가 빠져 5칸이라 폭 여유가 있다. */}
+        <Ionicons name={tab.icon} size={variant === 'mobile' ? 22 : 20} color={color} />
         {variant !== 'rail' && (
           <Text style={[styles.itemLabel, { color, fontWeight: isFocused ? '700' : '500' }]} numberOfLines={1}>
             {tab.label}
@@ -114,8 +118,9 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
   };
 
   // 라우트가 아니라 `router.push`로 이동하므로 `state.index` 기준 활성 표시가 없다(U1).
-  const assistantItem = (variant: 'mobile' | 'rail' | 'sidebar') => {
-    const base = variant === 'mobile' ? styles.mobileItem : variant === 'rail' ? styles.railItem : styles.sidebarItem;
+  // 레일·사이드바 전용(B8) — 모바일 하단 탭 바에는 더 이상 두지 않는다.
+  const assistantItem = (variant: 'rail' | 'sidebar') => {
+    const base = variant === 'rail' ? styles.railItem : styles.sidebarItem;
     return (
       <Pressable
         key="assistant"
@@ -151,7 +156,6 @@ export function AppTabBar({ state, navigation }: AppTabBarProps) {
           {left.map((tab) => tabItem(tab, 'mobile'))}
           {plusButton(50, true)}
           {right.map((tab) => tabItem(tab, 'mobile'))}
-          {isWeb && assistantItem('mobile')}
         </SafeAreaView>
         {overlays}
       </>

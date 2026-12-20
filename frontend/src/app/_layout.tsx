@@ -11,6 +11,7 @@ import { useAuthStore } from '@/store/auth';
 import { bootstrapSession } from '@/api/session';
 import { saveRefreshToken } from '@/lib/storage';
 import { Toast } from '@/components/ui/Toast';
+import { useDisplayScale } from '@/hooks/use-display-scale';
 
 /**
  * router.replace() 는 실제 브라우저 URL(window.location.pathname) 갱신을 비동기로 반영한다
@@ -122,6 +123,7 @@ function AuthGate() {
 }
 
 export default function RootLayout() {
+  useDisplayScale();
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <QueryClientProvider client={queryClient}>

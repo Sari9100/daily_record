@@ -24,6 +24,12 @@ import { useToastStore } from '@/store/toast';
 import { confirmAsync } from '@/lib/confirm';
 import { visibleTo } from '@/lib/visibleTo';
 import { disablePush, enablePush, getPushState, pushSupport, type PushState } from '@/lib/push';
+import {
+  getDisplayScaleKey,
+  isMobileWeb,
+  setDisplayScaleKey,
+  type DisplayScaleKey,
+} from '@/lib/displayScale';
 import type { MemberColor } from '@/domain/types';
 import type { StatsBasis } from '@/domain/ledger';
 
@@ -38,6 +44,11 @@ const VIEW_OPTIONS: SegmentOption<ViewMode>[] = [
 const BASIS_OPTIONS: SegmentOption<StatsBasis>[] = [
   { value: 'ACCOUNT_OWNER', label: '내 계좌 기준' },
   { value: 'ACTOR', label: '내가 쓴 것 기준' },
+];
+const DISPLAY_SCALE_OPTIONS: SegmentOption<DisplayScaleKey>[] = [
+  { value: 'normal', label: '보통' },
+  { value: 'large', label: '크게' },
+  { value: 'xlarge', label: '아주 크게' },
 ];
 
 const COLOR_KEYS: MemberColor[] = ['ORANGE', 'AMBER', 'VIOLET', 'TEAL', 'ROSE', 'SKY', 'LIME', 'BROWN'];
@@ -120,10 +131,34 @@ export default function SettingsScreen() {
         )}
 
         <MemberColorSection />
+        <DisplayScaleSection />
         <NotificationSection />
         <ShareLedgerSection />
       </View>
     </SafeAreaView>
+  );
+}
+
+/**
+ * UX-B B7(architecture/48) — 휴대폰 웹에서만 보인다(B2와 같은 조건). 배율을 바꾸면 메타를 즉시
+ * 다시 계산하는 대신 새로고침한다(B6 — 런타임 메타 교체만으로는 레이아웃이 안 따라올 위험이 있어서).
+ */
+function DisplayScaleSection() {
+  const [value, setValue] = useState<DisplayScaleKey>(() => getDisplayScaleKey());
+  const visible = isMobileWeb();
+
+  if (!visible) return null;
+
+  const handleChange = (next: DisplayScaleKey) => {
+    setValue(next);
+    setDisplayScaleKey(next);
+    if (typeof window !== 'undefined') window.location.reload();
+  };
+
+  return (
+    <SettingRow label="화면 크기" help="글자·아이콘·여백을 함께 키워요">
+      <SegmentedControl options={DISPLAY_SCALE_OPTIONS} value={value} onChange={handleChange} />
+    </SettingRow>
   );
 }
 
