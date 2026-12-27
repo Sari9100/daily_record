@@ -78,7 +78,7 @@ public class AgentApiService {
 
     /** Hermes 거래 등록. source 는 TELEGRAM 으로 강제. 매핑된 Person 으로 동작. */
     public TransactionResponse registerTransaction(TransactionRequest base) {
-        TransactionRequest forced = withTelegramSource(base);
+        TransactionRequest forced = withAgentSource(base);
         return actingAs(() -> transactionService.create(forced));
     }
 
@@ -195,11 +195,11 @@ public class AgentApiService {
         }
     }
 
-    private TransactionRequest withTelegramSource(TransactionRequest b) {
+    private TransactionRequest withAgentSource(TransactionRequest b) {
         return new TransactionRequest(
                 b.transactionType(), b.amount(), b.currency(),
                 b.sourceAccountId(), b.targetAccountId(), b.categoryId(), b.subjectPersonId(),
                 b.visibility(), b.occurredAt(), b.memo(), b.collectionId(),
-                TransactionSource.TELEGRAM, b.tagIds());
+                TransactionSource.TELEGRAM, b.tagIds(), b.visibleToGrantees());
     }
 }

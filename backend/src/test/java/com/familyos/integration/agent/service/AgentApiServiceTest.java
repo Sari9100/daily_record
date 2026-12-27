@@ -86,6 +86,15 @@ class AgentApiServiceTest {
                 "스타벅스", null, TransactionSource.MANUAL, null);
     }
 
+    /** baseExpense()와 동일하되 visibleToGrantees(14번째 필드)만 캐노니컬 생성자로 명시한다(P0-3, H7). */
+    private TransactionRequest baseExpenseVisibleToGrantees(boolean visibleToGrantees) {
+        TransactionRequest base = baseExpense();
+        return new TransactionRequest(base.transactionType(), base.amount(), base.currency(),
+                base.sourceAccountId(), base.targetAccountId(), base.categoryId(), base.subjectPersonId(),
+                base.visibility(), base.occurredAt(), base.memo(), base.collectionId(),
+                base.source(), base.tagIds(), visibleToGrantees);
+    }
+
     @Test
     void 거래등록시_resolver가_결정한_Person으로_대행하고_source는_TELEGRAM으로_강제한다() {
         when(actorResolver.resolve()).thenReturn(ACTOR);
@@ -107,8 +116,24 @@ class AgentApiServiceTest {
         ArgumentCaptor<TransactionRequest> captor = ArgumentCaptor.forClass(TransactionRequest.class);
         verify(transactionService).create(captor.capture());
         assertThat(captor.getValue().source()).isEqualTo(TransactionSource.TELEGRAM);
+        // visibleToGrantees 미지정 입력은 여전히 false(P0-3 회귀 확인) — 필드 자체는 null(미지정)이라
+        // null-safe 접근자(visibleToGranteesOrDefault)로 확인한다
+        assertThat(captor.getValue().visibleToGranteesOrDefault()).isFalse();
         // 호출 후 컨텍스트 정리
         assertThat(FamilyContext.getOrNull()).isNull();
+    }
+
+    @Test
+    void 거래등록시_visibleToGrantees가_true인_요청은_transactionService_create까지_그대로_전달된다() {
+        when(actorResolver.resolve()).thenReturn(ACTOR);
+
+        service.registerTransaction(baseExpenseVisibleToGrantees(true));
+
+        ArgumentCaptor<TransactionRequest> captor = ArgumentCaptor.forClass(TransactionRequest.class);
+        verify(transactionService).create(captor.capture());
+        assertThat(captor.getValue().visibleToGrantees()).isTrue();
+        // source 강제는 이 경로에서도 그대로 적용됨(변경 없음)
+        assertThat(captor.getValue().source()).isEqualTo(TransactionSource.TELEGRAM);
     }
 
     @Test

@@ -84,7 +84,9 @@ function buildServer(agentToken: string): McpServer {
     "ledger_add",
     {
       description: "가계부 거래 등록 (source=TELEGRAM 강제). EXPENSE=source만/INCOME=target만/TRANSFER=둘 다. " +
-        "계좌 ID를 추측하지 말고 ledger_lookup 결과를 쓴다. 422 details.reason=ACCOUNT_NOT_USABLE 이면 다른 계좌를 사용자에게 확인.",
+        "계좌 ID를 추측하지 말고 ledger_lookup 결과를 쓴다. 422 details.reason=ACCOUNT_NOT_USABLE 이면 다른 계좌를 사용자에게 확인. " +
+        "공유 요청('배우자도 보게')이 있으면 visibleToGrantees: true 를 함께 보낸다. 422 details.reason=VISIBILITY_NOT_ALLOWED 면 " +
+        "본인 소유 계좌의 지출/이체가 아니라는 뜻 — 사용자에게 설명.",
       inputSchema: {
         transactionType: z.enum(["EXPENSE", "INCOME", "TRANSFER"]),
         amount: z.number().positive(),
@@ -99,6 +101,9 @@ function buildServer(agentToken: string): McpServer {
         memo: z.string().optional(),
         collectionId: z.number().optional().describe("이 거래를 묶을 Collection(모음) id"),
         tagIds: z.array(z.number()).optional().describe("태그 ID 목록(기존 태그 참조, alive 검증은 백엔드가 수행)"),
+        visibleToGrantees: z.boolean().optional()
+          .describe("true면 이 계좌를 공유받은 사람(배우자 등)에게도 보임. 본인 소유 개인 계좌의 지출/이체에만 쓸 수 있고, " +
+            "조건이 안 맞으면 422 VISIBILITY_NOT_ALLOWED로 거절됨 — 사용자에게 안내."),
       },
     },
     async (args) => {

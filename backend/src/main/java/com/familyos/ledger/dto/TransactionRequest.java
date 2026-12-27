@@ -37,9 +37,11 @@ public record TransactionRequest(
 ) {
 
     /**
-     * 13-arg 호환 생성자 — N-4c(architecture/47)로 텔레그램은 은퇴했지만, 에이전트 경로
-     * {@code integration/agent/service/AgentApiService.withTelegramSource}(source=TELEGRAM 고정)가
-     * 여전히 이 arity 로 호출한다. visibleToGrantees 는 false(기본값)로 둔다.
+     * 13-arg 호환 생성자 — N-4c(architecture/47)로 텔레그램은 은퇴했지만, 테스트 등 일부 호출부가
+     * "공유 안 함" 기본값 거래를 간단히 만들 때 여전히 이 arity 를 쓴다. visibleToGrantees 는
+     * false(기본값)로 둔다. 에이전트 경로({@code integration/agent/service/AgentApiService.withAgentSource},
+     * source=TELEGRAM 고정)는 더 이상 이 생성자를 쓰지 않고 visibleToGrantees 를 포함한 캐노니컬
+     * 생성자를 쓴다(P0-3).
      */
     public TransactionRequest(TransactionType transactionType, BigDecimal amount, @Nullable String currency,
                               @Nullable Long sourceAccountId, @Nullable Long targetAccountId,
