@@ -89,6 +89,11 @@ class AgentApiAuthFilterChainTest {
         AgentIdentityResolver agentIdentityResolver() {
             return mock(AgentIdentityResolver.class);
         }
+
+        @Bean
+        com.familyos.capture.security.CaptureDeviceIdentityResolver captureDeviceIdentityResolver() {
+            return mock(com.familyos.capture.security.CaptureDeviceIdentityResolver.class);
+        }
     }
 
     @Autowired WebApplicationContext wac;

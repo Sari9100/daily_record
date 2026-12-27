@@ -2,6 +2,8 @@ package com.familyos.common.security;
 
 import com.familyos.assistant.AgentIdentityResolver;
 import com.familyos.assistant.config.AssistantProperties;
+import com.familyos.capture.security.CaptureDeviceIdentityResolver;
+import com.familyos.capture.security.CaptureDeviceTokenFilter;
 import com.familyos.integration.google.GoogleProperties;
 import com.familyos.integration.agent.HermesProperties;
 import com.familyos.integration.agent.security.AgentTokenFilter;
@@ -47,6 +49,7 @@ public class SecurityConfig {
     private final RestAccessDeniedHandler accessDeniedHandler;
     private final HermesProperties hermesProperties;
     private final AgentIdentityResolver agentIdentityResolver;
+    private final CaptureDeviceIdentityResolver captureDeviceIdentityResolver;
     private final ObjectMapper objectMapper;
     private final List<String> allowedOrigins;
 
@@ -54,12 +57,14 @@ public class SecurityConfig {
                           RestAccessDeniedHandler accessDeniedHandler,
                           HermesProperties hermesProperties,
                           AgentIdentityResolver agentIdentityResolver,
+                          CaptureDeviceIdentityResolver captureDeviceIdentityResolver,
                           ObjectMapper objectMapper,
                           @org.springframework.beans.factory.annotation.Value("${app.cors.allowed-origins}") List<String> allowedOrigins) {
         this.authenticationEntryPoint = authenticationEntryPoint;
         this.accessDeniedHandler = accessDeniedHandler;
         this.hermesProperties = hermesProperties;
         this.agentIdentityResolver = agentIdentityResolver;
+        this.captureDeviceIdentityResolver = captureDeviceIdentityResolver;
         this.objectMapper = objectMapper;
         this.allowedOrigins = allowedOrigins;
     }
@@ -88,6 +93,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/photos/*/raw").permitAll()
                         // Hermes 내부 API: JWT 면제 + HermesServiceTokenFilter 가 서비스 토큰 검증
                         .requestMatchers("/api/v1/integrations/agent/**").permitAll()
+                        // 알림 캡처 수신(architecture/53 D1): JWT 면제 + CaptureDeviceTokenFilter 가 기기 토큰 검증
+                        .requestMatchers("/api/v1/ingest/notifications").permitAll()
                         // 구글 OAuth 콜백: 브라우저 리디렉션(JWT 없음) → state HMAC 로 주체 검증
                         .requestMatchers(HttpMethod.GET, "/api/v1/integrations/google/callback").permitAll()
                         // 구글 푸시 webhook(Phase 3): 구글 서버가 JWT 없이 POST → 채널토큰(X-Goog-Channel-Token) 으로 검증
@@ -103,6 +110,12 @@ public class SecurityConfig {
                 // "서비스 토큰 필터가 먼저"뿐이다).
                 .addFilterAfter(new AgentTokenFilter(agentIdentityResolver, objectMapper),
                         HermesServiceTokenFilter.class)
+                // 기기 토큰(X-Capture-Device-Token, architecture/53 §1.4·D1) — AgentTokenFilter 와
+                // 관여 경로가 겹치지 않아(/api/v1/ingest/notifications 만) 상대 순서는 기능적으로
+                // 의미가 없다. AgentTokenFilter 바로 다음에 둬서 "토큰 필터들끼리 모아 둔다"는 기존
+                // 배치를 그대로 따른다.
+                .addFilterAfter(new CaptureDeviceTokenFilter(captureDeviceIdentityResolver, objectMapper),
+                        AgentTokenFilter.class)
                 .addFilterBefore(new JwtAuthenticationFilter(jwtProvider),
                         UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(e -> e
