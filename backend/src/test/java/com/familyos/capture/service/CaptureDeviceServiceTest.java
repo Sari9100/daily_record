@@ -3,9 +3,14 @@ package com.familyos.capture.service;
 import com.familyos.capture.dto.CaptureDeviceCreateRequest;
 import com.familyos.capture.dto.CaptureDeviceCreateResponse;
 import com.familyos.capture.dto.CaptureDeviceResponse;
+import com.familyos.capture.dto.CaptureNotificationResponse;
+import com.familyos.capture.entity.CaptureAppCode;
 import com.familyos.capture.entity.CaptureDevice;
+import com.familyos.capture.entity.CaptureNotification;
 import com.familyos.capture.entity.CapturePlatform;
+import com.familyos.capture.entity.CaptureStatus;
 import com.familyos.capture.repository.CaptureDeviceRepository;
+import com.familyos.capture.repository.CaptureNotificationRepository;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
@@ -25,6 +30,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,12 +43,13 @@ class CaptureDeviceServiceTest {
     private static final AuthUser ME = new AuthUser(PERSON_ID, null, FAMILY_ID, FamilyRole.PARENT);
 
     @Mock CaptureDeviceRepository deviceRepository;
+    @Mock CaptureNotificationRepository notificationRepository;
 
     CaptureDeviceService service;
 
     @BeforeEach
     void setUp() {
-        service = new CaptureDeviceService(deviceRepository);
+        service = new CaptureDeviceService(deviceRepository, notificationRepository);
         FamilyContext.set(ME);
     }
 
@@ -100,5 +107,35 @@ class CaptureDeviceServiceTest {
         when(deviceRepository.findByIdAndFamilyIdAndPersonId(99L, FAMILY_ID, PERSON_ID)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.revoke(99L)).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void 받은_알림_목록은_본인_가족_familyId로_조회한다() {
+        CaptureNotification notification = new CaptureNotification(FAMILY_ID, 1L, CaptureAppCode.KAKAOBANK, null,
+                "제목", null, "본문", "hash", java.time.Instant.now(), CaptureStatus.RECEIVED, null);
+        org.springframework.data.domain.Page<CaptureNotification> page =
+                new org.springframework.data.domain.PageImpl<>(List.of(notification));
+        when(notificationRepository.findByFamilyIdOrderByReceivedAtDesc(
+                org.mockito.ArgumentMatchers.eq(FAMILY_ID), any())).thenReturn(page);
+
+        com.familyos.common.web.PageResponse<CaptureNotificationResponse> result = service.notifications(null, 0, 20);
+
+        assertThat(result.content()).hasSize(1);
+        assertThat(result.content().get(0).title()).isEqualTo("제목");
+        verify(notificationRepository).findByFamilyIdOrderByReceivedAtDesc(org.mockito.ArgumentMatchers.eq(FAMILY_ID), any());
+        verify(notificationRepository, org.mockito.Mockito.never())
+                .findByFamilyIdAndStatusOrderByReceivedAtDesc(any(), any(), any());
+    }
+
+    @Test
+    void 상태_필터가_있으면_그_조건으로_조회한다() {
+        org.springframework.data.domain.Page<CaptureNotification> empty =
+                new org.springframework.data.domain.PageImpl<>(List.of());
+        when(notificationRepository.findByFamilyIdAndStatusOrderByReceivedAtDesc(
+                eq(FAMILY_ID), eq(CaptureStatus.DUPLICATE), any())).thenReturn(empty);
+
+        service.notifications(CaptureStatus.DUPLICATE, 0, 20);
+
+        verify(notificationRepository).findByFamilyIdAndStatusOrderByReceivedAtDesc(eq(FAMILY_ID), eq(CaptureStatus.DUPLICATE), any());
     }
 }
