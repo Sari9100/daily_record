@@ -16,6 +16,8 @@ public enum ErrorCode {
     NOT_FOUND(HttpStatus.NOT_FOUND),                // 404 — 미존재 + visibility/타가족 숨김
     CONFLICT(HttpStatus.CONFLICT),                  // 409 — 유니크 충돌 등
     BUSINESS_RULE(HttpStatus.UNPROCESSABLE_ENTITY), // 422 — 도메인 규칙 위반(거래유형-계좌, alive 검증)
+    PAYLOAD_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE), // 413 — 알림 캡처 수신 본문 크기 초과(architecture/53 D4)
+    TOO_MANY_REQUESTS(HttpStatus.TOO_MANY_REQUESTS), // 429 — 알림 캡처 레이트리밋 초과(architecture/53 D4)
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR); // 500
 
     private final HttpStatus status;

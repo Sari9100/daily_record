@@ -2306,3 +2306,64 @@ F2·F4, D-1·D-2, 죽은 코드 없음, tsc)는 전부 PASS.
   (캘린더/가계부/이벤트, 3자) fontSize 11 기준 실측 없이 추정 폭 ~35~40px로 여유가 있어 줄바꿈·말줄임
   위험 없음(`numberOfLines={1}`은 그대로 안전망).
 - web 배포: GIT_COMMIT 빌드 → up → 레이블 확인 → `curl /manifest-assistant.json` 200/JSON 확인 → push.
+
+## 34. 알림 캡처 1단계 진행 (2026-12-27, 결제 알림 자동 연동 — 수신·기기 관리, 새 브랜치)
+
+> 근거: `architecture/53_execution_spec_notification_capture_stage1.md`. 기준 HEAD `802ce09`(P0-3
+> 반영 이후, origin/main 동일). 새 브랜치 `feat/notification-capture-stage1`에서 작업 — **push·배포는
+> 하지 않는다**(원안 §0-5, 이번 단계는 로컬 커밋까지만).
+
+**무엇을 만들었나:**
+- `capture_device`/`capture_notification` 테이블(V17) + 같은 이름의 JPA 엔티티 — 둘 다 BaseEntity
+  미상속(D5, 원문·스냅샷 데이터라 수정이력·소프트삭제 의미 없음). `CaptureDeviceRepository`/
+  `CaptureNotificationRepository`는 MyBatis가 아니라 평범한 JPA + 모든 메서드가 `familyId`를 명시적
+  파라미터로 받는다(D6, `notification`/`push_subscription` 관례와 동일).
+- `POST /api/v1/ingest/notifications` — 기기 토큰(`X-Capture-Device-Token`) 인증, JSON/일반 텍스트
+  본문을 받아 NFC 정규화 후 저장. 인증번호/OTP/비밀번호 키워드가 있으면 DB·로그 어디에도 남기지
+  않고 202만 응답. 같은 기기·앱·내용이 60초 이내 재수신되면 DUPLICATE로 저장. 8KB 초과 413, 제목·
+  본문 모두 공백 400.
+- 기존 `SecurityFilterChain`에 `CaptureDeviceTokenFilter`만 추가(D1 — 새 체인을 만들지 않음).
+  `OncePerRequestFilter`라 디스패치 이전에 동작해 401(토큰 없음/무효/폐기)과 429(분당 60건, 인메모리
+  슬라이딩 윈도우, D3 — 새 의존성 없음)를 필터가 직접 응답한다(D7).
+  `ErrorCode`에 `PAYLOAD_TOO_LARGE`/`TOO_MANY_REQUESTS` 2개만 추가, `GlobalExceptionHandler`는
+  수정하지 않았다(D4 — 이미 제너릭하게 `e.getErrorCode()`를 쓴다는 걸 통합 테스트로 확인).
+- `/api/v1/capture-devices`(JWT) — 기기 등록(32바이트 토큰, DB엔 SHA-256 해시만, 평문은 등록 응답
+  1회만)·목록·폐기(물리 삭제 대신 `revoked_at`). `/api/v1/capture-notifications`(JWT) — 받은 알림
+  목록(가족 전체, status 필터).
+- 프론트: `app/capture-devices.tsx`(기기 등록·목록·폐기, 토큰 발급 모달에서 1회만 평문 노출 + 복사),
+  `app/capture-notifications.tsx`(상태별 필터 목록). 아바타 메뉴에 "결제 알림 연동" 항목 추가
+  (`ProfileMenu.tsx`).
+- `docs/notification-ingest-mapping.md`(신규) — 원안(설계서)과 실제 코드 이름 대응표.
+
+**임의로 정한 것:**
+- 기기 토큰 헤더명을 `X-Capture-Device-Token`으로 정함(원안에 헤더명이 없었음, 기존 `X-Agent-Token`/
+  `X-Service-Token` 네이밍 관례를 그대로 따름).
+- §1.2가 컨트롤러·서비스를 각 2개(`CaptureDeviceController`/`Service`, `CaptureIngestController`/
+  `Service`)로 못박아 둬서, "받은 알림 목록" 조회(`GET /api/v1/capture-notifications`)를 새 파일 없이
+  `CaptureDeviceController`/`Service`에 추가(§1.2 파일 목록에 없던 기능이라 판단 근거를 커밋 메시지에
+  남김).
+- JSON 본문 필드명을 `title`/`subtitle`/`body`로 정함(DB 컬럼명과 일치, 원안에 정확한 키 이름이
+  없었음). 일반 텍스트는 subtitle 없이 "첫 줄=title, 나머지=body"로만 분리.
+- `V17`에 `family_id` FK(`family(id)`)를 추가함 — 원안 SQL 초안엔 없었으나 이 레포의 다른 모든
+  `family_id` 보유 테이블(`notification`/`push_subscription` 등)이 이 FK를 걸므로 관례를 맞춤.
+- 기기 폐기 대상 조회를 `familyId`+`personId` 둘 다로 제한 — 원안에 "본인 기기만"이라는 문구 외
+  세부 규칙이 없어, 같은 가족이라도 다른 사람 기기는 폐기 못 하게 더 보수적으로 정함.
+
+**검증:**
+- `./gradlew test`(capture 패키지 신규 7클래스 포함): 0 실패(기존 전부 + 신규).
+- `cd frontend && npx tsc --noEmit`: 클린.
+- 자가 확인(§4-2): `withAgentSource`류 금지 영역(ledger/integration, transaction/account ALTER,
+  TransactionSource/ChangedVia, GlobalExceptionHandler, mcp/compose/deploy) diff 0. `SecurityConfig`
+  diff는 매처 1줄 + 필터 추가 1줄이 핵심이고 그 외는 새 빈 의존성 배선(불가피, 기존 필터 순서는
+  안 바뀜). `CaptureDeviceTokenFilter`/`CaptureDeviceIdentityResolver` 둘 다 OncePerRequestFilter
+  + 직접 JSON 응답 패턴 확인. 새 `ErrorCode` 2개는 `CaptureIngestAuthFilterChainTest`로 실제
+  `SecurityConfig` 체인+`GlobalExceptionHandler`를 태워 413/429 상태코드를 통합 테스트로 확인.
+  `CaptureDevice`/`CaptureNotification` 둘 다 BaseEntity 미상속 사유가 클래스 Javadoc에 있음(D5).
+  `CaptureNotificationRepository`/`CaptureDeviceRepository` 모든 메서드가 `familyId` 명시(D6,
+  신원 해석용 `findByTokenHash` 1건 제외 — 그 메서드 자체가 family를 "알아내는" 입구라 예외 사유를
+  Javadoc에 남김). 인증번호 필터링은 저장·로그 코드 자체를 안 타는 조기 반환으로 구현(단위 테스트로
+  "repository.save 호출 안 됨" 확인). 재수신 판별 60초 창은 단위 테스트로 확인.
+- `docs/notification-ingest-mapping.md`가 §2 표 그대로 생성됨.
+- **하지 않은 것**: 실제 폰(단축어/MacroDroid)에서 끝까지 보내보는 수동 확인, 실제 서버 기동 후
+  브라우저로 화면 조작 확인 — 둘 다 이번 단계가 push·배포를 금지해 이 브랜치를 실제로 띄울 수 없었기
+  때문(원안 §0-5). 배포 이후 §5(사용자 확인)에서 진행한다.

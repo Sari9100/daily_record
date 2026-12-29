@@ -115,6 +115,8 @@ function AuthGate() {
       <Stack.Screen name="collection/[id]" options={{ headerShown: true, title: '이벤트 요약' }} />
       <Stack.Screen name="family" options={{ headerShown: true, title: '가족·구성원' }} />
       <Stack.Screen name="integrations" options={{ headerShown: true, title: '외부연동' }} />
+      <Stack.Screen name="capture-devices" options={{ headerShown: true, title: '결제 알림 연동' }} />
+      <Stack.Screen name="capture-notifications" options={{ headerShown: true, title: '받은 알림' }} />
       <Stack.Screen name="settings" options={{ headerShown: true, title: '개인 설정' }} />
       <Stack.Screen name="notifications" options={{ headerShown: true, title: '알림' }} />
       <Stack.Screen name="ledger-history" options={{ headerShown: true, title: '변경 내역' }} />
