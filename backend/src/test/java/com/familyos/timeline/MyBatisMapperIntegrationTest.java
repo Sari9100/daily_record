@@ -80,6 +80,8 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
     com.familyos.ledger.mapper.TransactionQueryMapper queryMapper;
     @Autowired
     PhotoRepository photoRepository;
+    @Autowired
+    com.familyos.diary.repository.DiaryRepository diaryRepository;
 
     @AfterEach
     void tearDown() {
@@ -301,6 +303,44 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
                 today.minusDays(1), today.plusDays(1), "+09:00", null);
 
         assertThat(rows).noneMatch(r -> "PHOTO".equals(r.type()) && r.id().equals(othersPhoto.getId()));
+    }
+
+    // ---- architecture/61 P1: PHOTO 행의 photo_diary_id 매핑 ----
+
+    @Test
+    void 일기에_연결된_사진의_photoDiaryId가_그_일기_id로_채워진다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족61a")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람", null, null)).getId();
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+
+        Long diaryId = diaryRepository.saveAndFlush(
+                new com.familyos.diary.entity.Diary(familyId, "기록", "내용", Visibility.FAMILY, Instant.now(), LocalDate.now(), null)).getId();
+        Photo photo = photoRepository.saveAndFlush(
+                new Photo(familyId, diaryId, "k-61a", "o1.jpg", "h-61a", Instant.now(), null, null));
+
+        List<TimelineRow> rows = timelineMapper.timeline(familyId, p, true, List.of(), List.of(), List.of(),
+                LocalDate.now(ZoneId.of("Asia/Seoul")).minusDays(1), LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(1),
+                "+09:00", null);
+
+        TimelineRow row = rows.stream().filter(r -> "PHOTO".equals(r.type()) && r.id().equals(photo.getId())).findFirst().orElseThrow();
+        assertThat(row.photoDiaryId()).isEqualTo(diaryId);
+    }
+
+    @Test
+    void 단독_사진의_photoDiaryId는_null이다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족61b")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람", null, null)).getId();
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+
+        Photo photo = photoRepository.saveAndFlush(
+                new Photo(familyId, null, "k-61b", "o2.jpg", "h-61b", Instant.now(), null, null));
+
+        List<TimelineRow> rows = timelineMapper.timeline(familyId, p, true, List.of(), List.of(), List.of(),
+                LocalDate.now(ZoneId.of("Asia/Seoul")).minusDays(1), LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(1),
+                "+09:00", null);
+
+        TimelineRow row = rows.stream().filter(r -> "PHOTO".equals(r.type()) && r.id().equals(photo.getId())).findFirst().orElseThrow();
+        assertThat(row.photoDiaryId()).isNull();
     }
 
     @Test

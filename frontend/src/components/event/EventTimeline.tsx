@@ -1,10 +1,10 @@
-import { Fragment } from 'react';
+import { Fragment, forwardRef, useImperativeHandle, useMemo } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { format, parse } from 'date-fns';
 import { ko } from 'date-fns/locale';
 
-import { MemberAvatar } from '@/components/ui';
+import { Button, MemberAvatar } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { mediaUrl } from '@/domain/config';
@@ -22,7 +22,9 @@ export type EventTimelineFilter = 'ALL' | TimelineItemType;
  */
 export type TransactionMeta = { type: TransactionType; label: string | null };
 
-type Row = { kind: 'ITEM'; item: TimelineItem } | { kind: 'PHOTO_GROUP'; items: TimelineItem[] };
+/** [architecture/61 P4] `PHOTO_GROUP`은 이제 "연속된 PHOTO"가 아니라 "연속된 PHOTO + 같은
+ * diaryId 유무"로 쪼갠 런(run) 하나다 — `isNoDiary`가 그 런 전체의 diaryId==null 여부(P5 라벨용). */
+type Row = { kind: 'ITEM'; item: TimelineItem } | { kind: 'PHOTO_GROUP'; items: TimelineItem[]; isNoDiary: boolean };
 
 const ICON: Record<TimelineItemType, keyof typeof Ionicons.glyphMap> = {
   SCHEDULE: 'calendar-outline',
@@ -51,12 +53,14 @@ function buildRows(items: TimelineItem[], filter: EventTimelineFilter): Row[] {
   const rows: Row[] = [];
   for (const item of filtered) {
     if (item.type === 'PHOTO') {
+      const isNoDiary = item.diaryId == null;
       const last = rows[rows.length - 1];
-      if (last?.kind === 'PHOTO_GROUP') {
+      // [P4] "기록 없음" 여부가 바뀌는 지점에서 쪼갠다 — diaryId!=null 런은 기존 그대로 묶인다(회귀 없음).
+      if (last?.kind === 'PHOTO_GROUP' && last.isNoDiary === isNoDiary) {
         last.items.push(item);
         continue;
       }
-      rows.push({ kind: 'PHOTO_GROUP', items: [item] });
+      rows.push({ kind: 'PHOTO_GROUP', items: [item], isNoDiary });
       continue;
     }
     rows.push({ kind: 'ITEM', item });
@@ -160,7 +164,8 @@ function isUploadTimeFallback(item: TimelineItem): boolean {
   return item.type === 'PHOTO' && item.takenAt == null;
 }
 
-function PhotoGroupRow({ items, onOpenPhoto }: { items: TimelineItem[]; onOpenPhoto?: (photoId: number) => void }) {
+/** [architecture/61 P4~P5] `label`이 있으면 그대로 쓴다("기록 없음 · 사진 N장") — 없으면 기존처럼 "사진 N장". */
+function PhotoGroupRow({ items, onOpenPhoto, label }: { items: TimelineItem[]; onOpenPhoto?: (photoId: number) => void; label?: string }) {
   const theme = useTheme();
   const photos = items
     .filter((i): i is TimelineItem & { thumbnailUrl: string } => !!i.thumbnailUrl)
@@ -173,7 +178,7 @@ function PhotoGroupRow({ items, onOpenPhoto }: { items: TimelineItem[]; onOpenPh
         <Ionicons name={ICON.PHOTO} size={14} color={theme.textSecondary} />
       </View>
       <View style={styles.grow}>
-        <Text style={[styles.title, { color: theme.textSecondary }]}>사진 {items.length}장</Text>
+        <Text style={[styles.title, { color: theme.textSecondary }]}>{label ?? `사진 ${items.length}장`}</Text>
         <PhotoThumbs photos={photos} onPressPhoto={onOpenPhoto} />
         {/* [P4] 묶음 안에 촬영 시각 없는 사진이 하나라도 있으면 한 줄 안내(기존 캡션 크기). */}
         {hasUploadTimeFallback && (
@@ -184,18 +189,33 @@ function PhotoGroupRow({ items, onOpenPhoto }: { items: TimelineItem[]; onOpenPh
   );
 }
 
-/** [UX-D V4 ①] 현재 화면에 보이는(필터 적용 후) 순서 그대로 사진을 평탄화 — 뷰어가 넘겨 볼 전체 범위. */
-function collectVisiblePhotos(visibleDays: { date: string; rows: Row[] }[]): ViewerPhoto[] {
+/**
+ * [UX-D V4 ①, architecture/61 P6·P8~P10] 보이는(필터 적용 후) 순서 그대로 사진을 평탄화한다.
+ * `groupKeyOf`가 묶음 식별자를 정한다 — 썸네일 클릭(개별 사진 열기)은 날짜+diaryId로 세밀하게
+ * (`${date}:${diaryId ?? 'none'}`, P6), "전체보기" 둘 다(날짜별·이벤트 전체)는 날짜 단위로만
+ * (P10) — 날짜별 전체보기는 범위가 그 하루뿐이라 결과적으로 묶음이 하나뿐(버튼 안 보임, P8).
+ */
+function flattenPhotos(
+  visibleDays: { date: string; rows: Row[] }[],
+  groupKeyOf: (date: string, diaryId: number | null) => string,
+): ViewerPhoto[] {
   const photos: ViewerPhoto[] = [];
   for (const d of visibleDays) {
     for (const row of d.rows) {
       if (row.kind === 'PHOTO_GROUP') {
         for (const item of row.items) {
-          if (item.thumbnailUrl) photos.push({ id: item.id, url: item.thumbnailUrl, takenAt: item.takenAt ?? null });
+          if (item.thumbnailUrl) {
+            photos.push({
+              id: item.id,
+              url: item.thumbnailUrl,
+              takenAt: item.takenAt ?? null,
+              groupKey: groupKeyOf(d.date, item.diaryId ?? null),
+            });
+          }
         }
       } else if (row.item.type === 'DIARY') {
         for (const p of row.item.photos ?? []) {
-          photos.push({ id: p.id, url: p.url, takenAt: p.takenAt });
+          photos.push({ id: p.id, url: p.url, takenAt: p.takenAt, groupKey: groupKeyOf(d.date, row.item.id) });
         }
       }
     }
@@ -203,36 +223,68 @@ function collectVisiblePhotos(visibleDays: { date: string; rows: Row[] }[]): Vie
   return photos;
 }
 
+/** [architecture/61 P4] 날짜에 사진이 하나라도 있는지(PHOTO 행 또는 사진 붙은 DIARY 행) — "전체보기" 노출 조건. */
+function dayHasPhotos(rows: Row[]): boolean {
+  return rows.some((r) => r.kind === 'PHOTO_GROUP' || (r.item.type === 'DIARY' && (r.item.photoCount ?? 0) > 0));
+}
+
+/** [architecture/61 P9] `EventDetailBody.tsx`가 "전체보기" 버튼을 ref로 트리거할 수 있게 노출. */
+export type EventTimelineHandle = { openAllPhotos: () => void };
+
 /** X7·X8 — 날짜별 통합 타임라인(오래된 순, 서버 응답 순서 그대로). */
-export function EventTimeline({
-  days,
-  filter,
-  collectionId,
-  onOpenItem,
-  onOpenComments,
-  transactionMeta,
-}: {
-  days: TimelineDay[];
-  filter: EventTimelineFilter;
-  /** [UX-D V4 ①·V7] 사진 뷰어의 이벤트 문맥 — 대표 사진 지정 버튼이 이 id로 PUT한다. */
-  collectionId: number;
-  onOpenItem: (item: TimelineItem) => void;
-  /** [UX-9 W17] 💬 n 배지를 눌렀을 때 — PHOTO는 배지가 없어 호출되지 않는다. */
-  onOpenComments?: (item: TimelineItem) => void;
-  /** [B1] id → 거래유형·제목 보강(§2.3 EventDetailBody가 `useTransactions`로 만든다). */
-  transactionMeta: Map<number, TransactionMeta>;
-}) {
+export const EventTimeline = forwardRef<
+  EventTimelineHandle,
+  {
+    days: TimelineDay[];
+    filter: EventTimelineFilter;
+    /** [UX-D V4 ①·V7] 사진 뷰어의 이벤트 문맥 — 대표 사진 지정 버튼이 이 id로 PUT한다. */
+    collectionId: number;
+    onOpenItem: (item: TimelineItem) => void;
+    /** [UX-9 W17] 💬 n 배지를 눌렀을 때 — PHOTO는 배지가 없어 호출되지 않는다. */
+    onOpenComments?: (item: TimelineItem) => void;
+    /** [B1] id → 거래유형·제목 보강(§2.3 EventDetailBody가 `useTransactions`로 만든다). */
+    transactionMeta: Map<number, TransactionMeta>;
+  }
+>(function EventTimeline({ days, filter, collectionId, onOpenItem, onOpenComments, transactionMeta }, ref) {
   const theme = useTheme();
   const openViewer = usePhotoViewerStore((s) => s.open);
-  const visibleDays = days
-    .map((d) => ({ date: d.date, rows: buildRows(d.items, filter) }))
-    .filter((d) => d.rows.length > 0);
-  const allPhotos = collectVisiblePhotos(visibleDays);
+  const visibleDays = useMemo(
+    () =>
+      days
+        .map((d) => ({ date: d.date, rows: buildRows(d.items, filter) }))
+        .filter((d) => d.rows.length > 0),
+    [days, filter],
+  );
+  // [P6] 개별 썸네일 클릭 — 날짜+diaryId로 세밀하게 묶어 "이전/다음 묶음"이 의미 있게 움직인다.
+  const allPhotos = useMemo(
+    () => flattenPhotos(visibleDays, (date, diaryId) => `${date}:${diaryId ?? 'none'}`),
+    [visibleDays],
+  );
+  // [P9~P10] "전체보기"(날짜별·이벤트 전체 공용) — 날짜 단위로만 묶는다.
+  const allPhotosByDate = useMemo(() => flattenPhotos(visibleDays, (date) => date), [visibleDays]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openAllPhotos: () => {
+        if (allPhotosByDate.length === 0) return;
+        openViewer(allPhotosByDate, 0, { type: 'event', collectionId });
+      },
+    }),
+    [allPhotosByDate, openViewer, collectionId],
+  );
 
   const onOpenPhoto = (photoId: number) => {
     const index = allPhotos.findIndex((p) => p.id === photoId);
     if (index === -1) return;
     openViewer(allPhotos, index, { type: 'event', collectionId });
+  };
+
+  // [P8] 그 날짜만 — 묶음 구분 없이(전부 같은 groupKey, 버튼 자동 숨김) 기록 유무 안 가리고 다 모아 연다.
+  const openDayAll = (date: string, rows: Row[]) => {
+    const photos = flattenPhotos([{ date, rows }], () => date);
+    if (photos.length === 0) return;
+    openViewer(photos, 0, { type: 'event', collectionId });
   };
 
   return (
@@ -242,7 +294,12 @@ export function EventTimeline({
           <Text style={[styles.dayHeader, { color: theme.text }]}>{dayLabel(d.date)}</Text>
           {d.rows.map((row, i) =>
             row.kind === 'PHOTO_GROUP' ? (
-              <PhotoGroupRow key={`photo-${i}`} items={row.items} onOpenPhoto={onOpenPhoto} />
+              <PhotoGroupRow
+                key={`photo-${i}`}
+                items={row.items}
+                onOpenPhoto={onOpenPhoto}
+                label={row.isNoDiary ? `기록 없음 · 사진 ${row.items.length}장` : undefined}
+              />
             ) : (
               <ItemRow
                 key={`${row.item.type}-${row.item.id}`}
@@ -254,14 +311,19 @@ export function EventTimeline({
               />
             ),
           )}
+          {dayHasPhotos(d.rows) && (
+            <Button label="전체보기" variant="outline" size="sm" onPress={() => openDayAll(d.date, d.rows)} style={styles.showAllBtn} />
+          )}
         </Fragment>
       ))}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   dayHeader: { fontSize: 13, fontWeight: '700', marginTop: Spacing.four, marginBottom: 6 },
+  /** [architecture/61 P8] 날짜 섹션 맨 아래 "전체보기". */
+  showAllBtn: { alignSelf: 'flex-start', marginTop: 6 },
   row: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingVertical: 7 },
   time: { width: 42, fontSize: 12, paddingTop: 2 },
   kindBox: { width: 26, height: 26, borderRadius: Radius.sm, alignItems: 'center', justifyContent: 'center' },

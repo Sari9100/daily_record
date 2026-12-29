@@ -35,6 +35,9 @@ public record TimelineResponse(
      * @param createdBy    [R-b V9] 작성자 Person.id. E2 항목 옆 아바타에 쓴다.
      * @param commentCount [S8, architecture/39 K13·K14] TRANSACTION·SCHEDULE·DIARY 항목의 보는 사람
      *                     기준 코멘트 수. PHOTO 는 코멘트 대상이 아니라 항상 {@code null}.
+     * @param diaryId      [architecture/61 P1~P2] PHOTO 항목 전용 — 그 사진이 연결된 일기 id(없으면
+     *                     {@code null}, "기록 없음" 묶음 판정에 쓴다). DIARY 타입 항목 "자신의" id({@code id}
+     *                     필드)와는 다른 필드이니 혼동 주의. PHOTO 가 아닌 타입은 항상 {@code null}.
      */
     public record TimelineItem(
             String type,
@@ -47,8 +50,17 @@ public record TimelineResponse(
             @Nullable Integer photoCount,
             @Nullable List<PhotoThumb> photos,
             @Nullable Long createdBy,
-            @Nullable Integer commentCount
+            @Nullable Integer commentCount,
+            @Nullable Long diaryId
     ) {
+        /** [architecture/61] 11인자 — diaryId=null 위임(이 자리가 기존 "canonical"이었다, 호환용). */
+        public TimelineItem(String type, Long id, @Nullable String time, @Nullable String title,
+                            @Nullable BigDecimal amount, @Nullable String thumbnailUrl, @Nullable Instant takenAt,
+                            @Nullable Integer photoCount, @Nullable List<PhotoThumb> photos,
+                            @Nullable Long createdBy, @Nullable Integer commentCount) {
+            this(type, id, time, title, amount, thumbnailUrl, takenAt, photoCount, photos, createdBy, commentCount, null);
+        }
+
         /** [K14] 10인자 — commentCount=null 위임. 기존 10인자 호출부 호환용. */
         public TimelineItem(String type, Long id, @Nullable String time, @Nullable String title,
                             @Nullable BigDecimal amount, @Nullable String thumbnailUrl, @Nullable Instant takenAt,

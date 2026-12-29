@@ -22,7 +22,7 @@ import type { TimelineItem } from '@/domain/types';
 import { CandidateImportCard, type CandidateSelection } from './CandidateImportCard';
 import { EventCover } from './EventCover';
 import { EventForm } from './EventForm';
-import { EventTimeline, type EventTimelineFilter, type TransactionMeta } from './EventTimeline';
+import { EventTimeline, type EventTimelineFilter, type EventTimelineHandle, type TransactionMeta } from './EventTimeline';
 import { formatEventPeriod, formatWonShort } from './format';
 
 export type EventDetailBodyHandle = { openMenu: () => void };
@@ -67,6 +67,8 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
     const openForCollection = useQuickAddStore((s) => s.openForCollection);
     const showToast = useToastStore((s) => s.showToast);
     const scrollRef = useRef<ScrollView>(null);
+    /** [architecture/61 P9] 사진 탭 "전체보기" — `EventTimeline`이 이미 계산한 날짜 전체 사진을 그대로 연다. */
+    const timelineRef = useRef<EventTimelineHandle>(null);
 
     const collectionQ = useCollection(id);
     const summaryQ = useCollectionSummary(id);
@@ -215,12 +217,23 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
                   </View>
                 ) : (
                   <EventTimeline
+                    ref={timelineRef}
                     days={days}
                     filter={tab}
                     collectionId={collection.id}
                     onOpenItem={openItem}
                     onOpenComments={(item) => openItem(item, { tab: 'comments' })}
                     transactionMeta={transactionMeta}
+                  />
+                )}
+
+                {tab === 'PHOTO' && visiblePhotoCount > 0 && (
+                  <Button
+                    label="전체보기"
+                    variant="outline"
+                    size="sm"
+                    onPress={() => timelineRef.current?.openAllPhotos()}
+                    style={styles.showAllAllBtn}
                   />
                 )}
 
@@ -317,6 +330,8 @@ const styles = StyleSheet.create({
   timelineLoading: { marginTop: Spacing.four },
   emptyTimeline: { alignItems: 'center', paddingVertical: Spacing.four, gap: Spacing.two },
   emptyImportBtn: { marginTop: Spacing.one },
+  /** [architecture/61 P9] 사진 탭 이벤트 전체 "전체보기". */
+  showAllAllBtn: { alignSelf: 'flex-start', marginTop: Spacing.two },
   addButton: { marginTop: Spacing.four },
   importButton: { marginTop: Spacing.three },
 });

@@ -93,6 +93,9 @@ export type TimelineItem = {
   createdBy?: number | null;
   /** [S8, UX-9] 코멘트 수. PHOTO 항목은 null. */
   commentCount?: number | null;
+  /** [architecture/61 P2] PHOTO 항목 전용 — 그 사진이 연결된 일기 id(없으면 "기록 없음", null).
+   * DIARY 타입 항목 "자신의" id(위 `id` 필드)와는 다른 필드다 — 혼동 금지. 그 외 타입은 항상 null. */
+  diaryId?: number | null;
 };
 
 export type TimelineDay = {

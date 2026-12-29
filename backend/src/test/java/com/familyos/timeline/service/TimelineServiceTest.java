@@ -86,11 +86,11 @@ class TimelineServiceTest {
 
         // 매퍼가 정렬해 반환한다고 가정: 종일 일정(시각없음) → 시각순(거래 11:30, 사진 13:00)
         List<TimelineRow> rows = List.of(
-                new TimelineRow("SCHEDULE", 3L, day, null, "종일행사", null, 1L, null),
-                new TimelineRow("TRANSACTION", 10L, day, Instant.parse("2026-06-19T02:30:00Z"), "마트", new BigDecimal("35000"), 1L, null),
+                new TimelineRow("SCHEDULE", 3L, day, null, "종일행사", null, 1L, null, null),
+                new TimelineRow("TRANSACTION", 10L, day, Instant.parse("2026-06-19T02:30:00Z"), "마트", new BigDecimal("35000"), 1L, null, null),
                 // [HF-3] photoTakenAt 이 sortInstant 와 같다 — "촬영 시각을 아는" 경우의 회귀 확인.
                 new TimelineRow("PHOTO", 55L, day, Instant.parse("2026-06-19T04:00:00Z"), null, null, 1L,
-                        Instant.parse("2026-06-19T04:00:00Z")));
+                        Instant.parse("2026-06-19T04:00:00Z"), null));
         when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any())).thenReturn(rows);
 
         TimelineResponse res = service.timeline(day, null, null);
@@ -128,7 +128,7 @@ class TimelineServiceTest {
 
         // sortInstant(=coalesce(taken_at, created_at), 표시·정렬용)는 있지만 photoTakenAt(실제 촬영 시각)은 모른다.
         List<TimelineRow> rows = List.of(
-                new TimelineRow("PHOTO", 77L, day, Instant.parse("2026-06-19T06:00:00Z"), null, null, 1L, null));
+                new TimelineRow("PHOTO", 77L, day, Instant.parse("2026-06-19T06:00:00Z"), null, null, 1L, null, null));
         when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(rows);
 
@@ -147,8 +147,8 @@ class TimelineServiceTest {
         lenient().when(urlSigner.sign(anyLong(), anyLong())).thenReturn("sig");
 
         List<TimelineRow> rows = List.of(
-                new TimelineRow("DIARY", 100L, day, Instant.parse("2026-06-19T01:00:00Z"), "오늘 기록", null, 1L, null),
-                new TimelineRow("DIARY", 101L, day, Instant.parse("2026-06-19T05:00:00Z"), "사진 없는 기록", null, 1L, null));
+                new TimelineRow("DIARY", 100L, day, Instant.parse("2026-06-19T01:00:00Z"), "오늘 기록", null, 1L, null, null),
+                new TimelineRow("DIARY", 101L, day, Instant.parse("2026-06-19T05:00:00Z"), "사진 없는 기록", null, 1L, null, null));
 
         // 100번 기록에 사진 6장: takenAt null 2장(id 7, 9) + 서로 다른/같은 takenAt 조합으로 정렬 규칙을 모두 건드린다.
         List<Photo> photos100 = List.of(
@@ -184,5 +184,35 @@ class TimelineServiceTest {
 
         // 일괄 로딩은 DIARY 가 2건이어도 정확히 1회
         verify(photoRepository, times(1)).findByDiaryIdInAndFamilyId(any(), any());
+    }
+
+    /** [architecture/61 P1~P2] PHOTO의 diaryId는 row.photoDiaryId()에서 그대로 오고, 그 외 타입은 항상 null. */
+    @Test
+    void PHOTO_항목의_diaryId는_row의_photoDiaryId에서_오고_그_외_타입은_null이다() {
+        LocalDate day = LocalDate.parse("2026-06-19");
+        when(personRepository.findById(1L)).thenReturn(Optional.of(new Person("나", null, "Asia/Seoul")));
+        lenient().when(urlSigner.expiryEpochSecond()).thenReturn(1_000L);
+        lenient().when(urlSigner.sign(anyLong(), anyLong())).thenReturn("sig");
+
+        List<TimelineRow> rows = List.of(
+                // 일기에 연결된 사진 — photoDiaryId = 200L
+                new TimelineRow("PHOTO", 60L, day, Instant.parse("2026-06-19T03:00:00Z"), null, null, 1L, null, 200L),
+                // standalone(기록 없음) 사진 — photoDiaryId = null
+                new TimelineRow("PHOTO", 61L, day, Instant.parse("2026-06-19T03:30:00Z"), null, null, 1L, null, null),
+                // DIARY 자신의 id(200L)와 PHOTO의 diaryId(200L)가 같은 값이어도 서로 다른 필드임을 확인
+                new TimelineRow("DIARY", 200L, day, Instant.parse("2026-06-19T01:00:00Z"), "기록", null, 1L, null, null));
+        when(timelineMapper.timeline(any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any(), any())).thenReturn(rows);
+
+        TimelineResponse res = service.timeline(day, null, null);
+
+        TimelineResponse.TimelineDay d = res.days().getFirst();
+        TimelineResponse.TimelineItem linked = d.items().stream().filter(i -> i.id().equals(60L)).findFirst().orElseThrow();
+        TimelineResponse.TimelineItem standalone = d.items().stream().filter(i -> i.id().equals(61L)).findFirst().orElseThrow();
+        TimelineResponse.TimelineItem diary = d.items().stream().filter(i -> i.id().equals(200L)).findFirst().orElseThrow();
+
+        assertThat(linked.diaryId()).isEqualTo(200L);
+        assertThat(standalone.diaryId()).isNull();
+        assertThat(diary.diaryId()).isNull(); // DIARY 타입은 diaryId 개념이 없다 — 항상 null(자신의 id와 혼동 금지)
+        assertThat(diary.id()).isEqualTo(200L); // DIARY 자신의 id는 그대로
     }
 }

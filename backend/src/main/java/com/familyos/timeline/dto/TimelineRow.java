@@ -20,6 +20,8 @@ import java.time.LocalDate;
  * @param photoTakenAt [HF-3 P2] 사진의 **실제 촬영 시각만**(모르면 null) — 나머지 3종은 항상 null.
  *                     {@code sortInstant}(표시·정렬용, coalesce 결과)와 구분해서 응답 {@code takenAt}에
  *                     그대로 쓴다(촬영 시각을 거짓으로 채우지 않기 위해).
+ * @param photoDiaryId [architecture/61 P1] 사진이 연결된 일기 id(없으면 standalone, null) — 나머지
+ *                     3종은 항상 null. "기록 없음" 묶음 판정에 쓴다.
  */
 public record TimelineRow(
         String type,
@@ -29,6 +31,7 @@ public record TimelineRow(
         @Nullable String title,
         @Nullable BigDecimal amount,
         @Nullable Long createdBy,
-        @Nullable Instant photoTakenAt
+        @Nullable Instant photoTakenAt,
+        @Nullable Long photoDiaryId
 ) {
 }

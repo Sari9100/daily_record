@@ -7,6 +7,9 @@ export type ViewerPhoto = {
   takenAt?: string | null;
   /** [V4 ③] 캘린더에서 연 사진이 기록에 속해 있으면 그 기록 id("기록 보기" 이동용). */
   diaryId?: number | null;
+  /** [architecture/61 P6] 묶음 식별자(예: `${date}:${diaryId ?? 'none'}`) — 호출부가 채우면 뷰어의
+   * "이전/다음 묶음" 버튼이 활성화된다(P7). 묶음 개념이 없는 context(일기 상세·캘린더)는 비워둬도 된다. */
+  groupKey?: string;
 };
 
 /** [V7] 이벤트에서 연 뷰어에만 대표 사진 지정/해제 버튼을 보인다. */

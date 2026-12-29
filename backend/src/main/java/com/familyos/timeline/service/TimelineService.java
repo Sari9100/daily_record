@@ -132,6 +132,8 @@ public class TimelineService {
         // [HF-3 P2] sortInstant 는 표시·정렬용 coalesce(taken_at, created_at) — 응답 takenAt 은
         // 실제 촬영 시각만 담는다(모르면 null, 올린 시각을 촬영 시각인 척 채우지 않는다).
         Instant takenAt = "PHOTO".equals(row.type()) ? row.photoTakenAt() : null;
+        // [architecture/61 P1~P2] PHOTO 전용 — 연결 일기 id("기록 없음" 묶음 판정용). DIARY 자신의 id(row.id())와 혼동 주의.
+        Long diaryId = "PHOTO".equals(row.type()) ? row.photoDiaryId() : null;
 
         Integer photoCount = null;
         List<PhotoThumb> photos = null;
@@ -150,7 +152,7 @@ public class TimelineService {
                 ? null : commentCounts.getOrDefault(commentCountKey(row.type(), row.id()), 0);
 
         return new TimelineItem(row.type(), row.id(), time, row.title(), row.amount(), thumbnailUrl,
-                takenAt, photoCount, photos, row.createdBy(), commentCount);
+                takenAt, photoCount, photos, row.createdBy(), commentCount, diaryId);
     }
 
     /**

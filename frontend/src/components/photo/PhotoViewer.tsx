@@ -91,6 +91,19 @@ export function PhotoViewer() {
     router.push({ pathname: '/diary/[id]', params: { id: diaryId } });
   };
 
+  /** [architecture/61 P7] "이전/다음 묶음" — photos에 서로 다른 groupKey가 2개 이상일 때만 보인다.
+   * 현재 groupKey와 다른 가장 가까운 앞/뒤 인덱스로 건너뛴다(묶음의 "시작"을 찾진 않는다 — 가장 단순한 규칙). */
+  const distinctGroupKeys = new Set(photos.map((p) => p.groupKey));
+  const showGroupNav = distinctGroupKeys.size >= 2;
+  const goToGroup = (direction: 1 | -1) => {
+    for (let i = index + direction; i >= 0 && i < photos.length; i += direction) {
+      if (photos[i].groupKey !== current.groupKey) {
+        goTo(i);
+        return;
+      }
+    }
+  };
+
   /** [architecture/58 P1~P5] 모든 context 공통 — 소유자가 아니면 서버가 404로 막는다(클라에서
    * 숨기지 않음, `PhotoSection.tsx`/`DiaryDetail.tsx`와 같은 "보이되 서버가 막는다" 패턴). */
   const handleDelete = async () => {
@@ -169,6 +182,13 @@ export function PhotoViewer() {
                 </Pressable>
               )}
             </>
+          )}
+
+          {showGroupNav && (
+            <View style={styles.groupNavRow}>
+              <Button label="이전 묶음" variant="outline" size="sm" onPress={() => goToGroup(-1)} />
+              <Button label="다음 묶음" variant="outline" size="sm" onPress={() => goToGroup(1)} />
+            </View>
           )}
 
           <View style={styles.footer}>
@@ -250,6 +270,13 @@ const styles = StyleSheet.create({
   },
   navLeft: { left: Spacing.three },
   navRight: { right: Spacing.three },
+  groupNavRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+  },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
