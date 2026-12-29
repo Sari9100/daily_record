@@ -202,9 +202,13 @@ export default function NewDiaryScreen() {
   };
 
   const anyFailed = uploadStates.some((s) => s.status === 'failed');
+  // [architecture/57 P3] 업로드가 아직 안 끝났으면(실패도 "끝"으로 친다) 진행 상황을, 다 끝났을 때만
+  // 기존 "저장했어요" 문구를 쓴다 — 사진이 올라가는 중인데 이미 끝난 것처럼 보이던 혼동을 없앤다.
+  const doneCount = uploadStates.filter((s) => s.status === 'done').length;
+  const uploadingTitle = doneCount < uploadStates.length ? `사진 올리는 중 (${doneCount}/${uploadStates.length})` : '기록을 저장했어요';
 
   return (
-    <EntryContainer title={phase === 'form' ? '새 기록' : '기록을 저장했어요'} onClose={() => router.back()}>
+    <EntryContainer title={phase === 'form' ? '새 기록' : uploadingTitle} onClose={() => router.back()}>
       {phase === 'form' ? (
         <DiaryForm
           submitting={createMut.isPending}

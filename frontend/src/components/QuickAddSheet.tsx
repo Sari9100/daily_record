@@ -95,20 +95,41 @@ export function QuickAddSheet() {
       ? `이벤트가 자동으로 연결돼요.${eventPeriod ? ` 날짜는 ${eventPeriod} 안에서 골라요.` : ''}`
       : '무엇을 추가할까요?';
 
+  /** [architecture/57 P1] 시트가 바로 닫혀 화면상 진행 신호가 없던 경로 — 순차 업로드로 바꿔
+   * 장마다 토스트로 진행 카운트를 보여준다. 한 장이 실패해도 나머지는 계속 올리고, 끝나면
+   * 성공한 사진만 연결 + 집계 토스트를 보여준다. */
   const pickPhotoOnly = async () => {
     if (collectionId == null) return;
     const files = await pickImagesWeb();
     if (files.length === 0) return;
     close();
+
+    const total = files.length;
+    const photoIds: number[] = [];
+    let failedCount = 0;
+    let missingTakenAt = false;
+    for (let i = 0; i < total; i++) {
+      try {
+        const photo = await uploadPhoto(files[i], null);
+        photoIds.push(photo.id);
+        if (!photo.takenAt) missingTakenAt = true;
+      } catch {
+        failedCount++;
+      }
+      showToast({ message: `사진 업로드 중 (${i + 1}/${total})` });
+    }
+
     try {
-      const photos = await Promise.all(files.map((file) => uploadPhoto(file, null)));
-      await linkMut.mutateAsync({ id: collectionId, body: { photoIds: photos.map((p) => p.id) } });
-      if (photos.some((p) => !p.takenAt)) {
-        showToast({ message: '촬영 시각이 없는 사진은 타임라인에 보이지 않아요.' });
+      if (photoIds.length > 0) {
+        await linkMut.mutateAsync({ id: collectionId, body: { photoIds } });
       }
     } catch (e) {
-      showToast({ message: e instanceof Error ? e.message : '사진 업로드에 실패했습니다.' });
+      showToast({ message: e instanceof Error ? e.message : '사진 연결에 실패했습니다.' });
+      return;
     }
+
+    const summary = failedCount === 0 ? `사진 ${total}장을 올렸어요.` : `사진 ${total}장 중 ${failedCount}장을 올리지 못했어요.`;
+    showToast({ message: missingTakenAt ? `${summary} 촬영 시각이 없는 사진은 타임라인에 보이지 않아요.` : summary });
   };
 
   const handlePress = (tile: Tile) => {

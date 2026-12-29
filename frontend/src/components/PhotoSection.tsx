@@ -31,6 +31,8 @@ export function PhotoSection({ diaryId, initialPhotos, recordedOn }: { diaryId: 
   const deleteMut = useDeletePhoto();
   const qc = useQueryClient();
   const nextIdRef = useRef(0);
+  /** [architecture/57 P2] 가장 최근 `add()` 배치의 총 장수 — "완료/총" 요약 텍스트의 분모. */
+  const batchTotalRef = useRef(0);
 
   const pendingRef = useRef<PendingPhoto[]>([]);
   useEffect(() => {
@@ -85,6 +87,7 @@ export function PhotoSection({ diaryId, initialPhotos, recordedOn }: { diaryId: 
         takenAt: (await readExifDate(file)) ?? recordedOn,
       })),
     );
+    batchTotalRef.current = toAdd.length;
     setPending((prev) => [...prev, ...toAdd]);
     for (const item of toAdd) {
       await uploadOne(item);
@@ -191,6 +194,11 @@ export function PhotoSection({ diaryId, initialPhotos, recordedOn }: { diaryId: 
           <Text style={[styles.nativeNote, { color: theme.textMuted }]}>사진 추가는 앱에서 추후 지원</Text>
         )}
       </View>
+      {pending.length > 0 && (
+        <Text style={[styles.summary, { color: theme.textSecondary }]}>
+          사진 업로드 중 ({Math.max(0, batchTotalRef.current - pending.length)}/{batchTotalRef.current})
+        </Text>
+      )}
       {error && <Text style={{ color: theme.danger, fontSize: 13 }}>{error}</Text>}
     </View>
   );
@@ -203,6 +211,8 @@ const styles = StyleSheet.create({
   thumbWrap: { position: 'relative', width: 88 },
   thumb: { width: 88, height: 88, borderRadius: Radius.sm },
   caption: { width: 88, fontSize: 11, textAlign: 'center', marginTop: 4 },
+  /** [architecture/57 P2] "완료/총" 업로드 요약. */
+  summary: { fontSize: 12 },
   /** [architecture/55 P6] "촬영일 없음"도 탭 가능함을 알리는 밑줄. */
   captionTappable: { textDecorationLine: 'underline' },
   removeBadge: {
