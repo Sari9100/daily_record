@@ -11,7 +11,15 @@ export function pickImageWeb(): Promise<File | null> {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
-    input.onchange = () => resolve(input.files && input.files[0] ? input.files[0] : null);
+    input.style.position = 'fixed';
+    input.style.opacity = '0';
+    input.style.pointerEvents = 'none';
+    input.onchange = () => {
+      const file = input.files && input.files[0] ? input.files[0] : null;
+      document.body.removeChild(input);
+      resolve(file);
+    };
+    document.body.appendChild(input);
     input.click();
   });
 }
@@ -26,7 +34,15 @@ export function pickImagesWeb(): Promise<File[]> {
     input.type = 'file';
     input.accept = 'image/*';
     input.multiple = true;
-    input.onchange = () => resolve(input.files ? Array.from(input.files) : []);
+    input.style.position = 'fixed';
+    input.style.opacity = '0';
+    input.style.pointerEvents = 'none';
+    input.onchange = () => {
+      const files = input.files ? Array.from(input.files) : [];
+      document.body.removeChild(input);
+      resolve(files);
+    };
+    document.body.appendChild(input);
     input.click();
   });
 }
