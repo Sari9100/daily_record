@@ -14,7 +14,7 @@ import { useEventCreateStore } from '@/store/eventCreate';
 import { useToastStore } from '@/store/toast';
 import { useCollection, useLinkCollectionItems } from '@/api/collection';
 import { uploadPhoto } from '@/api/photo';
-import { pickImageWeb } from '@/lib/pickImage';
+import { pickImagesWeb } from '@/lib/pickImage';
 import { getLastQuickAdd, setLastQuickAdd, type QuickAddKind } from '@/lib/prefs';
 
 type TileKey = QuickAddKind | 'PHOTO_ONLY';
@@ -97,14 +97,14 @@ export function QuickAddSheet() {
 
   const pickPhotoOnly = async () => {
     if (collectionId == null) return;
-    const file = await pickImageWeb();
-    if (!file) return;
+    const files = await pickImagesWeb();
+    if (files.length === 0) return;
     close();
     try {
-      const photo = await uploadPhoto(file, null);
-      await linkMut.mutateAsync({ id: collectionId, body: { photoIds: [photo.id] } });
-      if (!photo.takenAt) {
-        showToast({ message: '촬영 시각이 없는 사진이라 타임라인에는 보이지 않아요.' });
+      const photos = await Promise.all(files.map((file) => uploadPhoto(file, null)));
+      await linkMut.mutateAsync({ id: collectionId, body: { photoIds: photos.map((p) => p.id) } });
+      if (photos.some((p) => !p.takenAt)) {
+        showToast({ message: '촬영 시각이 없는 사진은 타임라인에 보이지 않아요.' });
       }
     } catch (e) {
       showToast({ message: e instanceof Error ? e.message : '사진 업로드에 실패했습니다.' });
