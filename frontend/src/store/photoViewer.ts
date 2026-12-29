@@ -20,6 +20,8 @@ type PhotoViewerState = {
   open: (photos: ViewerPhoto[], index: number, context?: PhotoViewerContext) => void;
   setIndex: (index: number) => void;
   close: () => void;
+  /** [architecture/58 P4] 삭제 성공 후 뷰어 안에서 그 사진을 즉시 치운다 — index 클램프, 다 지워지면 닫음. */
+  removePhoto: (id: ViewerPhoto['id']) => void;
 };
 
 /**
@@ -34,4 +36,10 @@ export const usePhotoViewerStore = create<PhotoViewerState>((set) => ({
   open: (photos, index, context) => set({ visible: true, photos, index, context: context ?? null }),
   setIndex: (index) => set({ index }),
   close: () => set({ visible: false }),
+  removePhoto: (id) =>
+    set((state) => {
+      const photos = state.photos.filter((p) => p.id !== id);
+      if (photos.length === 0) return { photos, visible: false };
+      return { photos, index: Math.min(state.index, photos.length - 1) };
+    }),
 }));

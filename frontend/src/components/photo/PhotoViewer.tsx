@@ -3,6 +3,7 @@ import { FlatList, Modal, Platform, Pressable, StyleSheet, Text, View, Image } f
 import type { LayoutChangeEvent, NativeSyntheticEvent, NativeScrollEvent } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { format, parseISO } from 'date-fns';
 
@@ -11,6 +12,7 @@ import { Spacing } from '@/constants/theme';
 import { mediaUrl } from '@/domain/config';
 import { confirmAsync } from '@/lib/confirm';
 import { useCollection, useSetCover } from '@/api/collection';
+import { useDeletePhoto } from '@/api/photo';
 import { useToastStore } from '@/store/toast';
 import { usePhotoViewerStore, type ViewerPhoto } from '@/store/photoViewer';
 
@@ -20,15 +22,27 @@ function takenAtLabel(takenAt: string | null | undefined): string {
   return format(parseISO(takenAt), 'yyyy.MM.dd HH:mm') + ' 촬영';
 }
 
+/** [architecture/58 P1] 캘린더 사진의 `id`는 `useCalendarMonth.ts`가 만든 합성 키("d-{diaryId}-{photoId}"
+ * 또는 "p-{photoId}")라 실제 photoId가 아니다 — 끝 세그먼트가 항상 실제 photoId이므로 그걸로 복원한다.
+ * 기록/이벤트 context는 이미 숫자 photoId 그대로라 그냥 돌려준다. */
+function resolvePhotoId(id: number | string): number | null {
+  if (typeof id === 'number') return id;
+  const parsed = Number(id.split('-').pop());
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /**
  * [UX-D V1~V8] 공용 전체화면 사진 뷰어. 셸에 1회 마운트(`AppTabBar`의 overlays)하고
  * `usePhotoViewerStore.open(photos, index, context)`로 연다. 손가락 확대(핀치 줌)는 범위 밖(V2) —
  * 화면에 맞춰 `contain`으로만 보여준다.
  */
 export function PhotoViewer() {
-  const { visible, photos, index, context, setIndex, close } = usePhotoViewerStore();
+  const { visible, photos, index, context, setIndex, close, removePhoto } = usePhotoViewerStore();
   const listRef = useRef<FlatList<ViewerPhoto>>(null);
   const router = useRouter();
+  const qc = useQueryClient();
+  const deleteMut = useDeletePhoto();
+  const showToast = useToastStore((s) => s.showToast);
   // [F2, problems/47] 가로 FlatList의 교차축(세로) 크기는 react-native-web에서 저절로 정해지지
   // 않는다 — `height: '100%'`가 0/auto로 계산돼 검은 화면만 보이는 원인. onLayout으로 이 영역의
   // 실제 width/height를 재서 페이지·이미지에 숫자로 넘긴다. 재기 전에는 목록을 그리지 않는다.
@@ -75,6 +89,23 @@ export function PhotoViewer() {
   const navigateToDiary = (diaryId: number) => {
     close();
     router.push({ pathname: '/diary/[id]', params: { id: diaryId } });
+  };
+
+  /** [architecture/58 P1~P5] 모든 context 공통 — 소유자가 아니면 서버가 404로 막는다(클라에서
+   * 숨기지 않음, `PhotoSection.tsx`/`DiaryDetail.tsx`와 같은 "보이되 서버가 막는다" 패턴). */
+  const handleDelete = async () => {
+    const photoId = resolvePhotoId(current.id);
+    if (!(await confirmAsync('사진을 삭제할까요?'))) return;
+    try {
+      if (photoId == null) throw new Error('잘못된 사진 id');
+      await deleteMut.mutateAsync(photoId);
+      if (context?.type === 'event') {
+        qc.invalidateQueries({ queryKey: ['collection', context.collectionId] });
+      }
+      removePhoto(current.id);
+    } catch {
+      showToast({ message: '삭제할 수 없는 사진이에요.' });
+    }
   };
 
   return (
@@ -148,6 +179,7 @@ export function PhotoViewer() {
             {context?.type === 'calendar' && current.diaryId != null && (
               <Button label="기록 보기" variant="outline" size="sm" onPress={() => navigateToDiary(current.diaryId as number)} />
             )}
+            <Button label="삭제" variant="danger" size="sm" onPress={handleDelete} loading={deleteMut.isPending} disabled={deleteMut.isPending} />
           </View>
         </SafeAreaView>
       </View>
