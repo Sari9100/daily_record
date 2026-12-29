@@ -15,6 +15,7 @@ import com.familyos.photo.dto.CompleteRequest;
 import com.familyos.photo.dto.PhotoResponse;
 import com.familyos.photo.dto.PresignRequest;
 import com.familyos.photo.dto.PresignResponse;
+import com.familyos.photo.dto.UpdateTakenAtRequest;
 import com.familyos.photo.entity.Photo;
 import com.familyos.photo.meta.PhotoMeta;
 import com.familyos.photo.meta.PhotoMetaExtractor;
@@ -148,6 +149,15 @@ public class PhotoService {
             throw new BusinessException("업로드된 파일이 없습니다. 바이너리 업로드를 먼저 완료하세요.");
         }
         photo.completeMeta(req.width(), req.height());
+        return toResponse(photo);
+    }
+
+    /** 촬영일 수동 수정(architecture/55 P4) — 작성자 본인만. */
+    @Transactional
+    public PhotoResponse updateTakenAt(Long photoId, UpdateTakenAtRequest req) {
+        AuthUser user = FamilyContext.require();
+        Photo photo = loadOwned(photoId, user);
+        photo.updateTakenAt(req.takenAt());
         return toResponse(photo);
     }
 

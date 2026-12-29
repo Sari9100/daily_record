@@ -28,13 +28,27 @@ async function sha256Hex(buf: ArrayBuffer): Promise<string> {
     .join('');
 }
 
+/** [architecture/55 P2] "YYYY-MM-DD" → 그 날짜의 로컬 정오 Instant(ISO). 하루 경계를 넘지 않기 위한
+ * 관례(`PhotoMetaExtractor`의 날짜 처리와 같은 방향). */
+function dateToNoonInstant(date: string): string {
+  return new Date(`${date}T12:00:00`).toISOString();
+}
+
 /**
  * 사진 1장 업로드 (웹). presign → 바이너리 PUT → complete. photoHash 중복 시 업로드 생략.
  * `diaryId`가 null이면 기록 없는 사진(이벤트의 "사진만" 추가, A6·X17)으로 올라간다.
  * [UX-6c P16] `onProgress`(0~1)는 선택 — 바이너리 PUT의 업로드 진행률(웹 XHR)을 알린다.
  * 중복이라 PUT을 건너뛰면 바로 1을 넘긴다. 기존 두 인자 호출부는 그대로 동작한다.
+ * [architecture/55 P2] `takenAt`("YYYY-MM-DD")은 선택 — EXIF 없는 사진의 기본값(보통 일기
+ * recordedOn)이나 사용자가 업로드 전 고친 값. 로컬 정오 Instant로 변환해 `PresignRequest.takenAt`
+ * 으로 보낸다. 서버는 클라이언트가 이미 채운 값을 EXIF로 덮어쓰지 않는다(`fillMissingMeta`, 무변경).
  */
-export async function uploadPhoto(file: File, diaryId: number | null, onProgress?: (ratio: number) => void): Promise<DiaryPhoto> {
+export async function uploadPhoto(
+  file: File,
+  diaryId: number | null,
+  onProgress?: (ratio: number) => void,
+  takenAt?: string | null,
+): Promise<DiaryPhoto> {
   if (Platform.OS !== 'web') {
     throw new Error('사진 업로드는 현재 웹에서만 지원됩니다(앱은 추후).');
   }
@@ -47,7 +61,7 @@ export async function uploadPhoto(file: File, diaryId: number | null, onProgress
     fileSize: file.size,
     photoHash: hash,
     diaryId,
-    takenAt: null,
+    takenAt: takenAt ? dateToNoonInstant(takenAt) : null,
   });
   const data = presignRes.data.data;
   if (!data) throw new Error(presignRes.data.error?.message ?? '사진 등록에 실패했습니다.');
@@ -73,6 +87,16 @@ export async function uploadPhoto(file: File, diaryId: number | null, onProgress
 /** 기존 호출부(`PhotoSection.tsx`) 호환용 얇은 래퍼. */
 export function uploadPhotoToDiary(file: File, diaryId: number): Promise<DiaryPhoto> {
   return uploadPhoto(file, diaryId);
+}
+
+/** [architecture/55 P4] 이미 올라간 사진의 촬영일을 수동으로 바꾼다. 본인 소유만 성공(위반 404). */
+export async function updatePhotoTakenAt(photoId: number, date: string): Promise<DiaryPhoto> {
+  const res = await api.patch<ApiResponse<PhotoResponse>>(`/photos/${photoId}`, {
+    takenAt: dateToNoonInstant(date),
+  });
+  const p = res.data.data;
+  if (!p) throw new Error(res.data.error?.message ?? '촬영일 수정에 실패했습니다.');
+  return { id: p.id, url: p.url, width: p.width, height: p.height, takenAt: p.takenAt };
 }
 
 export function useDeletePhoto() {

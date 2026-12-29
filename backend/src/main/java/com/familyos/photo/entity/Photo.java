@@ -133,6 +133,11 @@ public class Photo extends FamilyScopedEntity {
         }
     }
 
+    /** 사용자가 직접 촬영일을 수정(architecture/55 P4) — EXIF/기존 값과 무관하게 무조건 덮어쓴다. */
+    public void updateTakenAt(Instant takenAt) {
+        this.takenAt = takenAt;
+    }
+
     public void linkDiary(@Nullable Long diaryId) {
         this.diaryId = diaryId;
     }

@@ -110,7 +110,7 @@ export default function DiaryDetailScreen() {
           setMode('view');
         }}
         onDelete={remove}>
-        <PhotoSection diaryId={numId} initialPhotos={diary.photos} />
+        <PhotoSection diaryId={numId} initialPhotos={diary.photos} recordedOn={diary.recordedOn} />
       </DiaryForm>
     </EntryContainer>
   );

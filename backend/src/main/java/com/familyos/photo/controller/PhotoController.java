@@ -5,6 +5,7 @@ import com.familyos.photo.dto.CompleteRequest;
 import com.familyos.photo.dto.PhotoResponse;
 import com.familyos.photo.dto.PresignRequest;
 import com.familyos.photo.dto.PresignResponse;
+import com.familyos.photo.dto.UpdateTakenAtRequest;
 import com.familyos.photo.service.PhotoService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -12,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -66,6 +68,12 @@ public class PhotoController {
                 ? MediaType.APPLICATION_OCTET_STREAM
                 : MediaType.parseMediaType(raw.mimeType());
         return ResponseEntity.ok().contentType(mediaType).body(raw.content());
+    }
+
+    /** 촬영일 수동 수정(architecture/55 P4) — 본인 소유만, 위반은 404. */
+    @PatchMapping("/{id}")
+    public ApiResponse<PhotoResponse> updateTakenAt(@PathVariable Long id, @Valid @RequestBody UpdateTakenAtRequest request) {
+        return ApiResponse.ok(photoService.updateTakenAt(id, request));
     }
 
     @DeleteMapping("/{id}")

@@ -5,23 +5,29 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { uploadPhoto, useDeletePhoto } from '@/api/photo';
+import { uploadPhoto, updatePhotoTakenAt, useDeletePhoto } from '@/api/photo';
 import { pickImagesWeb } from '@/lib/pickImage';
 import { MAX_NEW_DIARY_PHOTOS, type UploadState } from '@/components/diary/NewDiaryPhotos';
+import { DateInput } from '@/components/form/DateInput';
 import { confirmAsync } from '@/lib/confirm';
+import { readExifDate } from '@/lib/exifDate';
 import { mediaUrl } from '@/domain/config';
 import type { DiaryPhoto } from '@/domain/diary';
-import { formatTakenAt } from '@/lib/photoDate';
+import { formatTakenAt, takenAtToDateInputValue } from '@/lib/photoDate';
 
-/** 업로드 대기/진행 중인 신규 선택 파일 1장. `id`는 배열 변형(완료 제거) 중에도 안정적인 참조용. */
-type PendingPhoto = { id: number; file: File; previewUrl: string; state: UploadState };
+/** 업로드 대기/진행 중인 신규 선택 파일 1장. `id`는 배열 변형(완료 제거) 중에도 안정적인 참조용.
+ * [architecture/55 P1] `takenAt`은 EXIF 우선, 없으면 일기 `recordedOn` 기본값 — 업로드 전 탭해서 수정 가능. */
+type PendingPhoto = { id: number; file: File; previewUrl: string; state: UploadState; takenAt: string };
 
-/** 일기 사진 첨부/표시 (편집 화면). 웹은 여러 장 선택 + 순차 업로드(진행률/재시도), 네이티브는 추후. */
-export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; initialPhotos: DiaryPhoto[] }) {
+/** 일기 사진 첨부/표시 (편집 화면). 웹은 여러 장 선택 + 순차 업로드(진행률/재시도), 네이티브는 추후.
+ * `recordedOn`은 EXIF 없는 신규 사진의 기본 촬영일(architecture/55 P1, 일기 날짜). */
+export function PhotoSection({ diaryId, initialPhotos, recordedOn }: { diaryId: number; initialPhotos: DiaryPhoto[]; recordedOn: string }) {
   const theme = useTheme();
   const [photos, setPhotos] = useState<DiaryPhoto[]>(initialPhotos);
   const [pending, setPending] = useState<PendingPhoto[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [editingPhotoId, setEditingPhotoId] = useState<number | null>(null);
+  const [editingPendingId, setEditingPendingId] = useState<number | null>(null);
   const deleteMut = useDeletePhoto();
   const qc = useQueryClient();
   const nextIdRef = useRef(0);
@@ -44,10 +50,15 @@ export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; init
   };
 
   const uploadOne = async (item: PendingPhoto) => {
+    // 업로드 시작 직전 최신 값을 쓴다 — 대기 중(아직 idle)에 사용자가 캡션을 탭해 날짜를 고쳤을 수 있다.
+    const current = pendingRef.current.find((p) => p.id === item.id) ?? item;
     setPending((prev) => prev.map((p) => (p.id === item.id ? { ...p, state: { status: 'uploading', progress: 0 } } : p)));
     try {
-      const photo = await uploadPhoto(item.file, diaryId, (ratio) =>
-        setPending((prev) => prev.map((p) => (p.id === item.id ? { ...p, state: { status: 'uploading', progress: ratio } } : p))),
+      const photo = await uploadPhoto(
+        current.file,
+        diaryId,
+        (ratio) => setPending((prev) => prev.map((p) => (p.id === item.id ? { ...p, state: { status: 'uploading', progress: ratio } } : p))),
+        current.takenAt,
       );
       setPhotos((prev) => [...prev, photo]);
       URL.revokeObjectURL(item.previewUrl);
@@ -65,12 +76,15 @@ export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; init
     const room = MAX_NEW_DIARY_PHOTOS - photos.length - pending.length;
     if (room <= 0) return;
     setError(null);
-    const toAdd: PendingPhoto[] = files.slice(0, room).map((file) => ({
-      id: ++nextIdRef.current,
-      file,
-      previewUrl: URL.createObjectURL(file),
-      state: { status: 'idle', progress: 0 },
-    }));
+    const toAdd: PendingPhoto[] = await Promise.all(
+      files.slice(0, room).map(async (file) => ({
+        id: ++nextIdRef.current,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        state: { status: 'idle', progress: 0 } as UploadState,
+        takenAt: (await readExifDate(file)) ?? recordedOn,
+      })),
+    );
     setPending((prev) => [...prev, ...toAdd]);
     for (const item of toAdd) {
       await uploadOne(item);
@@ -88,6 +102,24 @@ export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; init
     setPhotos((prev) => prev.filter((p) => p.id !== id));
   };
 
+  /** [architecture/55 P1·P2] 아직 업로드 전인 선택 사진의 날짜를 캡션 탭으로 고친다 — 로컬 상태만. */
+  const changePendingTakenAt = (id: number, date: string) => {
+    setEditingPendingId(null);
+    setPending((prev) => prev.map((p) => (p.id === id ? { ...p, takenAt: date } : p)));
+  };
+
+  /** [architecture/55 P5] 이미 올라간 사진의 날짜를 캡션 탭으로 고친다 — PATCH 호출. */
+  const changeTakenAt = async (photoId: number, date: string) => {
+    setEditingPhotoId(null);
+    try {
+      const updated = await updatePhotoTakenAt(photoId, date);
+      setPhotos((prev) => prev.map((p) => (p.id === photoId ? { ...p, takenAt: updated.takenAt } : p)));
+      refreshLists();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '촬영일 수정에 실패했습니다.');
+    }
+  };
+
   const busy = pending.some((p) => p.state.status === 'uploading');
   const atLimit = photos.length + pending.length >= MAX_NEW_DIARY_PHOTOS;
 
@@ -102,7 +134,19 @@ export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; init
             ) : (
               <View style={[styles.thumb, { backgroundColor: theme.surfaceMuted }]} />
             )}
-            <Text style={[styles.caption, { color: theme.textSecondary }]}>{formatTakenAt(p.takenAt)}</Text>
+            {editingPhotoId === p.id ? (
+              <DateInput
+                label=""
+                value={takenAtToDateInputValue(p.takenAt, recordedOn)}
+                onChange={(v) => changeTakenAt(p.id, v)}
+              />
+            ) : (
+              <Pressable onPress={() => setEditingPhotoId(p.id)}>
+                <Text style={[styles.caption, { color: theme.textSecondary }, !p.takenAt && styles.captionTappable]}>
+                  {formatTakenAt(p.takenAt)}
+                </Text>
+              </Pressable>
+            )}
             <Pressable style={[styles.removeBadge, { backgroundColor: theme.danger }]} hitSlop={6} onPress={() => remove(p.id)}>
               <Ionicons name="close" size={14} color="#fff" />
             </Pressable>
@@ -126,6 +170,14 @@ export function PhotoSection({ diaryId, initialPhotos }: { diaryId: number; init
                 <Text style={[styles.overlayText, styles.retryText]}>다시 시도</Text>
               </Pressable>
             )}
+            {p.state.status === 'idle' &&
+              (editingPendingId === p.id ? (
+                <DateInput label="" value={p.takenAt} onChange={(v) => changePendingTakenAt(p.id, v)} />
+              ) : (
+                <Pressable onPress={() => setEditingPendingId(p.id)}>
+                  <Text style={[styles.caption, { color: theme.textSecondary }]}>{formatTakenAt(p.takenAt)}</Text>
+                </Pressable>
+              ))}
           </View>
         ))}
 
@@ -151,6 +203,8 @@ const styles = StyleSheet.create({
   thumbWrap: { position: 'relative', width: 88 },
   thumb: { width: 88, height: 88, borderRadius: Radius.sm },
   caption: { width: 88, fontSize: 11, textAlign: 'center', marginTop: 4 },
+  /** [architecture/55 P6] "촬영일 없음"도 탭 가능함을 알리는 밑줄. */
+  captionTappable: { textDecorationLine: 'underline' },
   removeBadge: {
     position: 'absolute',
     top: -6,

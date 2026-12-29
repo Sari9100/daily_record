@@ -143,8 +143,11 @@ export default function NewDiaryScreen() {
     for (let i = 0; i < items.length; i++) {
       setUploadStates((prev) => prev.map((s, idx) => (idx === i ? { status: 'uploading', progress: 0 } : s)));
       try {
-        await uploadPhoto(items[i].file, diaryId, (ratio) =>
-          setUploadStates((prev) => prev.map((s, idx) => (idx === i ? { status: 'uploading', progress: ratio } : s))),
+        await uploadPhoto(
+          items[i].file,
+          diaryId,
+          (ratio) => setUploadStates((prev) => prev.map((s, idx) => (idx === i ? { status: 'uploading', progress: ratio } : s))),
+          items[i].takenAt ?? recordedOn,
         );
         setUploadStates((prev) => prev.map((s, idx) => (idx === i ? { status: 'done', progress: 1 } : s)));
       } catch {
@@ -176,8 +179,11 @@ export default function NewDiaryScreen() {
     if (diaryId == null) return;
     setUploadStates((prev) => prev.map((s, i) => (i === index ? { status: 'uploading', progress: 0 } : s)));
     try {
-      await uploadPhoto(photos[index].file, diaryId, (ratio) =>
-        setUploadStates((prev) => prev.map((s, i) => (i === index ? { status: 'uploading', progress: ratio } : s))),
+      await uploadPhoto(
+        photos[index].file,
+        diaryId,
+        (ratio) => setUploadStates((prev) => prev.map((s, i) => (i === index ? { status: 'uploading', progress: ratio } : s))),
+        photos[index].takenAt ?? recordedOn,
       );
       // setUploadStates 업데이터 안에서는 값만 계산한다 — 토스트·이동 같은 부수효과는 밖에서(problems/30 B2).
       let allDone = false;
