@@ -99,6 +99,15 @@ export async function updatePhotoTakenAt(photoId: number, date: string): Promise
   return { id: p.id, url: p.url, width: p.width, height: p.height, takenAt: p.takenAt };
 }
 
+/** [architecture/60 P5] 같은 이벤트 등 다른 곳의 기존 사진을 이 일기에도 첨부(서버가 storageKey를
+ * 공유하는 새 행으로 복제, 멱등). 원본 열람권한 + 대상 일기 편집권한이 없으면 404. */
+export async function attachEventPhoto(photoId: number, diaryId: number): Promise<DiaryPhoto> {
+  const res = await api.post<ApiResponse<PhotoResponse>>(`/photos/${photoId}/attach-to-diary`, { diaryId });
+  const p = res.data.data;
+  if (!p) throw new Error(res.data.error?.message ?? '사진 첨부에 실패했습니다.');
+  return { id: p.id, url: p.url, width: p.width, height: p.height, takenAt: p.takenAt };
+}
+
 export function useDeletePhoto() {
   const qc = useQueryClient();
   return useMutation({

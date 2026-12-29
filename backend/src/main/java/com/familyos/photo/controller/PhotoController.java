@@ -1,6 +1,7 @@
 package com.familyos.photo.controller;
 
 import com.familyos.common.web.ApiResponse;
+import com.familyos.photo.dto.AttachToDiaryRequest;
 import com.familyos.photo.dto.CompleteRequest;
 import com.familyos.photo.dto.PhotoResponse;
 import com.familyos.photo.dto.PresignRequest;
@@ -68,6 +69,13 @@ public class PhotoController {
                 ? MediaType.APPLICATION_OCTET_STREAM
                 : MediaType.parseMediaType(raw.mimeType());
         return ResponseEntity.ok().contentType(mediaType).body(raw.content());
+    }
+
+    /** 다른 곳(같은 이벤트 등)의 기존 사진을 이 일기에도 첨부(architecture/60 P2) — 원본 열람권한
+     * + 대상 일기 편집권한 둘 다 필요, 중복 첨부는 멱등. */
+    @PostMapping("/{id}/attach-to-diary")
+    public ApiResponse<PhotoResponse> attachToDiary(@PathVariable Long id, @Valid @RequestBody AttachToDiaryRequest request) {
+        return ApiResponse.ok(photoService.attachToDiary(id, request));
     }
 
     /** 촬영일 수동 수정(architecture/55 P4) — 본인 소유만, 위반은 404. */

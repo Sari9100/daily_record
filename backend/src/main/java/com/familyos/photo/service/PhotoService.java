@@ -11,6 +11,7 @@ import com.familyos.diary.entity.Diary;
 import com.familyos.diary.entity.DiarySubject;
 import com.familyos.diary.repository.DiaryRepository;
 import com.familyos.diary.repository.DiarySubjectRepository;
+import com.familyos.photo.dto.AttachToDiaryRequest;
 import com.familyos.photo.dto.CompleteRequest;
 import com.familyos.photo.dto.PhotoResponse;
 import com.familyos.photo.dto.PresignRequest;
@@ -104,11 +105,7 @@ public class PhotoService {
         if (sameHash.isPresent()) {
             Photo matched = sameHash.get();
             if (storageService.exists(matched.getStorageKey())) {
-                Photo newPhoto = new Photo(familyId, req.diaryId(), matched.getStorageKey(),
-                        matched.getOriginalFilename(), matched.getPhotoHash(), null,
-                        matched.getFileSize(), matched.getMimeType());
-                newPhoto.fillMissingMeta(new PhotoMeta(matched.getTakenAt(), matched.getWidth(), matched.getHeight()));
-                photoRepository.save(newPhoto);
+                Photo newPhoto = cloneForDiary(matched, req.diaryId());
                 return new PresignResponse(newPhoto.getId(), null, newPhoto.getStorageKey(), true);
             }
             // matched 의 파일이 없으면(O1) storageKey 를 재사용할 수 없으니 (ii)를 건너뛰고 (iii)으로
@@ -150,6 +147,35 @@ public class PhotoService {
         }
         photo.completeMeta(req.width(), req.height());
         return toResponse(photo);
+    }
+
+    /**
+     * 같은 이벤트 등 다른 곳의 기존 사진을 이 일기에도 첨부(architecture/60 P2) — 원본을 볼 권한
+     * + 대상 일기 편집 권한 둘 다 필요. 이미 같은 해시의 사진이 그 일기에 있으면 멱등하게 그 행을
+     * 그대로 반환한다(§1 — 새 repository 쿼리 없이 기존 {@code findByDiaryIdAndFamilyId}로 판정).
+     */
+    @Transactional
+    public PhotoResponse attachToDiary(Long photoId, AttachToDiaryRequest req) {
+        AuthUser user = FamilyContext.require();
+        Long familyId = user.familyId();
+
+        Photo source = photoRepository.findByIdAndFamilyId(photoId, familyId)
+                .orElseThrow(() -> NotFoundException.of("사진", photoId));
+        assertCanView(source, user);
+        visibilityGuard.assertCanEdit(loadDiaryVisible(req.diaryId(), familyId), user);
+        if (!storageService.exists(source.getStorageKey())) {
+            throw new BusinessException("원본 사진 파일을 찾을 수 없습니다.");
+        }
+
+        Photo existing = photoRepository.findByDiaryIdAndFamilyId(req.diaryId(), familyId).stream()
+                .filter(p -> p.getPhotoHash().equals(source.getPhotoHash()))
+                .findFirst()
+                .orElse(null);
+        if (existing != null) {
+            return toResponse(existing); // 멱등 — 이미 첨부돼 있으면 그대로 반환
+        }
+
+        return toResponse(cloneForDiary(source, req.diaryId()));
     }
 
     /** 촬영일 수동 수정(architecture/55 P4) — 작성자 본인만. */
@@ -203,6 +229,22 @@ public class PhotoService {
         } catch (Exception e) {
             return ZoneId.of("Asia/Seoul");
         }
+    }
+
+    /**
+     * {@code source}와 같은 {@code storageKey}(= 같은 물리 파일)를 공유하는 새 {@link Photo} 행을
+     * {@code diaryId}에 연결해 저장한다(architecture/60 P1 — presign() (ii) 분기와 신규
+     * attach-to-diary가 공유하는 "같은 파일, 다른 행" 메커니즘). 메타(촬영일·크기)는 원본 값으로
+     * 채운다. 바이너리 재업로드가 필요 없다 — 작성자(created_by)는 호출 시점의 현재 사용자(감사
+     * 필드 자동 주입)로, 원본 업로더가 아니다(P3, 기존 규칙 그대로).
+     */
+    private Photo cloneForDiary(Photo source, @Nullable Long diaryId) {
+        Photo clone = new Photo(source.getFamilyId(), diaryId, source.getStorageKey(),
+                source.getOriginalFilename(), source.getPhotoHash(), null,
+                source.getFileSize(), source.getMimeType());
+        clone.fillMissingMeta(new PhotoMeta(source.getTakenAt(), source.getWidth(), source.getHeight()));
+        photoRepository.save(clone); // IDENTITY 전략은 저장 시 clone 자체에 id를 채운다(기존 코드와 동일하게 반환값 대신 인스턴스를 쓴다)
+        return clone;
     }
 
     /** 작성자 본인 소유 사진 로드(편집/업로드/삭제용). 위반은 404 로 숨김. */

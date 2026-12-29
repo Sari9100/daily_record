@@ -3,12 +3,14 @@ import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View }
 import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 
+import { Button } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { uploadPhoto, updatePhotoTakenAt, useDeletePhoto } from '@/api/photo';
+import { attachEventPhoto, uploadPhoto, updatePhotoTakenAt, useDeletePhoto } from '@/api/photo';
 import { pickImagesWeb } from '@/lib/pickImage';
 import { MAX_NEW_DIARY_PHOTOS, type UploadState } from '@/components/diary/NewDiaryPhotos';
 import { DateInput } from '@/components/form/DateInput';
+import { EventPhotoPicker } from '@/components/photo/EventPhotoPicker';
 import { confirmAsync } from '@/lib/confirm';
 import { readExifDate } from '@/lib/exifDate';
 import { mediaUrl } from '@/domain/config';
@@ -20,14 +22,26 @@ import { formatTakenAt, takenAtToDateInputValue } from '@/lib/photoDate';
 type PendingPhoto = { id: number; file: File; previewUrl: string; state: UploadState; takenAt: string };
 
 /** 일기 사진 첨부/표시 (편집 화면). 웹은 여러 장 선택 + 순차 업로드(진행률/재시도), 네이티브는 추후.
- * `recordedOn`은 EXIF 없는 신규 사진의 기본 촬영일(architecture/55 P1, 일기 날짜). */
-export function PhotoSection({ diaryId, initialPhotos, recordedOn }: { diaryId: number; initialPhotos: DiaryPhoto[]; recordedOn: string }) {
+ * `recordedOn`은 EXIF 없는 신규 사진의 기본 촬영일(architecture/55 P1, 일기 날짜).
+ * `collectionId`가 있으면 같은 이벤트의 기존 사진을 골라 첨부하는 진입점을 보인다(architecture/60 P8). */
+export function PhotoSection({
+  diaryId,
+  initialPhotos,
+  recordedOn,
+  collectionId,
+}: {
+  diaryId: number;
+  initialPhotos: DiaryPhoto[];
+  recordedOn: string;
+  collectionId?: number | null;
+}) {
   const theme = useTheme();
   const [photos, setPhotos] = useState<DiaryPhoto[]>(initialPhotos);
   const [pending, setPending] = useState<PendingPhoto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [editingPhotoId, setEditingPhotoId] = useState<number | null>(null);
   const [editingPendingId, setEditingPendingId] = useState<number | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const deleteMut = useDeletePhoto();
   const qc = useQueryClient();
   const nextIdRef = useRef(0);
@@ -123,8 +137,24 @@ export function PhotoSection({ diaryId, initialPhotos, recordedOn }: { diaryId: 
     }
   };
 
+  /** [architecture/60 P8] 이벤트 사진 선택 즉시 첨부 — 이미 diaryId가 있으므로 바로 서버에 붙인다. */
+  const attachSelected = async (photoIds: number[]) => {
+    if (photoIds.length === 0) return;
+    setError(null);
+    for (const id of photoIds) {
+      try {
+        const photo = await attachEventPhoto(id, diaryId);
+        setPhotos((prev) => [...prev, photo]);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : '사진 첨부에 실패했습니다.');
+      }
+    }
+    refreshLists();
+  };
+
   const busy = pending.some((p) => p.state.status === 'uploading');
   const atLimit = photos.length + pending.length >= MAX_NEW_DIARY_PHOTOS;
+  const remainingSlots = MAX_NEW_DIARY_PHOTOS - photos.length - pending.length;
 
   return (
     <View style={styles.section}>
@@ -200,6 +230,19 @@ export function PhotoSection({ diaryId, initialPhotos, recordedOn }: { diaryId: 
         </Text>
       )}
       {error && <Text style={{ color: theme.danger, fontSize: 13 }}>{error}</Text>}
+      {collectionId != null && !atLimit && (
+        <Button label="이벤트 사진에서 선택" variant="outline" size="sm" onPress={() => setPickerOpen(true)} style={styles.pickerEntry} />
+      )}
+      {collectionId != null && (
+        <EventPhotoPicker
+          visible={pickerOpen}
+          onClose={() => setPickerOpen(false)}
+          collectionId={collectionId}
+          excludeIds={new Set(photos.map((p) => p.id))}
+          remainingSlots={remainingSlots}
+          onConfirm={attachSelected}
+        />
+      )}
     </View>
   );
 }
@@ -213,6 +256,8 @@ const styles = StyleSheet.create({
   caption: { width: 88, fontSize: 11, textAlign: 'center', marginTop: 4 },
   /** [architecture/57 P2] "완료/총" 업로드 요약. */
   summary: { fontSize: 12 },
+  /** [architecture/60 P8] "이벤트 사진에서 선택" 진입점 — 자기 너비만. */
+  pickerEntry: { alignSelf: 'flex-start' },
   /** [architecture/55 P6] "촬영일 없음"도 탭 가능함을 알리는 밑줄. */
   captionTappable: { textDecorationLine: 'underline' },
   removeBadge: {

@@ -7,11 +7,12 @@ import { DiaryForm } from '@/components/DiaryForm';
 import { NewDiaryPhotos, MAX_NEW_DIARY_PHOTOS, type PickedPhoto, type UploadState } from '@/components/diary/NewDiaryPhotos';
 import { EntryContainer } from '@/components/ledger/EntryContainer';
 import { Banner, Button } from '@/components/ui';
+import { EventPhotoPicker } from '@/components/photo/EventPhotoPicker';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useCollections } from '@/api/collection';
 import { useCreateDiary } from '@/api/diary';
-import { uploadPhoto } from '@/api/photo';
+import { attachEventPhoto, uploadPhoto } from '@/api/photo';
 import { readExifDate } from '@/lib/exifDate';
 import { pickImagesWeb } from '@/lib/pickImage';
 import { useToastStore } from '@/store/toast';
@@ -104,6 +105,11 @@ export default function NewDiaryScreen() {
   const [uploadStates, setUploadStates] = useState<UploadState[]>([]);
   const createdIdRef = useRef<number | null>(null);
 
+  // [architecture/60 P7] 같은 이벤트의 기존 사진 — 일기가 아직 없어 attach는 생성 후에나 가능하므로
+  // photoId만 로컬에 쌓아둔다(간단한 쪽 선택 — 미리보기/개별 해제는 두지 않음, 전체 해제만).
+  const [eventPhotoIds, setEventPhotoIds] = useState<number[]>([]);
+  const [eventPickerOpen, setEventPickerOpen] = useState(false);
+
   const pickMore = async () => {
     const files = await pickImagesWeb();
     if (files.length === 0) return;
@@ -162,9 +168,25 @@ export default function NewDiaryScreen() {
   };
 
   // [P15] ① 글 생성 → ② 업로드(생성 전엔 diaryId:null로 올리지 않는다).
+  // [architecture/60 P7] 이벤트 사진 첨부도 같은 순서 원칙 — 생성 전엔 attachEventPhoto를 부르지 않는다.
   const handleSubmit = async (body: DiaryCreate) => {
     const created = await createMut.mutateAsync(body);
     createdIdRef.current = created.id;
+
+    if (eventPhotoIds.length > 0) {
+      let attachFailed = 0;
+      for (const id of eventPhotoIds) {
+        try {
+          await attachEventPhoto(id, created.id);
+        } catch {
+          attachFailed++;
+        }
+      }
+      if (attachFailed > 0 && mountedRef.current) {
+        showToast({ message: `이벤트 사진 ${attachFailed}장을 가져오지 못했어요.` });
+      }
+    }
+
     if (photos.length === 0) {
       router.back();
       return;
@@ -228,6 +250,24 @@ export default function NewDiaryScreen() {
             <View style={styles.header}>
               <NewDiaryPhotos photos={photos} onAdd={pickMore} onRemove={removePhoto} />
 
+              {collectionId != null && (
+                <View style={styles.eventPhotoRow}>
+                  <Button
+                    label="이벤트 사진에서 선택"
+                    variant="outline"
+                    size="sm"
+                    onPress={() => setEventPickerOpen(true)}
+                    disabled={photos.length + eventPhotoIds.length >= MAX_NEW_DIARY_PHOTOS}
+                  />
+                  {eventPhotoIds.length > 0 && (
+                    <View style={styles.eventPhotoCount}>
+                      <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{eventPhotoIds.length}장 선택됨</Text>
+                      <Button label="해제" variant="outline" size="sm" onPress={() => setEventPhotoIds([])} />
+                    </View>
+                  )}
+                </View>
+              )}
+
               {(dateSuggestion || eventSuggestion) && (
                 <Banner>
                   <View style={styles.bannerBody}>
@@ -258,12 +298,24 @@ export default function NewDiaryScreen() {
           )}
         </View>
       )}
+      {collectionId != null && (
+        <EventPhotoPicker
+          visible={eventPickerOpen}
+          onClose={() => setEventPickerOpen(false)}
+          collectionId={collectionId}
+          excludeIds={new Set(eventPhotoIds)}
+          remainingSlots={MAX_NEW_DIARY_PHOTOS - photos.length - eventPhotoIds.length}
+          onConfirm={(ids) => setEventPhotoIds((prev) => [...prev, ...ids])}
+        />
+      )}
     </EntryContainer>
   );
 }
 
 const styles = StyleSheet.create({
   header: { gap: Spacing.two, marginBottom: Spacing.two },
+  eventPhotoRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, flexWrap: 'wrap' },
+  eventPhotoCount: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   hint: { fontSize: 12 },
   bannerBody: { flex: 1, gap: 6 },
   bannerTitle: { fontWeight: '700' },
