@@ -8,6 +8,7 @@ import { parseISO } from 'date-fns';
 import { AppHeader, BottomSheetModal, Chip, EmptyState, ErrorState, ListRow } from '@/components/ui';
 import { EventCard } from '@/components/event/EventCard';
 import { EventDetailBody, type EventDetailBodyHandle } from '@/components/event/EventDetailBody';
+import { EventDetailModal } from '@/components/event/EventDetailModal';
 import { EventMiniCard } from '@/components/event/EventMiniCard';
 import { Spacing } from '@/constants/theme';
 import { useBreakpoint } from '@/hooks/use-breakpoint';
@@ -42,6 +43,7 @@ export function EventsScreen() {
   const [memberId, setMemberId] = useState<number | null>(null);
   const [filterSheet, setFilterSheet] = useState<FilterKind>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
 
   const filters: CollectionListFilters = useMemo(
     () => ({ year: year ?? undefined, tagId: tagId ?? undefined, memberId: memberId ?? undefined }),
@@ -83,6 +85,7 @@ export function EventsScreen() {
   useEffect(() => {
     if (selectedId != null && !(listQ.data ?? []).some((c) => c.id === selectedId)) {
       setSelectedId(null);
+      setModalOpen(false);
     }
   }, [listQ.data, selectedId]);
 
@@ -151,6 +154,8 @@ export function EventsScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top']}>
+      {selectedId != null && modalOpen && <EventDetailModal id={selectedId} onClose={() => setModalOpen(false)} />}
+
       <AppHeader title="이벤트" links={[{ label: '이벤트 만들기', onPress: openEventCreate }]} />
 
       <BottomSheetModal visible={filterSheet === 'year'} onClose={() => setFilterSheet(null)} title="연도">
@@ -186,10 +191,19 @@ export function EventsScreen() {
               <Text style={[styles.desktopDetailTitle, { color: theme.text }]}>이벤트</Text>
               {selectedId != null && (
                 <View style={styles.desktopDetailActions}>
+                  <Pressable hitSlop={8} onPress={() => setModalOpen(true)} accessibilityLabel="크게 보기">
+                    <Ionicons name="expand-outline" size={20} color={theme.text} />
+                  </Pressable>
                   <Pressable hitSlop={8} onPress={() => bodyRef.current?.openMenu()} accessibilityLabel="이벤트 메뉴">
                     <Ionicons name="ellipsis-horizontal" size={20} color={theme.text} />
                   </Pressable>
-                  <Pressable hitSlop={8} onPress={() => setSelectedId(null)} accessibilityLabel="선택 해제">
+                  <Pressable
+                    hitSlop={8}
+                    onPress={() => {
+                      setSelectedId(null);
+                      setModalOpen(false);
+                    }}
+                    accessibilityLabel="선택 해제">
                     <Ionicons name="close" size={20} color={theme.text} />
                   </Pressable>
                 </View>

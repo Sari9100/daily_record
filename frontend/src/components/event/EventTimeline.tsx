@@ -100,6 +100,7 @@ function ItemRow({
   onOpenComments,
   onOpenPhoto,
   transactionMeta,
+  hideDiaryThumbs,
 }: {
   item: TimelineItem;
   onPress: () => void;
@@ -108,10 +109,13 @@ function ItemRow({
   /** [UX-D V4 ①] 기록 행 안의 사진 썸네일을 누르면(행 나머지는 지금처럼 기록으로 이동). */
   onOpenPhoto?: (photoId: number) => void;
   transactionMeta: Map<number, TransactionMeta>;
+  /** [architecture/65 P1-1] 사진 탭에서만 true — 그 사진들은 독립 PHOTO_GROUP으로 같은 탭에
+   * 이미 보이므로 DIARY 행의 인라인 썸네일 줄만 생략한다(제목·배지·아바타는 그대로 둔다). */
+  hideDiaryThumbs?: boolean;
 }) {
   const theme = useTheme();
   const pressable = item.type !== 'PHOTO';
-  const diaryPhotos = item.type === 'DIARY' ? (item.photos ?? []) : [];
+  const diaryPhotos = item.type === 'DIARY' && !hideDiaryThumbs ? (item.photos ?? []) : [];
   const meta = item.type === 'TRANSACTION' ? transactionMeta.get(item.id) : undefined;
   const amount = item.type === 'TRANSACTION' && item.amount != null ? amountStyle(meta, theme) : null;
   const commentCount = item.commentCount ?? 0;
@@ -198,6 +202,9 @@ function PhotoGroupRow({ items, onOpenPhoto, label }: { items: TimelineItem[]; o
 function flattenPhotos(
   visibleDays: { date: string; rows: Row[] }[],
   groupKeyOf: (date: string, diaryId: number | null) => string,
+  /** [architecture/65 P1-2] 사진 탭에서는 false — DIARY 행의 사진은 이미 독립 PHOTO_GROUP으로
+   * 같은 탭에 들어있으므로 여기서 또 모으면 "전체보기"/뷰어 캐러셀에 중복이 생긴다. */
+  includeDiaryThumbs: boolean,
 ): ViewerPhoto[] {
   const photos: ViewerPhoto[] = [];
   for (const d of visibleDays) {
@@ -213,7 +220,7 @@ function flattenPhotos(
             });
           }
         }
-      } else if (row.item.type === 'DIARY') {
+      } else if (includeDiaryThumbs && row.item.type === 'DIARY') {
         for (const p of row.item.photos ?? []) {
           photos.push({ id: p.id, url: p.url, takenAt: p.takenAt, groupKey: groupKeyOf(d.date, row.item.id) });
         }
@@ -255,13 +262,18 @@ export const EventTimeline = forwardRef<
         .filter((d) => d.rows.length > 0),
     [days, filter],
   );
+  // [architecture/65 P1-2] 사진 탭은 DIARY 썸네일을 독립 PHOTO_GROUP과 중복으로 모으지 않는다.
+  const includeDiaryThumbs = filter !== 'PHOTO';
   // [P6] 개별 썸네일 클릭 — 날짜+diaryId로 세밀하게 묶어 "이전/다음 묶음"이 의미 있게 움직인다.
   const allPhotos = useMemo(
-    () => flattenPhotos(visibleDays, (date, diaryId) => `${date}:${diaryId ?? 'none'}`),
-    [visibleDays],
+    () => flattenPhotos(visibleDays, (date, diaryId) => `${date}:${diaryId ?? 'none'}`, includeDiaryThumbs),
+    [visibleDays, includeDiaryThumbs],
   );
   // [P9~P10] "전체보기"(날짜별·이벤트 전체 공용) — 날짜 단위로만 묶는다.
-  const allPhotosByDate = useMemo(() => flattenPhotos(visibleDays, (date) => date), [visibleDays]);
+  const allPhotosByDate = useMemo(
+    () => flattenPhotos(visibleDays, (date) => date, includeDiaryThumbs),
+    [visibleDays, includeDiaryThumbs],
+  );
 
   useImperativeHandle(
     ref,
@@ -282,7 +294,7 @@ export const EventTimeline = forwardRef<
 
   // [P8] 그 날짜만 — 묶음 구분 없이(전부 같은 groupKey, 버튼 자동 숨김) 기록 유무 안 가리고 다 모아 연다.
   const openDayAll = (date: string, rows: Row[]) => {
-    const photos = flattenPhotos([{ date, rows }], () => date);
+    const photos = flattenPhotos([{ date, rows }], () => date, includeDiaryThumbs);
     if (photos.length === 0) return;
     openViewer(photos, 0, { type: 'event', collectionId });
   };
@@ -308,6 +320,7 @@ export const EventTimeline = forwardRef<
                 onOpenComments={onOpenComments ? () => onOpenComments(row.item) : undefined}
                 onOpenPhoto={onOpenPhoto}
                 transactionMeta={transactionMeta}
+                hideDiaryThumbs={filter === 'PHOTO'}
               />
             ),
           )}

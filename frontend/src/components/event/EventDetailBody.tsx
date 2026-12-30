@@ -59,8 +59,19 @@ function StatCard({ label, value }: { label: string; value: string }) {
  * 이벤트 상세 본문(§2.3). `app/collection/[id].tsx`(모바일 전체 화면)와 이벤트 탭 데스크톱 2단 패널이
  * 같이 쓴다. ⋯ 메뉴의 트리거(버튼)는 호스트의 외부 헤더에 있으므로, `ref.openMenu()`로 열어준다(X21).
  */
-export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; onClose: () => void; initialTab?: 'COMMENTS' }>(
-  function EventDetailBody({ id, onClose, initialTab }, ref) {
+export const EventDetailBody = forwardRef<
+  EventDetailBodyHandle,
+  {
+    id: number;
+    onClose: () => void;
+    initialTab?: 'COMMENTS';
+    /** [architecture/65 P2.3] true면 COMMENTS 탭 자체를 추가하지 않는다(신설 모달이 코멘트를
+     * 상시 패널로 따로 보여줄 때 — 탭 안에 또 넣으면 중복). 기본 undefined(=false)는 기존과 동일. */
+    hideCommentsTab?: boolean;
+    /** [architecture/65 P2.3] EventCover 높이. 기본 150(기존과 동일). */
+    coverHeight?: number;
+  }
+>(function EventDetailBody({ id, onClose, initialTab, hideCommentsTab, coverHeight = 150 }, ref) {
     const theme = useTheme();
     const router = useRouter();
     const { height } = useWindowDimensions();
@@ -160,16 +171,16 @@ export const EventDetailBody = forwardRef<EventDetailBodyHandle, { id: number; o
     };
 
     // [UX-9 W16] 탭 라벨의 "코멘트 n"은 이벤트 자체의 commentCount(목록·단건과 같은 출처).
-    const allTabs: DetailTabOption<DetailTab>[] = [
-      ...TABS,
-      { value: 'COMMENTS', label: commentTabLabel(collection.commentCount) },
-    ];
+    // [architecture/65 P2.3] hideCommentsTab이면 COMMENTS 탭 자체를 안 넣는다(신설 모달 전용).
+    const allTabs: DetailTabOption<DetailTab>[] = hideCommentsTab
+      ? TABS
+      : [...TABS, { value: 'COMMENTS', label: commentTabLabel(collection.commentCount) }];
 
     return (
       <>
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView ref={scrollRef} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-            <EventCover id={collection.id} imageUrl={collection.coverUrl} height={150} radius={Radius.lg} />
+            <EventCover id={collection.id} imageUrl={collection.coverUrl} height={coverHeight} radius={Radius.lg} />
             <Text style={[styles.title, { color: theme.text }]}>{collection.name}</Text>
             {headLine && <Text style={[styles.sub, { color: theme.textSecondary }]}>{headLine}</Text>}
 
