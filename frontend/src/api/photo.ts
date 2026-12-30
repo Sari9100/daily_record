@@ -117,6 +117,7 @@ export function useDeletePhoto() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['diaries'] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
+      qc.invalidateQueries({ queryKey: ['photos-unsorted'] });
     },
   });
 }
