@@ -22,9 +22,12 @@ export type EventTimelineFilter = 'ALL' | TimelineItemType;
  */
 export type TransactionMeta = { type: TransactionType; label: string | null };
 
-/** [architecture/61 P4] `PHOTO_GROUP`은 이제 "연속된 PHOTO"가 아니라 "연속된 PHOTO + 같은
- * diaryId 유무"로 쪼갠 런(run) 하나다 — `isNoDiary`가 그 런 전체의 diaryId==null 여부(P5 라벨용). */
-type Row = { kind: 'ITEM'; item: TimelineItem } | { kind: 'PHOTO_GROUP'; items: TimelineItem[]; isNoDiary: boolean };
+/** [architecture/61 P4, 이후 수정] `PHOTO_GROUP`은 "연속된 PHOTO + 같은 diaryId"로 쪼갠 런(run)
+ * 하나다 — `diaryId`가 그 런 전체의 실제 diaryId(없으면 null="기록 없음", 라벨용). 예전엔 diaryId
+ * 유무(boolean)로만 나눠서 서로 다른 기록의 사진이 "사진 N장"이라는 이름 없는 묶음 하나로 뭉쳐
+ * 보였다(사용자 피드백 — "어느 기록 사진인지 헷갈림") — 이제 실제 diaryId로 나눠 기록별로 라벨을
+ * 붙인다. */
+type Row = { kind: 'ITEM'; item: TimelineItem } | { kind: 'PHOTO_GROUP'; items: TimelineItem[]; diaryId: number | null };
 
 const ICON: Record<TimelineItemType, keyof typeof Ionicons.glyphMap> = {
   SCHEDULE: 'calendar-outline',
@@ -53,14 +56,14 @@ function buildRows(items: TimelineItem[], filter: EventTimelineFilter): Row[] {
   const rows: Row[] = [];
   for (const item of filtered) {
     if (item.type === 'PHOTO') {
-      const isNoDiary = item.diaryId == null;
+      const diaryId = item.diaryId ?? null;
       const last = rows[rows.length - 1];
-      // [P4] "기록 없음" 여부가 바뀌는 지점에서 쪼갠다 — diaryId!=null 런은 기존 그대로 묶인다(회귀 없음).
-      if (last?.kind === 'PHOTO_GROUP' && last.isNoDiary === isNoDiary) {
+      // 실제 diaryId가 바뀌는 지점에서 쪼갠다 — 서로 다른 기록의 사진은 같은 묶음에 안 섞인다.
+      if (last?.kind === 'PHOTO_GROUP' && last.diaryId === diaryId) {
         last.items.push(item);
         continue;
       }
-      rows.push({ kind: 'PHOTO_GROUP', items: [item], isNoDiary });
+      rows.push({ kind: 'PHOTO_GROUP', items: [item], diaryId });
       continue;
     }
     rows.push({ kind: 'ITEM', item });
@@ -109,8 +112,9 @@ function ItemRow({
   /** [UX-D V4 ①] 기록 행 안의 사진 썸네일을 누르면(행 나머지는 지금처럼 기록으로 이동). */
   onOpenPhoto?: (photoId: number) => void;
   transactionMeta: Map<number, TransactionMeta>;
-  /** [architecture/65 P1-1] 사진 탭에서만 true — 그 사진들은 독립 PHOTO_GROUP으로 같은 탭에
-   * 이미 보이므로 DIARY 행의 인라인 썸네일 줄만 생략한다(제목·배지·아바타는 그대로 둔다). */
+  /** [architecture/65 P1-1, 이후 수정] ALL·PHOTO 탭에서 true — 그 사진들은 기록 제목이 라벨로
+   * 붙은 PHOTO_GROUP으로 같은 탭에 이미(커버리지 손실 없이, 최대 4장 캡 없이) 보이므로 DIARY 행의
+   * 인라인 썸네일 줄만 생략한다(제목·배지·아바타는 그대로 둔다). */
   hideDiaryThumbs?: boolean;
 }) {
   const theme = useTheme();
@@ -202,8 +206,9 @@ function PhotoGroupRow({ items, onOpenPhoto, label }: { items: TimelineItem[]; o
 function flattenPhotos(
   visibleDays: { date: string; rows: Row[] }[],
   groupKeyOf: (date: string, diaryId: number | null) => string,
-  /** [architecture/65 P1-2] 사진 탭에서는 false — DIARY 행의 사진은 이미 독립 PHOTO_GROUP으로
-   * 같은 탭에 들어있으므로 여기서 또 모으면 "전체보기"/뷰어 캐러셀에 중복이 생긴다. */
+  /** [architecture/65 P1-2, 이후 수정] ALL·PHOTO 탭에서는 false — 그 탭들은 DIARY 행의 사진을
+   * 라벨 붙은 PHOTO_GROUP으로만 보여주므로(ItemRow도 같은 조건으로 인라인 썸네일을 숨김) 여기서
+   * 또 모으면 "전체보기"/뷰어 캐러셀에 중복이 생긴다. */
   includeDiaryThumbs: boolean,
 ): ViewerPhoto[] {
   const photos: ViewerPhoto[] = [];
@@ -262,17 +267,32 @@ export const EventTimeline = forwardRef<
         .filter((d) => d.rows.length > 0),
     [days, filter],
   );
-  // [architecture/65 P1-2] 사진 탭은 DIARY 썸네일을 독립 PHOTO_GROUP과 중복으로 모으지 않는다.
-  const includeDiaryThumbs = filter !== 'PHOTO';
+  // [architecture/64 방식 재사용] 기록별 PHOTO_GROUP 라벨에 쓸 제목 — 새 API 없이 같은 응답의
+  // DIARY 항목에서 id→title 맵을 만든다. 탭 필터와 무관하게 days 전체에서 구한다(어느 탭이든
+  // 필요하면 바로 찾게).
+  const diaryTitles = useMemo(() => {
+    const map = new Map<number, string | null>();
+    for (const d of days) {
+      for (const item of d.items) {
+        if (item.type === 'DIARY') map.set(item.id, item.title);
+      }
+    }
+    return map;
+  }, [days]);
+  // [이후 수정] ALL·PHOTO 탭은 기록에 속한 사진을 기록 행의 인라인 썸네일(최대 4장 캡)이 아니라
+  // 라벨 붙은 PHOTO_GROUP(캡 없음, §독립 PHOTO 행이 전체를 커버)으로만 보여준다 — 어느 탭이든
+  // 같은 사진이 두 번 보이지 않게. DIARY(글) 탭은 PHOTO_GROUP 자체가 안 생기므로(필터가 PHOTO
+  // 타입을 거름) 기록 인라인 썸네일을 그대로 쓴다.
+  const dedupeDiaryPhotos = filter === 'ALL' || filter === 'PHOTO';
   // [P6] 개별 썸네일 클릭 — 날짜+diaryId로 세밀하게 묶어 "이전/다음 묶음"이 의미 있게 움직인다.
   const allPhotos = useMemo(
-    () => flattenPhotos(visibleDays, (date, diaryId) => `${date}:${diaryId ?? 'none'}`, includeDiaryThumbs),
-    [visibleDays, includeDiaryThumbs],
+    () => flattenPhotos(visibleDays, (date, diaryId) => `${date}:${diaryId ?? 'none'}`, !dedupeDiaryPhotos),
+    [visibleDays, dedupeDiaryPhotos],
   );
   // [P9~P10] "전체보기"(날짜별·이벤트 전체 공용) — 날짜 단위로만 묶는다.
   const allPhotosByDate = useMemo(
-    () => flattenPhotos(visibleDays, (date) => date, includeDiaryThumbs),
-    [visibleDays, includeDiaryThumbs],
+    () => flattenPhotos(visibleDays, (date) => date, !dedupeDiaryPhotos),
+    [visibleDays, dedupeDiaryPhotos],
   );
 
   useImperativeHandle(
@@ -294,7 +314,7 @@ export const EventTimeline = forwardRef<
 
   // [P8] 그 날짜만 — 묶음 구분 없이(전부 같은 groupKey, 버튼 자동 숨김) 기록 유무 안 가리고 다 모아 연다.
   const openDayAll = (date: string, rows: Row[]) => {
-    const photos = flattenPhotos([{ date, rows }], () => date, includeDiaryThumbs);
+    const photos = flattenPhotos([{ date, rows }], () => date, !dedupeDiaryPhotos);
     if (photos.length === 0) return;
     openViewer(photos, 0, { type: 'event', collectionId });
   };
@@ -310,7 +330,11 @@ export const EventTimeline = forwardRef<
                 key={`photo-${i}`}
                 items={row.items}
                 onOpenPhoto={onOpenPhoto}
-                label={row.isNoDiary ? `기록 없음 · 사진 ${row.items.length}장` : undefined}
+                label={
+                  row.diaryId == null
+                    ? `기록 없음 · 사진 ${row.items.length}장`
+                    : `"${diaryTitles.get(row.diaryId) ?? '비공개'}" · 사진 ${row.items.length}장`
+                }
               />
             ) : (
               <ItemRow
@@ -320,7 +344,7 @@ export const EventTimeline = forwardRef<
                 onOpenComments={onOpenComments ? () => onOpenComments(row.item) : undefined}
                 onOpenPhoto={onOpenPhoto}
                 transactionMeta={transactionMeta}
-                hideDiaryThumbs={filter === 'PHOTO'}
+                hideDiaryThumbs={dedupeDiaryPhotos}
               />
             ),
           )}
