@@ -44,6 +44,12 @@ function dayLabel(dateKey: string): string {
 /**
  * X7 탭 필터 + X8 같은 날 연속 PHOTO 묶기. 사진 탭은 PHOTO 타입 + 사진이 붙은 DIARY 항목도 포함한다
  * (백엔드가 기록에 붙은 사진을 DIARY 항목의 썸네일로도 중복 노출하는 것과 같은 설계, R-a.2).
+ *
+ * [이후 수정 — 사용자 피드백] 기록의 정렬 시각은 그 기록 사진 중 가장 이른 시각이라(한 날짜에
+ * 기록이 여러 개면) 기록들이 먼저 쭉 나오고 사진들은 그 뒤에 시간순으로(기록과 뒤섞여) 나오는
+ * 것처럼 보였다 — "어느 기록 사진인지 헷갈림"이 라벨만으론 다 풀리지 않았다. 그래서 같은 날 안에서는
+ * 기록이 있는 사진을 원래 시간 위치가 아니라 **그 기록 행 바로 다음**으로 모아 붙인다(기록1→사진1→
+ * 기록2→사진2 순). "기록 없음" 사진은 기존처럼 시간순 연속 런으로 묶는다.
  */
 function buildRows(items: TimelineItem[], filter: EventTimelineFilter): Row[] {
   const filtered =
@@ -53,12 +59,30 @@ function buildRows(items: TimelineItem[], filter: EventTimelineFilter): Row[] {
         ? items.filter((i) => i.type === 'PHOTO' || (i.type === 'DIARY' && (i.photoCount ?? 0) > 0))
         : items.filter((i) => i.type === filter);
 
+  const presentDiaryIds = new Set<number>();
+  for (const item of filtered) {
+    if (item.type === 'DIARY') presentDiaryIds.add(item.id);
+  }
+
+  // 기록별로 그 사진들을 먼저 모아둔다(원래 시간 순서 유지) — 기록 행을 만날 때 한 번에 붙인다.
+  const photosByDiary = new Map<number, TimelineItem[]>();
+  for (const item of filtered) {
+    if (item.type === 'PHOTO' && item.diaryId != null && presentDiaryIds.has(item.diaryId)) {
+      const list = photosByDiary.get(item.diaryId);
+      if (list) list.push(item);
+      else photosByDiary.set(item.diaryId, [item]);
+    }
+  }
+
   const rows: Row[] = [];
   for (const item of filtered) {
     if (item.type === 'PHOTO') {
       const diaryId = item.diaryId ?? null;
+      if (diaryId != null && presentDiaryIds.has(diaryId)) {
+        continue; // 그 기록 행을 만날 때 이미(또는 곧) 한 번에 붙는다 — 원래 자리에서는 건너뛴다.
+      }
+      // "기록 없음"(또는 기록은 있지만 이 날 목록엔 없는 드문 경우) — 연속 런으로 묶는다.
       const last = rows[rows.length - 1];
-      // 실제 diaryId가 바뀌는 지점에서 쪼갠다 — 서로 다른 기록의 사진은 같은 묶음에 안 섞인다.
       if (last?.kind === 'PHOTO_GROUP' && last.diaryId === diaryId) {
         last.items.push(item);
         continue;
@@ -67,6 +91,12 @@ function buildRows(items: TimelineItem[], filter: EventTimelineFilter): Row[] {
       continue;
     }
     rows.push({ kind: 'ITEM', item });
+    if (item.type === 'DIARY') {
+      const photos = photosByDiary.get(item.id);
+      if (photos) {
+        rows.push({ kind: 'PHOTO_GROUP', items: photos, diaryId: item.id });
+      }
+    }
   }
   return rows;
 }
