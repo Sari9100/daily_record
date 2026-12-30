@@ -2,6 +2,7 @@ package com.familyos.photo.repository;
 
 import com.familyos.photo.entity.Photo;
 import org.jspecify.annotations.Nullable;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -51,4 +52,8 @@ public interface PhotoRepository extends JpaRepository<Photo, Long> {
             + "order by coalesce(p.takenAt, p.createdAt) desc")
     List<Photo> findCandidates(@Param("familyId") Long familyId, @Param("personId") Long personId,
                                @Param("from") Instant from, @Param("to") Instant to);
+
+    /** "미정리 사진" 화면 — 내가 올렸고 기록·이벤트 어디에도 안 속한 사진(기간 제한 없음, 페이지네이션). */
+    Page<Photo> findByFamilyIdAndCreatedByAndDiaryIdIsNullAndCollectionIdIsNull(
+            Long familyId, Long createdBy, Pageable pageable);
 }

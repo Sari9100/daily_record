@@ -45,6 +45,7 @@ export function ProfileMenu() {
     ...(assistantStatus?.isAvailable
       ? [{ label: 'Hermes 비서', icon: 'chatbubbles-outline' as const, onPress: () => go('/assistant') }]
       : []),
+    { label: '미정리 사진', icon: 'images-outline', onPress: () => go('/photos/unsorted') },
     { label: '외부 연동', icon: 'link-outline', onPress: () => go('/integrations') },
     { label: '결제 알림 연동', icon: 'notifications-outline' as const, onPress: () => go('/capture-devices') },
     { label: '비밀번호 변경', icon: 'key-outline', onPress: () => go('/change-password') },

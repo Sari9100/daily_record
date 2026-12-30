@@ -118,6 +118,7 @@ function AuthGate() {
       <Stack.Screen name="capture-devices" options={{ headerShown: true, title: '결제 알림 연동' }} />
       <Stack.Screen name="capture-notifications" options={{ headerShown: true, title: '받은 알림' }} />
       <Stack.Screen name="settings" options={{ headerShown: true, title: '개인 설정' }} />
+      <Stack.Screen name="photos/unsorted" options={{ headerShown: true, title: '미정리 사진' }} />
       <Stack.Screen name="notifications" options={{ headerShown: true, title: '알림' }} />
       <Stack.Screen name="ledger-history" options={{ headerShown: true, title: '변경 내역' }} />
       <Stack.Screen name="change-password" options={{ headerShown: true, title: '비밀번호 변경' }} />

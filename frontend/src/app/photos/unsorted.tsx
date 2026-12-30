@@ -1,0 +1,207 @@
+import { useMemo, useState } from 'react';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
+
+import { Button, EmptyState } from '@/components/ui';
+import { Radius, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { attachEventPhoto, useImportInbox, useUnsortedPhotos } from '@/api/photo';
+import { useLinkCollectionItems } from '@/api/collection';
+import { mediaUrl } from '@/domain/config';
+import { useToastStore } from '@/store/toast';
+import { DiaryPicker } from '@/components/photo/DiaryPicker';
+import { CollectionAttachSheet } from '@/components/photo/CollectionAttachSheet';
+
+/**
+ * [architecture/64] "미정리 사진" — SD카드 백필 등으로 생긴 독립 사진(diaryId/collectionId 모두
+ * null)을 모아 보여주고, 일기/이벤트에 골라서 붙인다. 독립 사진은 현재 홈/캘린더 썸네일 그리드에서
+ * 클릭 반응이 없어(RecentPhotosCard·useCalendarMonth 둘 다 diaryId==null이면 비활성) 이 화면이
+ * 유일한 관리 지점이다.
+ */
+export default function UnsortedPhotosScreen() {
+  const theme = useTheme();
+  const qc = useQueryClient();
+  const showToast = useToastStore((s) => s.showToast);
+
+  const photosQ = useUnsortedPhotos();
+  const importMut = useImportInbox();
+  const linkMut = useLinkCollectionItems();
+
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [diaryPickerOpen, setDiaryPickerOpen] = useState(false);
+  const [collectionSheetOpen, setCollectionSheetOpen] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+
+  const photos = useMemo(() => photosQ.data?.pages.flatMap((p) => p.content) ?? [], [photosQ.data]);
+
+  const resetList = () => {
+    setSelected(new Set());
+  };
+
+  const runImport = async () => {
+    try {
+      const result = await importMut.mutateAsync();
+      const parts = [`${result.imported}장 가져옴`];
+      if (result.duplicates > 0) parts.push(`${result.duplicates}장 중복 제외`);
+      if (result.errors.length > 0) parts.push(`${result.errors.length}장 실패`);
+      showToast({ message: parts.join(' · ') });
+      resetList();
+    } catch (e) {
+      showToast({ message: e instanceof Error ? e.message : '가져오기에 실패했습니다.' });
+    }
+  };
+
+  const toggle = (id: number) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const afterAttach = (count: number, failed: number) => {
+    qc.invalidateQueries({ queryKey: ['timeline'] });
+    resetList();
+    showToast({ message: failed > 0 ? `${count - failed}장 첨부, ${failed}장 실패` : `${count}장 첨부했어요` });
+  };
+
+  const attachToDiary = async (diaryId: number) => {
+    setDiaryPickerOpen(false);
+    const ids = [...selected];
+    setAttaching(true);
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        await attachEventPhoto(id, diaryId);
+      } catch {
+        failed++;
+      }
+    }
+    setAttaching(false);
+    qc.invalidateQueries({ queryKey: ['diaries'] });
+    afterAttach(ids.length, failed);
+  };
+
+  const attachToCollection = async (collectionId: number) => {
+    setCollectionSheetOpen(false);
+    const ids = [...selected];
+    setAttaching(true);
+    let failed = 0;
+    try {
+      await linkMut.mutateAsync({ id: collectionId, body: { photoIds: ids } });
+    } catch {
+      failed = ids.length;
+    }
+    setAttaching(false);
+    afterAttach(ids.length, failed);
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['bottom']}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.headRow}>
+          <Text style={[styles.hint, { color: theme.textSecondary }]}>
+            SD카드 등으로 서버에 미리 복사해둔 사진을 가져와요.
+          </Text>
+          <Button
+            label="SD카드 사진 가져오기"
+            onPress={runImport}
+            loading={importMut.isPending}
+            disabled={importMut.isPending}
+          />
+        </View>
+
+        {photosQ.isLoading ? (
+          <ActivityIndicator />
+        ) : photos.length === 0 ? (
+          <EmptyState text="미정리 사진이 없어요." />
+        ) : (
+          <>
+            <View style={styles.grid}>
+              {photos.map((p) => {
+                const checked = selected.has(p.id);
+                return (
+                  <Pressable key={p.id} style={styles.cell} onPress={() => toggle(p.id)}>
+                    <Image
+                      source={{ uri: mediaUrl(p.url) }}
+                      style={[styles.thumb, { backgroundColor: theme.grid }]}
+                      resizeMode="cover"
+                    />
+                    <View style={styles.checkBadge}>
+                      <Ionicons
+                        name={checked ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={22}
+                        color={checked ? theme.primary : '#fff'}
+                      />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {photosQ.hasNextPage && (
+              <Button
+                label="더 보기"
+                variant="outline"
+                onPress={() => photosQ.fetchNextPage()}
+                loading={photosQ.isFetchingNextPage}
+              />
+            )}
+          </>
+        )}
+      </ScrollView>
+
+      {selected.size > 0 && (
+        <View style={[styles.actionBar, { backgroundColor: theme.surface, borderColor: theme.grid }]}>
+          <Text style={[styles.count, { color: theme.textSecondary }]}>{selected.size}장 선택</Text>
+          <View style={styles.actionButtons}>
+            <Button
+              label="일기에 첨부"
+              variant="outline"
+              size="sm"
+              onPress={() => setDiaryPickerOpen(true)}
+              disabled={attaching}
+            />
+            <Button
+              label="이벤트에 첨부"
+              variant="outline"
+              size="sm"
+              onPress={() => setCollectionSheetOpen(true)}
+              disabled={attaching}
+            />
+          </View>
+        </View>
+      )}
+
+      <DiaryPicker visible={diaryPickerOpen} onClose={() => setDiaryPickerOpen(false)} onSelect={attachToDiary} />
+      <CollectionAttachSheet
+        visible={collectionSheetOpen}
+        onClose={() => setCollectionSheetOpen(false)}
+        onConfirm={attachToCollection}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  scroll: { padding: Spacing.three, paddingBottom: Spacing.six, gap: Spacing.three },
+  headRow: { gap: Spacing.two },
+  hint: { fontSize: 13 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  cell: { width: 100, height: 100, borderRadius: Radius.sm, overflow: 'hidden', position: 'relative' },
+  thumb: { width: '100%', height: '100%' },
+  checkBadge: { position: 'absolute', top: 4, right: 4 },
+  actionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    borderTopWidth: 1,
+  },
+  actionButtons: { flexDirection: 'row', gap: Spacing.two },
+  count: { fontSize: 13 },
+});

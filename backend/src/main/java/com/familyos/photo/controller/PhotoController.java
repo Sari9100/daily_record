@@ -1,12 +1,15 @@
 package com.familyos.photo.controller;
 
 import com.familyos.common.web.ApiResponse;
+import com.familyos.common.web.PageResponse;
 import com.familyos.photo.dto.AttachToDiaryRequest;
 import com.familyos.photo.dto.CompleteRequest;
+import com.familyos.photo.dto.ImportInboxResponse;
 import com.familyos.photo.dto.PhotoResponse;
 import com.familyos.photo.dto.PresignRequest;
 import com.familyos.photo.dto.PresignResponse;
 import com.familyos.photo.dto.UpdateTakenAtRequest;
+import com.familyos.photo.service.PhotoImportService;
 import com.familyos.photo.service.PhotoService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -29,9 +32,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class PhotoController {
 
     private final PhotoService photoService;
+    private final PhotoImportService photoImportService;
 
-    public PhotoController(PhotoService photoService) {
+    public PhotoController(PhotoService photoService, PhotoImportService photoImportService) {
         this.photoService = photoService;
+        this.photoImportService = photoImportService;
+    }
+
+    /** SD카드 백필(architecture/64) — 서버 로컬 inbox 폴더를 스캔해 독립 사진으로 일괄 등록. */
+    @PostMapping("/import-inbox")
+    public ApiResponse<ImportInboxResponse> importInbox() {
+        return ApiResponse.ok(photoImportService.importInbox());
+    }
+
+    /** "미정리 사진" 화면 — 내가 올렸고 기록·이벤트 어디에도 안 속한 사진. */
+    @GetMapping("/unsorted")
+    public ApiResponse<PageResponse<PhotoResponse>> unsorted(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(photoService.listUnsorted(page, size));
     }
 
     /** 1단계: 업로드 의도 등록(+중복 제거). */

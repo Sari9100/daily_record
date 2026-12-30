@@ -1,8 +1,10 @@
 import { Platform } from 'react-native';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import type { ApiResponse } from '@/domain/types';
 import type { DiaryPhoto } from '@/domain/diary';
+
+type PageResponse<T> = { content: T[]; page: number; size: number; totalElements: number; totalPages: number };
 
 type PresignResponse = {
   photoId: number;
@@ -116,5 +118,42 @@ export function useDeletePhoto() {
       qc.invalidateQueries({ queryKey: ['diaries'] });
       qc.invalidateQueries({ queryKey: ['timeline'] });
     },
+  });
+}
+
+export type UnsortedPhoto = { id: number; url: string; takenAt: string | null };
+
+export type ImportInboxResult = {
+  imported: number;
+  duplicates: number;
+  errors: { filename: string; reason: string }[];
+};
+
+/** [architecture/64] "미정리 사진" 화면 — 내가 올렸고 기록·이벤트 어디에도 안 속한 사진. */
+export function useUnsortedPhotos() {
+  return useInfiniteQuery({
+    queryKey: ['photos-unsorted'],
+    queryFn: async ({ pageParam }) => {
+      const res = await api.get<ApiResponse<PageResponse<PhotoResponse>>>('/photos/unsorted', {
+        params: { page: pageParam, size: 60 },
+      });
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '사진을 불러오지 못했습니다.');
+      return res.data.data;
+    },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => (lastPage.page + 1 < lastPage.totalPages ? lastPage.page + 1 : undefined),
+  });
+}
+
+/** [architecture/64] SD카드 등으로 서버 inbox 폴더에 미리 복사해둔 사진을 일괄 가져온다. */
+export function useImportInbox() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await api.post<ApiResponse<ImportInboxResult>>('/photos/import-inbox');
+      if (!res.data.data) throw new Error(res.data.error?.message ?? '가져오기에 실패했습니다.');
+      return res.data.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['photos-unsorted'] }),
   });
 }

@@ -7,6 +7,7 @@ import com.familyos.common.entity.VisibleResource;
 import com.familyos.common.error.BusinessException;
 import com.familyos.common.error.NotFoundException;
 import com.familyos.common.security.VisibilityGuard;
+import com.familyos.common.web.PageResponse;
 import com.familyos.diary.entity.Diary;
 import com.familyos.diary.entity.DiarySubject;
 import com.familyos.diary.repository.DiaryRepository;
@@ -25,6 +26,8 @@ import com.familyos.person.repository.PersonRepository;
 import com.familyos.storage.StorageService;
 import com.familyos.storage.UrlSigner;
 import org.jspecify.annotations.Nullable;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -196,6 +199,15 @@ public class PhotoService {
         Photo photo = loadOwned(photoId, user);
         photo.updateTakenAt(req.takenAt());
         return toResponse(photo);
+    }
+
+    /** "미정리 사진" 화면(§architecture/64) — 내가 올렸고 기록·이벤트 어디에도 안 속한 사진. */
+    public PageResponse<PhotoResponse> listUnsorted(int page, int size) {
+        AuthUser user = FamilyContext.require();
+        var result = photoRepository.findByFamilyIdAndCreatedByAndDiaryIdIsNullAndCollectionIdIsNull(
+                user.familyId(), user.personId(),
+                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt")));
+        return PageResponse.from(result, this::toResponse);
     }
 
     /** 조회 권한 판정 후 서명 URL 발급. */
