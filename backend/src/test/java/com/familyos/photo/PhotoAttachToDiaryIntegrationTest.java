@@ -5,6 +5,8 @@ import com.familyos.common.context.FamilyContext;
 import com.familyos.common.domain.FamilyRole;
 import com.familyos.common.domain.Visibility;
 import com.familyos.common.error.NotFoundException;
+import com.familyos.collection.entity.Collection;
+import com.familyos.collection.repository.CollectionRepository;
 import com.familyos.diary.entity.Diary;
 import com.familyos.diary.repository.DiaryRepository;
 import com.familyos.person.entity.Family;
@@ -38,7 +40,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * architecture/60 — POST /photos/{id}/attach-to-diary(같은 이벤트 등 다른 곳의 기존 사진을 이
- * 일기에도 첨부) + {@code cloneForDiary} 추출 후 presign() (ii) 분기 회귀. 실 DB(Testcontainers),
+ * 일기에도 첨부) + {@code cloneForDiary} 추출 후 presign() (ii) 분기 회귀. HF-6(architecture/62) —
+ * 원본이 독립 사진(diaryId==null)이면 복제가 아니라 이동(중복 노출 방지). 실 DB(Testcontainers),
  * {@code @Transactional}로 각 테스트 자동 롤백.
  */
 @Transactional
@@ -49,6 +52,7 @@ class PhotoAttachToDiaryIntegrationTest extends AbstractIntegrationTest {
     @Autowired PersonRepository personRepository;
     @Autowired FamilyMembershipRepository membershipRepository;
     @Autowired DiaryRepository diaryRepository;
+    @Autowired CollectionRepository collectionRepository;
     @Autowired PhotoRepository photoRepository;
     @Autowired PhotoService photoService;
 
@@ -98,7 +102,7 @@ class PhotoAttachToDiaryIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
-    // ---- 1. 정상 첨부: 새 행 생성, storageKey 동일, createdBy = 첨부한 사람 ----
+    // ---- 1. 정상 첨부(이미 다른 기록에 쓰인 사진, diaryId != null): 새 행 생성, createdBy = 첨부한 사람(HF-6 P3 회귀 없음) ----
 
     @Test
     void 이벤트_사진을_다른_일기에_첨부하면_같은_storageKey의_새_행이_생기고_작성자는_첨부한_사람이다() {
@@ -107,6 +111,7 @@ class PhotoAttachToDiaryIntegrationTest extends AbstractIntegrationTest {
         actAs(p1);
         Long sourceId = uploadPhoto("photo-content-1".getBytes(), diaryA);
         Photo source = photoRepository.findByIdAndFamilyId(sourceId, familyId).orElseThrow();
+        long totalBefore = photoRepository.count();
 
         var response = photoService.attachToDiary(sourceId, new AttachToDiaryRequest(diaryB));
 
@@ -117,6 +122,8 @@ class PhotoAttachToDiaryIntegrationTest extends AbstractIntegrationTest {
         assertThat(attached.getCreatedBy()).isEqualTo(p1);
         // 원본은 그대로 diaryA에 남아있다(복제 모델 — 삭제/수정이 서로 독립).
         assertThat(photoRepository.findByIdAndFamilyId(sourceId, familyId).orElseThrow().getDiaryId()).isEqualTo(diaryA);
+        // HF-6과 대조: 이미 기록에 쓰인 사진은 "이동"이 아니라 "복제" — 행이 하나 늘어난다.
+        assertThat(photoRepository.count()).isEqualTo(totalBefore + 1);
     }
 
     // ---- 2. 같은 사진을 같은 일기에 두 번 첨부 → 멱등 ----
@@ -185,5 +192,44 @@ class PhotoAttachToDiaryIntegrationTest extends AbstractIntegrationTest {
         Photo cloned = photoRepository.findByIdAndFamilyId(res.photoId(), familyId).orElseThrow();
         assertThat(cloned.getStorageKey()).isEqualTo(first.getStorageKey());
         assertThat(cloned.getDiaryId()).isEqualTo(diaryB);
+    }
+
+    // ---- 6. HF-6(architecture/62) P1~P2: 독립 사진(diaryId==null) 첨부는 "이동" — 새 행이 안 생긴다 ----
+
+    @Test
+    void 독립_사진을_첨부하면_새_행이_생기지_않고_그_행이_그대로_이동한다() {
+        actAs(p1);
+        Long standaloneId = uploadPhoto("photo-content-6".getBytes(), null); // "사진만" 업로드 — diaryId null
+        Long eventId = collectionRepository.saveAndFlush(new Collection(familyId, "여행", null, null, null)).getId();
+        Photo standalone = photoRepository.findByIdAndFamilyId(standaloneId, familyId).orElseThrow();
+        standalone.changeCollection(eventId); // 독립 사진이 이벤트에 태깅돼 있던 상태를 흉내(실제 "사진만" 플로우와 같음)
+        photoRepository.saveAndFlush(standalone);
+        long totalBefore = photoRepository.count();
+
+        Long target = diary(p1, Visibility.FAMILY);
+        actAs(p1);
+        var response = photoService.attachToDiary(standaloneId, new AttachToDiaryRequest(target));
+
+        assertThat(response.id()).isEqualTo(standaloneId); // 새 행이 아니라 같은 행이 그대로
+        assertThat(photoRepository.count()).isEqualTo(totalBefore); // 행 수 변화 없음 — 복제가 아니라 이동
+        Photo moved = photoRepository.findByIdAndFamilyId(standaloneId, familyId).orElseThrow();
+        assertThat(moved.getDiaryId()).isEqualTo(target);
+        assertThat(moved.getCollectionId()).isNull(); // P2: 독립 사진 태그 정리
+    }
+
+    @Test
+    void 독립_사진을_이동한_뒤_같은_일기에_다시_첨부하면_멱등하게_같은_행을_반환한다() {
+        actAs(p1);
+        Long standaloneId = uploadPhoto("photo-content-7".getBytes(), null);
+        Long target = diary(p1, Visibility.FAMILY);
+        actAs(p1);
+
+        var moved = photoService.attachToDiary(standaloneId, new AttachToDiaryRequest(target));
+        long totalAfterMove = photoRepository.count();
+
+        var reattached = photoService.attachToDiary(standaloneId, new AttachToDiaryRequest(target));
+
+        assertThat(reattached.id()).isEqualTo(moved.id());
+        assertThat(photoRepository.count()).isEqualTo(totalAfterMove); // 두 번째 호출도 새 행을 안 만든다
     }
 }

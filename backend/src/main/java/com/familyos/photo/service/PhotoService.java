@@ -175,6 +175,17 @@ public class PhotoService {
             return toResponse(existing); // 멱등 — 이미 첨부돼 있으면 그대로 반환
         }
 
+        // [HF-6, architecture/62 P1~P2] 원본이 애초에 어느 기록에도 안 속했으면(diaryId == null,
+        // "사진만" 업로드) 공유할 원본이 없다 — 복제하면 "기록 없음"(원본)과 그 기록(복제본)에 같은
+        // 사진이 중복 노출된다(타임라인, architecture/61). 그 행 자체를 이동해 중복을 없앤다.
+        // 독립 사진은 assertCanView가 작성자 본인만 허용하므로(위 호출로 이미 통과) 남의 사진을
+        // 건드릴 위험이 없다. 이미 다른 기록에 쓰인 사진(diaryId != null)은 기존처럼 복제한다(P3).
+        if (source.getDiaryId() == null) {
+            source.linkDiary(req.diaryId());
+            source.changeCollection(null); // 이제 diaryId를 통해 그 기록의 이벤트로 연결되므로 중복 태그 정리
+            return toResponse(source);
+        }
+
         return toResponse(cloneForDiary(source, req.diaryId()));
     }
 
