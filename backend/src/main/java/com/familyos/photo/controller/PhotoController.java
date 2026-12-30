@@ -5,6 +5,7 @@ import com.familyos.common.web.PageResponse;
 import com.familyos.photo.dto.AttachToDiaryRequest;
 import com.familyos.photo.dto.CompleteRequest;
 import com.familyos.photo.dto.ImportInboxResponse;
+import com.familyos.photo.dto.InboxFileResponse;
 import com.familyos.photo.dto.PhotoResponse;
 import com.familyos.photo.dto.PresignRequest;
 import com.familyos.photo.dto.PresignResponse;
@@ -27,6 +28,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/v1/photos")
 public class PhotoController {
@@ -43,6 +46,32 @@ public class PhotoController {
     @PostMapping("/import-inbox")
     public ApiResponse<ImportInboxResponse> importInbox() {
         return ApiResponse.ok(photoImportService.importInbox());
+    }
+
+    /** 가져오기 전 미리보기 — 아직 등록 안 된 inbox 파일 목록. */
+    @GetMapping("/inbox")
+    public ApiResponse<List<InboxFileResponse>> inboxFiles() {
+        return ApiResponse.ok(photoImportService.listInboxFiles());
+    }
+
+    /** inbox 미리보기 썸네일 — 서명 URL raw 서빙(permitAll, capability URL). */
+    @GetMapping("/inbox/raw")
+    public ResponseEntity<byte[]> inboxRaw(@RequestParam String filename,
+                                           @RequestParam long exp,
+                                           @RequestParam String sig) {
+        PhotoImportService.RawInboxFile raw = photoImportService.loadInboxRaw(filename, exp, sig);
+        MediaType mediaType = raw.mimeType() == null
+                ? MediaType.APPLICATION_OCTET_STREAM
+                : MediaType.parseMediaType(raw.mimeType());
+        return ResponseEntity.ok().contentType(mediaType).body(raw.content());
+    }
+
+    /** 등록하지 않을 파일을 가져오기 전에 inbox에서 바로 삭제(DB 행 생성 없음). */
+    @DeleteMapping("/inbox")
+    @ResponseStatus(HttpStatus.OK)
+    public ApiResponse<Void> deleteInboxFile(@RequestParam String filename) {
+        photoImportService.deleteInboxFile(filename);
+        return ApiResponse.ok();
     }
 
     /** "미정리 사진" 화면 — 내가 올렸고 기록·이벤트 어디에도 안 속한 사진. */

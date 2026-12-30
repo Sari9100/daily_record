@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import type { ApiResponse } from '@/domain/types';
 import type { DiaryPhoto } from '@/domain/diary';
@@ -155,5 +155,30 @@ export function useImportInbox() {
       return res.data.data;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['photos-unsorted'] }),
+  });
+}
+
+export type InboxFile = { filename: string; sizeBytes: number; supported: boolean; url: string };
+
+/** [architecture/64 후속] 가져오기 전 미리보기 — 아직 등록 안 된 inbox 폴더 파일 목록. */
+export function useInboxFiles(enabled: boolean) {
+  return useQuery({
+    queryKey: ['photos-inbox'],
+    queryFn: async () => {
+      const res = await api.get<ApiResponse<InboxFile[]>>('/photos/inbox');
+      if (!res.data.data) throw new Error(res.data.error?.message ?? 'inbox 목록을 불러오지 못했습니다.');
+      return res.data.data;
+    },
+    enabled,
+  });
+}
+
+/** [architecture/64 후속] 등록하지 않을 파일을 가져오기 전에 inbox에서 바로 삭제(DB 행 생성 없음). */
+export function useDeleteInboxFile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (filename: string) =>
+      api.delete('/photos/inbox', { params: { filename } }).then(() => undefined),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['photos-inbox'] }),
   });
 }

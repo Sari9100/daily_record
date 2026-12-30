@@ -3,15 +3,18 @@ package com.familyos.photo.service;
 import com.familyos.common.context.AuthUser;
 import com.familyos.common.context.FamilyContext;
 import com.familyos.common.error.BusinessException;
+import com.familyos.common.error.NotFoundException;
 import com.familyos.person.repository.PersonRepository;
 import com.familyos.photo.dto.ImportInboxResponse;
 import com.familyos.photo.dto.ImportInboxResponse.ImportError;
+import com.familyos.photo.dto.InboxFileResponse;
 import com.familyos.photo.entity.Photo;
 import com.familyos.photo.meta.PhotoMeta;
 import com.familyos.photo.meta.PhotoMetaExtractor;
 import com.familyos.photo.repository.PhotoRepository;
 import com.familyos.storage.StorageProperties;
 import com.familyos.storage.StorageService;
+import com.familyos.storage.UrlSigner;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +22,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -53,17 +58,63 @@ public class PhotoImportService {
     private final StorageProperties storageProperties;
     private final PhotoMetaExtractor metaExtractor;
     private final PersonRepository personRepository;
+    private final UrlSigner urlSigner;
 
     public PhotoImportService(PhotoRepository photoRepository,
                               StorageService storageService,
                               StorageProperties storageProperties,
                               PhotoMetaExtractor metaExtractor,
-                              PersonRepository personRepository) {
+                              PersonRepository personRepository,
+                              UrlSigner urlSigner) {
         this.photoRepository = photoRepository;
         this.storageService = storageService;
         this.storageProperties = storageProperties;
         this.metaExtractor = metaExtractor;
         this.personRepository = personRepository;
+        this.urlSigner = urlSigner;
+    }
+
+    /** [architecture/64 후속] 가져오기 전 미리보기 — 아직 등록 안 된 inbox 파일 목록(인증만 필요). */
+    public List<InboxFileResponse> listInboxFiles() {
+        FamilyContext.require(); // 로그인만 확인 — 목록 자체는 가족 구분 없이 공유 inbox 하나
+        return listInboxPaths().stream()
+                .map(f -> {
+                    String filename = f.getFileName().toString();
+                    long size;
+                    try {
+                        size = Files.size(f);
+                    } catch (IOException e) {
+                        size = 0;
+                    }
+                    return new InboxFileResponse(filename, size, mimeTypeOf(filename) != null, signedInboxUrl(filename));
+                })
+                .toList();
+    }
+
+    /** inbox 파일 미리보기 썸네일 — 서명+만료만 검증(capability URL, permitAll). */
+    public RawInboxFile loadInboxRaw(String filename, long exp, String sig) {
+        if (!urlSigner.isValid(inboxSignKey(filename), exp, sig)) {
+            throw new NotFoundException("파일을 찾을 수 없습니다.");
+        }
+        Path file = resolveInboxFile(filename);
+        if (!Files.exists(file)) {
+            throw new NotFoundException("파일을 찾을 수 없습니다.");
+        }
+        try {
+            return new RawInboxFile(Files.readAllBytes(file), mimeTypeOf(filename));
+        } catch (IOException e) {
+            throw new BusinessException("파일을 읽을 수 없습니다.");
+        }
+    }
+
+    /** 등록하지 않을 파일을 가져오기 전에 inbox에서 바로 삭제(DB 행 생성 없음). */
+    public void deleteInboxFile(String filename) {
+        FamilyContext.require();
+        try {
+            Files.deleteIfExists(resolveInboxFile(filename));
+        } catch (IOException e) {
+            throw new BusinessException("파일 삭제에 실패했습니다.");
+        }
     }
 
     @Transactional
@@ -72,17 +123,7 @@ public class PhotoImportService {
         Long familyId = user.familyId();
         Long personId = user.personId();
         ZoneId zone = zoneOf(personId);
-
-        Path inboxDir = Path.of(storageProperties.localRoot()).resolve("inbox").toAbsolutePath().normalize();
-        List<Path> files;
-        try {
-            Files.createDirectories(inboxDir);
-            try (var stream = Files.list(inboxDir)) {
-                files = stream.filter(Files::isRegularFile).sorted().toList();
-            }
-        } catch (IOException e) {
-            throw new BusinessException("inbox 폴더를 읽을 수 없습니다.");
-        }
+        List<Path> files = listInboxPaths();
 
         int imported = 0;
         int duplicates = 0;
@@ -141,6 +182,51 @@ public class PhotoImportService {
         return new ImportInboxResponse(imported, duplicates, errors);
     }
 
+    private Path inboxDir() {
+        Path dir = Path.of(storageProperties.localRoot()).resolve("inbox").toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new BusinessException("inbox 폴더를 만들 수 없습니다.");
+        }
+        return dir;
+    }
+
+    private List<Path> listInboxPaths() {
+        Path dir = inboxDir();
+        try (var stream = Files.list(dir)) {
+            return stream.filter(Files::isRegularFile).sorted().toList();
+        } catch (IOException e) {
+            throw new BusinessException("inbox 폴더를 읽을 수 없습니다.");
+        }
+    }
+
+    /** 경로 탈출 차단(파일명에 "/"·".." 금지) + inbox 하위 강제. */
+    private Path resolveInboxFile(String filename) {
+        if (filename == null || filename.isBlank() || filename.contains("/") || filename.contains("\\")
+                || filename.contains("..")) {
+            throw new BusinessException("잘못된 파일명입니다.");
+        }
+        Path dir = inboxDir();
+        Path resolved = dir.resolve(filename).normalize();
+        if (!resolved.startsWith(dir)) {
+            throw new BusinessException("잘못된 파일명입니다.");
+        }
+        return resolved;
+    }
+
+    /** photoId 서명과 섞이지 않도록 네임스페이스를 둔다. */
+    private String inboxSignKey(String filename) {
+        return "inbox:" + filename;
+    }
+
+    private String signedInboxUrl(String filename) {
+        long exp = urlSigner.expiryEpochSecond();
+        String sig = urlSigner.sign(inboxSignKey(filename), exp);
+        String encoded = URLEncoder.encode(filename, StandardCharsets.UTF_8);
+        return "/api/v1/photos/inbox/raw?filename=" + encoded + "&exp=" + exp + "&sig=" + sig;
+    }
+
     private @Nullable String mimeTypeOf(String filename) {
         int dot = filename.lastIndexOf('.');
         if (dot < 0 || dot == filename.length() - 1) {
@@ -166,5 +252,9 @@ public class PhotoImportService {
         } catch (Exception e) {
             return ZoneId.of("Asia/Seoul");
         }
+    }
+
+    /** inbox 미리보기 raw 서빙 결과. */
+    public record RawInboxFile(byte[] content, @Nullable String mimeType) {
     }
 }

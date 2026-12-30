@@ -7,12 +7,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button, EmptyState } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { attachEventPhoto, useImportInbox, useUnsortedPhotos } from '@/api/photo';
+import { attachEventPhoto, useUnsortedPhotos } from '@/api/photo';
 import { useLinkCollectionItems } from '@/api/collection';
 import { mediaUrl } from '@/domain/config';
 import { useToastStore } from '@/store/toast';
 import { DiaryPicker } from '@/components/photo/DiaryPicker';
 import { CollectionAttachSheet } from '@/components/photo/CollectionAttachSheet';
+import { InboxPreviewSheet } from '@/components/photo/InboxPreviewSheet';
 
 /**
  * [architecture/64] "미정리 사진" — SD카드 백필 등으로 생긴 독립 사진(diaryId/collectionId 모두
@@ -26,31 +27,19 @@ export default function UnsortedPhotosScreen() {
   const showToast = useToastStore((s) => s.showToast);
 
   const photosQ = useUnsortedPhotos();
-  const importMut = useImportInbox();
   const linkMut = useLinkCollectionItems();
 
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [diaryPickerOpen, setDiaryPickerOpen] = useState(false);
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false);
-  const [attaching, setAttaching] = useState(false);
+  const [inboxPreviewOpen, setInboxPreviewOpen] = useState(false);
+  const [attachProgress, setAttachProgress] = useState<{ done: number; total: number } | null>(null);
+  const attaching = attachProgress != null;
 
   const photos = useMemo(() => photosQ.data?.pages.flatMap((p) => p.content) ?? [], [photosQ.data]);
 
   const resetList = () => {
     setSelected(new Set());
-  };
-
-  const runImport = async () => {
-    try {
-      const result = await importMut.mutateAsync();
-      const parts = [`${result.imported}장 가져옴`];
-      if (result.duplicates > 0) parts.push(`${result.duplicates}장 중복 제외`);
-      if (result.errors.length > 0) parts.push(`${result.errors.length}장 실패`);
-      showToast({ message: parts.join(' · ') });
-      resetList();
-    } catch (e) {
-      showToast({ message: e instanceof Error ? e.message : '가져오기에 실패했습니다.' });
-    }
   };
 
   const toggle = (id: number) => {
@@ -68,10 +57,11 @@ export default function UnsortedPhotosScreen() {
     showToast({ message: failed > 0 ? `${count - failed}장 첨부, ${failed}장 실패` : `${count}장 첨부했어요` });
   };
 
+  /** [architecture/64 후속] 사진마다 순차로 진행 상태(N/M)를 보여주며 첨부한다. */
   const attachToDiary = async (diaryId: number) => {
     setDiaryPickerOpen(false);
     const ids = [...selected];
-    setAttaching(true);
+    setAttachProgress({ done: 0, total: ids.length });
     let failed = 0;
     for (const id of ids) {
       try {
@@ -79,8 +69,9 @@ export default function UnsortedPhotosScreen() {
       } catch {
         failed++;
       }
+      setAttachProgress((p) => (p ? { done: p.done + 1, total: p.total } : p));
     }
-    setAttaching(false);
+    setAttachProgress(null);
     qc.invalidateQueries({ queryKey: ['diaries'] });
     afterAttach(ids.length, failed);
   };
@@ -88,14 +79,17 @@ export default function UnsortedPhotosScreen() {
   const attachToCollection = async (collectionId: number) => {
     setCollectionSheetOpen(false);
     const ids = [...selected];
-    setAttaching(true);
+    setAttachProgress({ done: 0, total: ids.length });
     let failed = 0;
-    try {
-      await linkMut.mutateAsync({ id: collectionId, body: { photoIds: ids } });
-    } catch {
-      failed = ids.length;
+    for (const id of ids) {
+      try {
+        await linkMut.mutateAsync({ id: collectionId, body: { photoIds: [id] } });
+      } catch {
+        failed++;
+      }
+      setAttachProgress((p) => (p ? { done: p.done + 1, total: p.total } : p));
     }
-    setAttaching(false);
+    setAttachProgress(null);
     afterAttach(ids.length, failed);
   };
 
@@ -106,12 +100,7 @@ export default function UnsortedPhotosScreen() {
           <Text style={[styles.hint, { color: theme.textSecondary }]}>
             SD카드 등으로 서버에 미리 복사해둔 사진을 가져와요.
           </Text>
-          <Button
-            label="SD카드 사진 가져오기"
-            onPress={runImport}
-            loading={importMut.isPending}
-            disabled={importMut.isPending}
-          />
+          <Button label="SD카드 사진 가져오기" onPress={() => setInboxPreviewOpen(true)} />
         </View>
 
         {photosQ.isLoading ? (
@@ -153,7 +142,19 @@ export default function UnsortedPhotosScreen() {
         )}
       </ScrollView>
 
-      {selected.size > 0 && (
+      {attachProgress && (
+        <View
+          style={[
+            styles.actionBar,
+            { backgroundColor: theme.surface, borderColor: theme.grid, justifyContent: 'flex-start' },
+          ]}>
+          <ActivityIndicator size="small" />
+          <Text style={[styles.count, { color: theme.textSecondary }]}>
+            {attachProgress.done}/{attachProgress.total}장 첨부 중...
+          </Text>
+        </View>
+      )}
+      {!attachProgress && selected.size > 0 && (
         <View style={[styles.actionBar, { backgroundColor: theme.surface, borderColor: theme.grid }]}>
           <Text style={[styles.count, { color: theme.textSecondary }]}>{selected.size}장 선택</Text>
           <View style={styles.actionButtons}>
@@ -181,6 +182,18 @@ export default function UnsortedPhotosScreen() {
         onClose={() => setCollectionSheetOpen(false)}
         onConfirm={attachToCollection}
       />
+      <InboxPreviewSheet
+        visible={inboxPreviewOpen}
+        onClose={() => setInboxPreviewOpen(false)}
+        onImported={(result) => {
+          const parts = [`${result.imported}장 가져옴`];
+          if (result.duplicates > 0) parts.push(`${result.duplicates}장 중복 제외`);
+          if (result.errors.length > 0) parts.push(`${result.errors.length}장 실패`);
+          showToast({ message: parts.join(' · ') });
+          resetList();
+          qc.invalidateQueries({ queryKey: ['photos-unsorted'] });
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -198,6 +211,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: Spacing.two,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     borderTopWidth: 1,

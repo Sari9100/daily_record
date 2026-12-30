@@ -33,15 +33,24 @@ public class UrlSigner {
     }
 
     public String sign(long photoId, long expEpochSecond) {
-        return hmacHex(photoId + ":" + expEpochSecond);
+        return sign(String.valueOf(photoId), expEpochSecond);
     }
 
     /** 만료 미경과 + 서명 일치 여부(상수시간 비교). */
     public boolean isValid(long photoId, long expEpochSecond, String signature) {
+        return isValid(String.valueOf(photoId), expEpochSecond, signature);
+    }
+
+    /** photoId 외의 대상(예: inbox 파일명)도 서명할 수 있도록 일반화한 버전. */
+    public String sign(String key, long expEpochSecond) {
+        return hmacHex(key + ":" + expEpochSecond);
+    }
+
+    public boolean isValid(String key, long expEpochSecond, String signature) {
         if (Instant.now().getEpochSecond() > expEpochSecond) {
             return false;
         }
-        String expected = hmacHex(photoId + ":" + expEpochSecond);
+        String expected = hmacHex(key + ":" + expEpochSecond);
         return MessageDigest.isEqual(
                 expected.getBytes(StandardCharsets.UTF_8),
                 signature.getBytes(StandardCharsets.UTF_8));
