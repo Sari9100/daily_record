@@ -58,12 +58,19 @@
 
             union all
 
-            <!-- ===== 일상기록 (visibility 4단계) ===== -->
+            <!-- ===== 일상기록 (visibility 4단계). [architecture/63 P1] 표시·정렬 시각은 그 일기에
+                 붙은 사진 중 제일 이른 시각(coalesce(taken_at, created_at) 최솟값, PHOTO 행과 같은
+                 관례) — 사진이 없으면 기존처럼 등록 시각(recorded_at). group_date(recorded_on)는
+                 그대로다(전역 변경, 이벤트/캘린더/홈 공유 — collectionId로 분기하지 않는다, P3). ===== -->
             select
                 'DIARY' as type,
                 d.id as id,
                 d.recorded_on as group_date,
-                d.recorded_at as sort_instant,
+                coalesce(
+                    (select min(coalesce(p.taken_at, p.created_at)) from photo p
+                     where p.diary_id = d.id and p.deleted_at is null),
+                    d.recorded_at
+                ) as sort_instant,
                 2 as type_priority,
                 d.title as title,
                 null as amount,

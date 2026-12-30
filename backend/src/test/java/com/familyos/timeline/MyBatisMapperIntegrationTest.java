@@ -358,4 +358,109 @@ class MyBatisMapperIntegrationTest extends AbstractIntegrationTest {
 
         assertThat(candidates).extracting(Photo::getId).contains(photo.getId());
     }
+
+    // ---- architecture/63 P1: DIARY 행의 sort_instant = 붙은 사진 중 제일 이른 시각 ----
+
+    private Long diaryFixture(Long familyId, Instant recordedAt, LocalDate recordedOn) {
+        return diaryRepository.saveAndFlush(
+                new com.familyos.diary.entity.Diary(familyId, "기록", "내용", Visibility.FAMILY, recordedAt, recordedOn, null)).getId();
+    }
+
+    private TimelineRow diaryRow(Long familyId, Long p, Long diaryId, LocalDate fromDate, LocalDate toDate) {
+        List<TimelineRow> rows = timelineMapper.timeline(familyId, p, true, List.of(), List.of(), List.of(),
+                fromDate, toDate, "+09:00", null);
+        return rows.stream().filter(r -> "DIARY".equals(r.type()) && r.id().equals(diaryId)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void 사진있는_일기의_sort_instant는_그_사진의_촬영시각이다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족63a")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람", null, null)).getId();
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+
+        Instant recordedAt = Instant.parse("2026-06-19T09:00:00Z"); // 등록 시각(= 보통 더 늦음)
+        Instant takenAt = Instant.parse("2026-06-19T02:00:00Z"); // 촬영 시각(더 이름)
+        Long diaryId = diaryFixture(familyId, recordedAt, LocalDate.parse("2026-06-19"));
+        photoRepository.saveAndFlush(new Photo(familyId, diaryId, "k-63a", "o1.jpg", "h-63a", takenAt, null, null));
+
+        TimelineRow row = diaryRow(familyId, p, diaryId, LocalDate.parse("2026-06-18"), LocalDate.parse("2026-06-20"));
+
+        assertThat(row.sortInstant()).isEqualTo(takenAt); // recorded_at(09:00)이 아니라 촬영 시각(02:00)
+    }
+
+    @Test
+    void 사진_여러장_섞이면_촬영시각없는것은_올린시각으로_환산해_최솟값을_고른다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족63b")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람", null, null)).getId();
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+
+        Instant recordedAt = Instant.parse("2026-06-19T09:00:00Z");
+        Long diaryId = diaryFixture(familyId, recordedAt, LocalDate.parse("2026-06-19"));
+        // 촬영 시각 있는 두 장(05:00, 03:00) + 촬영 시각 없는 한 장(created_at으로 대체됨).
+        photoRepository.saveAndFlush(new Photo(familyId, diaryId, "k-63b-1", "o1.jpg", "h-63b-1",
+                Instant.parse("2026-06-19T05:00:00Z"), null, null));
+        Photo earliest = photoRepository.saveAndFlush(new Photo(familyId, diaryId, "k-63b-2", "o2.jpg", "h-63b-2",
+                Instant.parse("2026-06-19T03:00:00Z"), null, null));
+        Photo noTakenAt = photoRepository.saveAndFlush(
+                new Photo(familyId, diaryId, "k-63b-3", "o3.jpg", "h-63b-3", null, null, null));
+
+        TimelineRow row = diaryRow(familyId, p, diaryId, LocalDate.parse("2026-06-18"), LocalDate.parse("2026-06-20"));
+
+        // 셋 중 min(coalesce(taken_at, created_at)) — 촬영시각 있는 것들(03:00)이 보통 created_at(지금)보다
+        // 훨씬 이르므로 03:00이 선택된다(05:00보다도 이름).
+        assertThat(row.sortInstant()).isEqualTo(earliest.getTakenAt());
+        assertThat(row.sortInstant()).isBefore(noTakenAt.getCreatedAt());
+    }
+
+    @Test
+    void 사진없는_일기는_기존처럼_recordedAt_그대로다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족63c")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람", null, null)).getId();
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+
+        Instant recordedAt = Instant.parse("2026-06-19T09:00:00Z");
+        Long diaryId = diaryFixture(familyId, recordedAt, LocalDate.parse("2026-06-19"));
+
+        TimelineRow row = diaryRow(familyId, p, diaryId, LocalDate.parse("2026-06-18"), LocalDate.parse("2026-06-20"));
+
+        assertThat(row.sortInstant()).isEqualTo(recordedAt); // 회귀 없음 — 사진 없으면 등록 시각 그대로
+    }
+
+    @Test
+    void 소프트삭제된_사진은_sort_instant_계산에서_제외된다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족63d")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람", null, null)).getId();
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+
+        Instant recordedAt = Instant.parse("2026-06-19T09:00:00Z");
+        Long diaryId = diaryFixture(familyId, recordedAt, LocalDate.parse("2026-06-19"));
+        Photo deleted = photoRepository.saveAndFlush(new Photo(familyId, diaryId, "k-63d", "o1.jpg", "h-63d",
+                Instant.parse("2026-06-19T01:00:00Z"), null, null)); // 살아있으면 이게 최솟값일 시각
+        photoRepository.delete(deleted); // @SoftDelete — 물리삭제 아니라 deleted_at만 채움
+        photoRepository.flush();
+
+        TimelineRow row = diaryRow(familyId, p, diaryId, LocalDate.parse("2026-06-18"), LocalDate.parse("2026-06-20"));
+
+        assertThat(row.sortInstant()).isEqualTo(recordedAt); // 삭제된 사진은 안 보이므로 등록 시각으로 되돌아감
+    }
+
+    /** [architecture/63 P4] 사진 시각이 recorded_on과 다른 로컬 날짜로 떨어져도 group_date는 그대로 recorded_on. */
+    @Test
+    void 사진시각이_recordedOn과_다른_날짜여도_group_date는_recordedOn_그대로다() {
+        Long familyId = familyRepository.saveAndFlush(new Family("가족63e")).getId();
+        Long p = personRepository.saveAndFlush(new Person("사람", null, null)).getId();
+        FamilyContext.set(new AuthUser(p, 1L, familyId, FamilyRole.PARENT));
+
+        LocalDate recordedOn = LocalDate.parse("2026-06-19");
+        Instant recordedAt = Instant.parse("2026-06-19T09:00:00Z");
+        Long diaryId = diaryFixture(familyId, recordedAt, recordedOn);
+        // KST 기준 전날 자정 근처 — group_date 계산에 쓰이지 않음을 확인하는 용도.
+        Instant takenAt = Instant.parse("2026-06-17T15:30:00Z"); // KST 2026-06-18 00:30
+        photoRepository.saveAndFlush(new Photo(familyId, diaryId, "k-63e", "o1.jpg", "h-63e", takenAt, null, null));
+
+        TimelineRow row = diaryRow(familyId, p, diaryId, LocalDate.parse("2026-06-17"), LocalDate.parse("2026-06-20"));
+
+        assertThat(row.sortInstant()).isEqualTo(takenAt); // 시각은 사진 기준
+        assertThat(row.groupDate()).isEqualTo(recordedOn); // 날짜 그룹은 그대로 recordedOn(안 바뀜)
+    }
 }
