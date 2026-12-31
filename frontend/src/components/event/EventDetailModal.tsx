@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -9,7 +9,7 @@ import { useBreakpoint } from '@/hooks/use-breakpoint';
 import { useTheme } from '@/hooks/use-theme';
 import { useCommentMentionable } from '@/api/comment';
 import type { Comment } from '@/domain/comment';
-import { EventDetailBody } from './EventDetailBody';
+import { EventDetailBody, type EventDetailBodyHandle } from './EventDetailBody';
 
 /**
  * [architecture/65 P2] 데스크톱/와이드 전용 "크게 보기" 모달 — `EventsScreen.tsx`의 사이드 패널
@@ -27,6 +27,7 @@ export function EventDetailModal({ id, onClose }: { id: number; onClose: () => v
   const width = breakpoint === 'wide' ? 1100 : 960;
   const mentionableQ = useCommentMentionable('EVENT', id);
   const [editingComment, setEditingComment] = useState<Comment | null>(null);
+  const bodyRef = useRef<EventDetailBodyHandle>(null);
 
   // [PhotoViewer.tsx:66-75와 동일한 컨벤션] 웹에서 Esc로 닫기.
   useEffect(() => {
@@ -45,13 +46,18 @@ export function EventDetailModal({ id, onClose }: { id: number; onClose: () => v
         <View style={[styles.card, { width, backgroundColor: theme.surface }]}>
           <View style={[styles.header, { borderBottomColor: theme.grid }]}>
             <Text style={[styles.headerTitle, { color: theme.text }]}>이벤트</Text>
-            <Pressable hitSlop={8} onPress={onClose} accessibilityLabel="닫기">
-              <Ionicons name="close" size={22} color={theme.text} />
-            </Pressable>
+            <View style={styles.headerActions}>
+              <Pressable hitSlop={8} onPress={() => bodyRef.current?.openMenu()} accessibilityLabel="이벤트 메뉴">
+                <Ionicons name="ellipsis-horizontal" size={20} color={theme.text} />
+              </Pressable>
+              <Pressable hitSlop={8} onPress={onClose} accessibilityLabel="닫기">
+                <Ionicons name="close" size={22} color={theme.text} />
+              </Pressable>
+            </View>
           </View>
           <View style={styles.body}>
             <View style={styles.left}>
-              <EventDetailBody id={id} onClose={onClose} hideCommentsTab coverHeight={220} />
+              <EventDetailBody ref={bodyRef} id={id} onClose={onClose} hideCommentsTab coverHeight={220} />
             </View>
             <View style={[styles.right, { borderLeftColor: theme.grid }]}>
               <ScrollView style={styles.rightScroll} contentContainerStyle={styles.rightScrollContent}>
@@ -85,6 +91,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   headerTitle: { fontSize: 16, fontWeight: '700' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   body: { flex: 1, flexDirection: 'row' },
   left: { flex: 1, minWidth: 0 },
   right: { width: 300, borderLeftWidth: 1 },
