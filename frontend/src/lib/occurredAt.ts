@@ -24,19 +24,13 @@ export function yesterday(): string {
 /**
  * `occurredAtIso`의 시:분:초(로컬 기준)를 보존한 채, 날짜 부분만 `newDate`("YYYY-MM-DD", 로컬 달력 날짜)로 바꾼다.
  * "직접 선택"과 "편집 중 날짜 변경"을 이 함수 하나로 표현한다(호출부가 베이스 occurredAt을 고른다).
+ * `newDate`가 형식·범위를 벗어나면(`ScheduleForm.toIso`와 같은 문자열 생성자 + `Number.isNaN` 가드) `null`을 반환한다.
  */
-export function withDate(occurredAtIso: string, newDate: string): string {
+export function withDate(occurredAtIso: string, newDate: string): string | null {
   const base = new Date(occurredAtIso);
-  const [y, m, d] = newDate.split('-').map((part) => Number(part));
-  const next = new Date(
-    y,
-    (m ?? 1) - 1,
-    d ?? 1,
-    base.getHours(),
-    base.getMinutes(),
-    base.getSeconds(),
-    base.getMilliseconds(),
-  );
+  const next = new Date(`${newDate}T00:00:00`);
+  if (Number.isNaN(next.getTime())) return null;
+  next.setHours(base.getHours(), base.getMinutes(), base.getSeconds(), base.getMilliseconds());
   return next.toISOString();
 }
 

@@ -16,7 +16,10 @@ export default function NewTransactionScreen() {
   // ?collectionId·?date·?type 쿼리를 초기값으로 반영(18번 §3.9). 날짜는 선택한 날짜 + 현재 시:분(§3.3).
   const initial: TransactionInitial = {};
   if (collectionId) initial.collectionId = Number(collectionId);
-  if (date) initial.occurredAt = withDate(today(), date);
+  if (date) {
+    const occurredAt = withDate(today(), date);
+    if (occurredAt) initial.occurredAt = occurredAt;
+  }
   if (isTransactionType(type)) initial.type = type;
 
   return (
